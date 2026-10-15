@@ -80,9 +80,24 @@ pub fn vault_name(path: &Path) -> String {
     )
 }
 
-/// Reads every note of a vault.
-pub fn index_vault(name: &str, path: &Path, exclude: &[String], full_text: bool) -> VaultIndex {
-    let mut notes = Vec::new();
+/// Notes are read by this many threads: vaults on a network share are bound by latency, not
+/// bandwidth.
+const READERS: usize = 8;
+
+/// Whether a path inside the vault (relative, `/`-separated) is left out: hidden folders such as
+/// `.obsidian` and `.trash`, and the configured folders.
+fn excluded(rel: &str, exclude: &[String]) -> bool {
+    rel.split('/').any(|part| part.starts_with('.'))
+        || exclude
+            .iter()
+            .map(|e| e.trim().trim_matches('/'))
+            .filter(|e| !e.is_empty())
+            .any(|e| rel == e || rel.starts_with(&format!("{e}/")))
+}
+
+/// The note files of a vault.
+fn note_files(name: &str, path: &Path, exclude: &[String]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -90,38 +105,115 @@ pub fn index_vault(name: &str, path: &Path, exclude: &[String], full_text: bool)
         };
         for entry in entries.flatten() {
             let p = entry.path();
-            let file_name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
+            if excluded(&relative(path, &p), exclude) {
+                continue;
+            }
             if kind.is_dir() {
-                let rel = relative(path, &p);
-                let skip = file_name.starts_with('.')
-                    || exclude
-                        .iter()
-                        .any(|e| rel == *e || rel.starts_with(&format!("{e}/")));
-                if !skip {
-                    stack.push(p);
-                }
-            } else if kind.is_file() && file_name.to_lowercase().ends_with(".md") {
-                if notes.len() >= MAX_NOTES {
+                stack.push(p);
+            } else if kind.is_file() && p.to_string_lossy().to_lowercase().ends_with(".md") {
+                if files.len() >= MAX_NOTES {
                     tracing::warn!(
                         vault = name,
                         "note limit reached; the rest of the vault is not indexed"
                     );
-                    break;
+                    return files;
                 }
-                if let Some(note) = read_note(path, &p, full_text) {
-                    notes.push(note);
-                }
+                files.push(p);
             }
         }
     }
+    files
+}
+
+/// Reads every note of a vault.
+pub fn index_vault(name: &str, path: &Path, exclude: &[String], full_text: bool) -> VaultIndex {
+    let files = note_files(name, path, exclude);
+    let chunk = files.len().div_ceil(READERS).max(1);
+    let mut notes: Vec<Note> = std::thread::scope(|scope| {
+        let workers: Vec<_> = files
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter()
+                        .filter_map(|f| read_note(path, f, full_text))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    });
     notes.sort_by(|a, b| a.rel.cmp(&b.rel));
     VaultIndex {
         name: name.to_owned(),
         path: path.to_path_buf(),
         notes,
+    }
+}
+
+/// Notes changed on disk: the relative path and the note as it is now (`None`: gone).
+pub type Changes = Vec<(String, Option<Note>)>;
+
+/// Reads the notes behind changed paths (from the file watcher), without touching the index.
+/// `None` when the change cannot be applied note by note (a folder appeared, moved or vanished),
+/// so the vault has to be read again.
+pub fn read_changes(
+    root: &Path,
+    changed: &[PathBuf],
+    exclude: &[String],
+    full_text: bool,
+) -> Option<Changes> {
+    let mut out: Changes = Vec::new();
+    for p in changed {
+        let Ok(inside) = p.strip_prefix(root) else {
+            continue;
+        };
+        let rel = inside.to_string_lossy().replace('\\', "/");
+        if rel.is_empty() || excluded(&rel, exclude) || out.iter().any(|(r, _)| *r == rel) {
+            continue;
+        }
+        let is_note = rel.to_lowercase().ends_with(".md");
+        if p.is_dir() || (!is_note && !p.exists()) {
+            // A folder: its notes are not listed in the event.
+            return None;
+        }
+        if is_note {
+            out.push((rel, read_note(root, p, full_text)));
+        }
+    }
+    Some(out)
+}
+
+/// Puts read changes into the index (quick; the reading happened before).
+pub fn apply(vault: &mut VaultIndex, changes: Changes) {
+    for (rel, note) in changes {
+        vault.notes.retain(|n| n.rel != rel);
+        if let Some(note) = note {
+            let at = vault.notes.partition_point(|n| n.rel < note.rel);
+            vault.notes.insert(at, note);
+        }
+    }
+}
+
+/// [`read_changes`] and [`apply`] in one; `false` means the vault has to be read again.
+#[cfg(test)]
+pub fn apply_changes(
+    vault: &mut VaultIndex,
+    changed: &[PathBuf],
+    exclude: &[String],
+    full_text: bool,
+) -> bool {
+    match read_changes(&vault.path, changed, exclude, full_text) {
+        Some(changes) => {
+            apply(vault, changes);
+            true
+        }
+        None => false,
     }
 }
 
@@ -270,6 +362,54 @@ mod tests {
             vec![("My Vault".to_owned(), vault)]
         );
         assert!(detect_vaults(&dir.path().join("none")).is_empty());
+    }
+
+    #[test]
+    fn changes_are_applied_note_by_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "a.md", "# A");
+        write(root, "Ideen/b.md", "# B");
+        let mut v = index_vault("v", root, &[], true);
+        assert_eq!(v.notes.len(), 2);
+        // Edited, created and deleted notes.
+        write(root, "a.md", "---\ntitle: Neu\n---\n");
+        write(root, "Ideen/c.md", "# C");
+        std::fs::remove_file(root.join("Ideen/b.md")).unwrap();
+        let changed = [
+            root.join("a.md"),
+            root.join("Ideen/c.md"),
+            root.join("Ideen/b.md"),
+            root.join(".obsidian/workspace.json"),
+        ];
+        assert!(apply_changes(&mut v, &changed, &[], true));
+        let rels: Vec<_> = v.notes.iter().map(|n| n.rel.as_str()).collect();
+        assert_eq!(rels, ["Ideen/c.md", "a.md"]);
+        assert_eq!(v.notes[1].title, "Neu");
+        // A vanished folder needs a full pass.
+        std::fs::remove_dir_all(root.join("Ideen")).unwrap();
+        assert!(!apply_changes(&mut v, &[root.join("Ideen")], &[], true));
+        // Paths outside the vault and excluded folders are ignored.
+        assert!(apply_changes(
+            &mut v,
+            &[PathBuf::from("C:/elsewhere/x.md")],
+            &[],
+            true
+        ));
+    }
+
+    #[test]
+    fn many_notes_are_read_in_parallel_and_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..50 {
+            write(dir.path(), &format!("n/{i:02}.md"), "# x");
+        }
+        let v = index_vault("v", dir.path(), &["n/skip".to_owned()], false);
+        assert_eq!(v.notes.len(), 50);
+        assert!(v.notes.windows(2).all(|w| w[0].rel < w[1].rel));
+        assert!(excluded("n/skip/x.md", &["n/skip/".to_owned()]));
+        assert!(excluded(".trash/x.md", &[]));
+        assert!(!excluded("notes/x.md", &["note".to_owned()]));
     }
 
     #[test]

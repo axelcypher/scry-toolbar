@@ -13,13 +13,15 @@ use scry_core::{
     Risk, Tone, async_trait,
 };
 
-use super::index::{Note, VaultIndex, detect_vaults, index_vault, vault_name};
+use super::index::{Note, VaultIndex, apply, detect_vaults, index_vault, read_changes, vault_name};
 use crate::web::encode;
 
 /// Results of one query at most.
 const MAX_RESULTS: usize = 200;
 /// Notes listed for an empty query.
 const RECENT: usize = 25;
+/// More changed paths than this are not worth reading one by one: the vault is read again.
+const MAX_INCREMENTAL: usize = 200;
 /// Pause after the last file change before a vault is indexed again.
 const SETTLE: Duration = Duration::from_millis(1500);
 
@@ -74,20 +76,28 @@ impl ObsidianProvider {
             vaults: Vec::new(),
             loading: !vaults.is_empty(),
         }));
-        let (tx, rx) = mpsc::channel::<usize>();
+        let (tx, rx) = mpsc::channel::<(usize, Vec<PathBuf>)>();
         let mut watchers = Vec::new();
         for (i, (_, path)) in vaults.iter().enumerate() {
             let tx = tx.clone();
             let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                if let Ok(e) = res {
-                    let relevant = e.paths.iter().any(|p| {
-                        let s = p.to_string_lossy();
-                        s.to_lowercase().ends_with(".md")
-                            && !s.contains(".obsidian")
-                            && !s.contains(".trash")
-                    });
-                    if relevant && !matches!(e.kind, notify::EventKind::Access(_)) {
-                        let _ = tx.send(i);
+                // Folder events count as well (a deleted or renamed folder takes its notes
+                // along); Obsidian's own folders change all the time and never do.
+                if let Ok(e) = res
+                    && !matches!(e.kind, notify::EventKind::Access(_))
+                {
+                    let paths: Vec<PathBuf> = e
+                        .paths
+                        .into_iter()
+                        .filter(|p| {
+                            !p.components().any(|c| {
+                                let c = c.as_os_str().to_string_lossy();
+                                c == ".obsidian" || c == ".trash" || c == ".git"
+                            })
+                        })
+                        .collect();
+                    if !paths.is_empty() {
+                        let _ = tx.send((i, paths));
                     }
                 }
             })
@@ -124,19 +134,34 @@ impl ObsidianProvider {
                     s.vaults = indexed;
                     s.loading = false;
                 }
-                // Re-index a vault once its files stop changing.
+                // Once the files stop changing, read the changed notes again (the whole vault
+                // only when folders changed or very many files did).
                 while let Ok(first) = rx.recv() {
-                    let mut dirty = vec![first];
-                    while let Ok(i) = rx.recv_timeout(SETTLE) {
-                        if !dirty.contains(&i) {
-                            dirty.push(i);
+                    let mut dirty: Vec<(usize, Vec<PathBuf>)> = vec![first];
+                    while let Ok((i, paths)) = rx.recv_timeout(SETTLE) {
+                        match dirty.iter_mut().find(|(v, _)| *v == i) {
+                            Some((_, all)) => all.extend(paths),
+                            None => dirty.push((i, paths)),
                         }
                     }
-                    for i in dirty {
-                        if let Some((name, path)) = vaults.get(i) {
-                            let fresh = index_vault(name, path, &exclude, full_text);
-                            if let Some(slot) = worker_state.write().vaults.get_mut(i) {
-                                *slot = fresh;
+                    for (i, paths) in dirty {
+                        let Some((name, path)) = vaults.get(i) else {
+                            continue;
+                        };
+                        let changes = (paths.len() <= MAX_INCREMENTAL)
+                            .then(|| read_changes(path, &paths, &exclude, full_text))
+                            .flatten();
+                        match changes {
+                            Some(changes) => {
+                                if let Some(slot) = worker_state.write().vaults.get_mut(i) {
+                                    apply(slot, changes);
+                                }
+                            }
+                            None => {
+                                let fresh = index_vault(name, path, &exclude, full_text);
+                                if let Some(slot) = worker_state.write().vaults.get_mut(i) {
+                                    *slot = fresh;
+                                }
                             }
                         }
                     }
