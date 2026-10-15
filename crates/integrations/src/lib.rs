@@ -19,6 +19,7 @@
 //! | `opnsense` | [`opnsense`] | `fw` |
 //! | `unifi` | [`unifi`] | `unifi` |
 //! | `synology` | [`synology`] | `nas` |
+//! | `vault` | [`vault`] | `vault` |
 
 pub mod argocd;
 pub mod common;
@@ -33,6 +34,7 @@ pub mod proxmox;
 pub mod services;
 pub mod synology;
 pub mod unifi;
+pub mod vault;
 
 use std::sync::Arc;
 
@@ -139,6 +141,7 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         Synology,
         SynologyProvider
     );
+    instances!(out, ctx, config.vault, vault, VaultServer, VaultProvider);
     for (id, reason) in &out.failed {
         tracing::warn!(%id, %reason, "integration not available");
     }
@@ -208,6 +211,9 @@ name = "nas"
 url = "https://nas.example.internal:5001"
 username = "scry"
 password = "credman:scry/nas"
+[[integrations.vault]]
+name = "vault"
+url = "https://vault.example.internal:8200"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -231,7 +237,8 @@ password = "credman:scry/nas"
                 "homeassistant.home",
                 "opnsense.fw",
                 "unifi.net",
-                "synology.nas"
+                "synology.nas",
+                "vault.vault"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
@@ -249,7 +256,8 @@ password = "credman:scry/nas"
                 "homeassistant.home",
                 "opnsense.fw",
                 "unifi.net",
-                "synology.nas"
+                "synology.nas",
+                "vault.vault"
             ]
         );
         assert!(built.failed.is_empty());
