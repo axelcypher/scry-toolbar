@@ -90,11 +90,11 @@ export const fields: Record<string, Entry> = {
   'Integrations.unifi': { label: L('UniFi Network', 'UniFi Network'), help: L('Geräte und Clients eines Standorts.', 'Devices and clients of a site.') },
   'Integrations.synology': { label: L('Synology DSM', 'Synology DSM'), help: L('Freigaben, Volumes und Laufwerke eines NAS.', 'Shares, volumes and drives of a NAS.') },
   'Integrations.vault': { label: L('HashiCorp Vault', 'HashiCorp Vault'), help: L('Versiegelungszustand von Vault-Servern.', 'Seal state of Vault servers.') },
-  'Integrations.authentik': { label: L('Authentik', 'Authentik'), help: L('Anwendungen und Outposts.', 'Applications and outposts.') },
+  'Integrations.authentik': { label: L('authentik (SSO)', 'authentik (SSO)'), help: L('Anwendungen und Outposts mit ihrem Zustand.', 'Applications and outposts with their health.') },
   'Integrations.uptime_kuma': { label: L('Uptime Kuma', 'Uptime Kuma'), help: L('Monitore öffentlicher Statusseiten.', 'Monitors of public status pages.') },
-  'Integrations.traefik': { label: L('Traefik', 'Traefik'), help: L('Router und ihre Adressen.', 'Routers and their addresses.') },
-  'Integrations.gitea': { label: L('Gitea / Forgejo', 'Gitea / Forgejo'), help: L('Repositories und Workflow-Läufe.', 'Repositories and workflow runs.') },
-  'Integrations.github': { label: L('GitHub', 'GitHub'), help: L('Repositories und Workflow-Läufe.', 'Repositories and workflow runs.') },
+  'Integrations.traefik': { label: L('Traefik', 'Traefik'), help: L('Router als Dienstkatalog, mit Fehlern von Routern und Diensten.', 'Routers as a catalogue of services, with router and service errors.') },
+  'Integrations.gitea': { label: L('Gitea / Forgejo', 'Gitea / Forgejo'), help: L('Repositories und fehlgeschlagene Workflow-Läufe.', 'Repositories and failed workflow runs.') },
+  'Integrations.github': { label: L('GitHub', 'GitHub'), help: L('Repositories und fehlgeschlagene Workflow-Läufe (Schlüsselwort „ghub“; „gh“ ist die GitHub-Websuche).', 'Repositories and failed workflow runs (keyword "ghub"; "gh" is the GitHub web search).') },
   'Integrations.services': { label: L('Webanwendungen', 'Web applications'), help: L('Lesezeichen mit Erreichbarkeitsprüfung.', 'Bookmarks with a health check.') },
 
   'ServiceConfig.name': { label: L('Name', 'Name'), help: L('Eindeutig innerhalb der Liste (Buchstaben, Ziffern, - _ .).', 'Unique within the list (letters, digits, - _ .).') },
@@ -174,9 +174,9 @@ export const fields: Record<string, Entry> = {
   'VaultServerConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://vault.example.internal:8200; der Zustand braucht kein Token.', 'e.g. https://vault.example.internal:8200; the state needs no token.') },
 
   'AuthentikConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://auth.example.internal.', 'e.g. https://auth.example.internal.') },
-  'AuthentikConfig.token': { label: L('Token', 'Token'), help: L('API-Token (Verzeichnis → Tokens und App-Passwörter, Zweck „API“).', 'API token (Directory → Tokens and App passwords, intent "API").') },
+  'AuthentikConfig.token': { label: L('Token', 'Token'), help: L('API-Token (Verzeichnis → Tokens und App-Passwörter, Zweck „API“) eines Benutzers, der Anwendungen und Outposts sehen darf.', 'API token (Directory → Tokens and App passwords, intent "API") of a user who may view applications and outposts.') },
 
-  'UptimeKumaConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://status.example.internal.', 'e.g. https://status.example.internal.') },
+  'UptimeKumaConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://status.example.internal; gelesen werden nur öffentliche Statusseiten, ohne Anmeldung.', 'e.g. https://status.example.internal; only public status pages are read, without signing in.') },
   'UptimeKumaConfig.status_pages': { label: L('Statusseiten', 'Status pages'), help: L('Kurznamen der Statusseiten (der letzte Teil ihrer Adresse), z. B. „homelab“.', 'Slugs of the status pages (the last part of their address), e.g. "homelab".') },
 
   'TraefikConfig.url': { label: L('Adresse', 'Address'), help: L('Dashboard und API, z. B. https://traefik.example.internal.', 'Dashboard and API, e.g. https://traefik.example.internal.') },
@@ -185,12 +185,12 @@ export const fields: Record<string, Entry> = {
   'TraefikConfig.entry_points': { label: L('Entrypoints', 'Entry points'), help: L('Nur Router dieser Entrypoints, z. B. „websecure“; leer: alle.', 'Only routers of these entry points, e.g. "websecure"; empty: all.') },
 
   'GiteaConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://git.example.internal.', 'e.g. https://git.example.internal.') },
-  'GiteaConfig.token': { label: L('Token', 'Token'), help: L('Zugriffstoken mit Leserechten auf Repositories (und Actions).', 'Access token with read access to repositories (and Actions).') },
+  'GiteaConfig.token': { label: L('Token', 'Token'), help: L('Zugriffstoken mit Leserecht „repository“ (Einstellungen → Anwendungen).', 'Access token with the "repository" read scope (Settings → Applications).') },
   'GiteaConfig.owners': { label: L('Besitzer', 'Owners'), help: L('Benutzer oder Organisationen; leer: alles, was das Token sieht.', 'Users or organisations; empty: everything the token sees.') },
 
   'GithubConfig.url': { label: L('API-Adresse', 'API address'), help: L('Nur für GitHub Enterprise Server, z. B. https://ghe.example.internal/api/v3; leer: github.com.', 'GitHub Enterprise Server only, e.g. https://ghe.example.internal/api/v3; empty: github.com.') },
-  'GithubConfig.token': { label: L('Token', 'Token'), help: L('Fine-grained oder klassisches Token mit Leserechten auf die Repositories.', 'Fine-grained or classic token with read access to the repositories.') },
-  'GithubConfig.owners': { label: L('Besitzer', 'Owners'), help: L('Benutzer oder Organisationen; leer: die des Token-Inhabers.', 'Users or organisations; empty: the token owner\'s.') },
+  'GithubConfig.token': { label: L('Token', 'Token'), help: L('Fine-grained-Token mit Leserecht auf Metadaten und Actions (oder ein klassisches mit „repo“).', 'Fine-grained token with read access to metadata and Actions (or a classic one with "repo").') },
+  'GithubConfig.owners': { label: L('Besitzer', 'Owners'), help: L('Benutzer oder Organisationen; leer: alle, auf die das Token zugreifen darf.', 'Users or organisations; empty: all the token may access.') },
 
   'Tls.ca_file': { label: L('CA-Datei', 'CA file'), help: L('PEM-Datei mit einer zusätzlichen Zertifizierungsstelle (z. B. der eigenen); der Windows-Zertifikatsspeicher gilt immer.', 'PEM file with an additional CA (e.g. your own); the Windows certificate store always applies.') },
   'Tls.fingerprint_sha256': { label: L('Zertifikat-Fingerabdruck', 'Certificate fingerprint'), help: L('Genau diesem Zertifikat vertrauen (auch selbstsigniert).', 'Trust exactly this certificate (also self-signed).') },

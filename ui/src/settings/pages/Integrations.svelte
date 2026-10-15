@@ -39,6 +39,11 @@
         ['unifi', 'UnifiConfig', 'UniFi Network'],
         ['synology', 'SynologyConfig', 'Synology DSM'],
         ['vault', 'VaultServerConfig', 'HashiCorp Vault'],
+        ['authentik', 'AuthentikConfig', 'authentik'],
+        ['uptime_kuma', 'UptimeKumaConfig', 'Uptime Kuma'],
+        ['traefik', 'TraefikConfig', 'Traefik'],
+        ['gitea', 'GiteaConfig', 'Gitea / Forgejo'],
+        ['github', 'GithubConfig', 'GitHub'],
       ] as const
     ).map(([key, def, label]) => ({
       key,
@@ -65,7 +70,9 @@
 
   function add(type: string, def: string): void {
     const list = entries(type);
-    const entry = { ...defaultsOf(schema.$defs![def]!, schema), name: `new-${list.length + 1}`, url: 'https://' };
+    const entry: Record<string, unknown> = { ...defaultsOf(schema.$defs![def]!, schema), name: `new-${list.length + 1}`, url: 'https://' };
+    // GitHub needs no address (github.com); one is only for GitHub Enterprise Server.
+    if (type === 'github') delete entry.url;
     setEntries(type, [...list, entry]);
     open = `${type}:${list.length}`;
   }
