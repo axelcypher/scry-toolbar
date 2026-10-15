@@ -4,15 +4,22 @@
 //! each, following `X-Next-Page`), with HTTP basic authentication when the API sits behind it.
 //! Routers of Traefik itself (`@internal`) are left out, and with `entry_points` only the
 //! routers of those entry points are listed. A router's web address comes from its rule: each
-//! plain `Host(…)` with a literal host name (no `HostRegexp`, no wildcards, nothing negated),
-//! `https://` when the router has TLS, else `http://`. Results open that address (a router on
-//! plain HTTP is left out when a TLS router serves the same host: it is usually the redirect)
-//! and the router in Traefik's dashboard, and copy the address and the rule. Nothing is
-//! changed.
+//! plain `Host(…)` with a literal host name (no `HostRegexp`, no wildcards), `https://` when the
+//! router has TLS, else `http://`; a rule with any negation (`!Host(…)`, `!(…)`) gives no
+//! address. Results open that address (a router on plain HTTP is left out when a TLS router
+//! serves the same host: it is usually the redirect) and the router in Traefik's dashboard, and
+//! copy the address and the rule. Nothing is changed.
+//!
+//! The routers complement the bookmarks of `[[integrations.services]]`: a router whose address
+//! has the host of a bookmark is not listed (the bookmark is the result for that application),
+//! and routers get no HTTP or TLS check of their own; an application that should be checked is
+//! added as a service.
 //!
 //! Status: one check for the routers (how many are enabled), one per router Traefik could not
 //! set up (`disabled`: down; `warning`: degraded; with Traefik's errors), and one per service
-//! whose health check fails for some (degraded) or all (down) of its servers.
+//! whose health check fails for some (degraded) or all (down) of its servers. A list (routers
+//! or services) that cannot be read once keeps what it held last time (for up to ten times the
+//! cache time; marked stale in the search) and is a check of its own.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,7 +41,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
 
 pub const KIND: Kind = Kind {
     key: "traefik",
@@ -224,11 +231,30 @@ impl Service {
     }
 }
 
+/// Whether a rule negates anything (`!` outside its quoted arguments): `!Host(…)`, `!(…)`.
+fn negates(rule: &str) -> bool {
+    let mut quote: Option<char> = None;
+    for c in rule.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '`' | '"') => quote = Some(c),
+            (None, '!') => return true,
+            (None, _) => {}
+        }
+    }
+    false
+}
+
 /// The literal host names of a rule: the arguments of each `Host(…)` (Traefik v2 allows
-/// several) that are plain DNS names. `HostRegexp`, `HostSNI`, negated matchers and names with
-/// wildcards or placeholders are skipped.
+/// several) that are plain DNS names. `HostRegexp`, `HostSNI` and names with wildcards or
+/// placeholders are skipped, and a rule that negates anything (`!Host(…)`, `!(Host(…) || …)`)
+/// gives none: which hosts it serves cannot be told from the rule alone.
 pub fn rule_hosts(rule: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    if negates(rule) {
+        return out;
+    }
     let lower = rule.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut from = 0;
@@ -282,8 +308,27 @@ fn plain_host(h: &str) -> bool {
 pub struct Inventory {
     pub routers: Vec<Router>,
     pub services: Vec<Service>,
-    /// Why the services could not be read, if they could not.
-    pub services_error: Option<String>,
+    /// Lists that could not be read this time (`routers`, `services`), with the reason.
+    pub failed: Vec<(&'static str, String)>,
+    /// When each list last answered, and which ones are taken over.
+    pub parts: AnsweredParts,
+}
+
+impl Inventory {
+    /// Takes the lists that could not be read from `previous` while their last real answer is
+    /// younger than `limit`.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
+        for (list, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, list, limit) {
+                continue;
+            }
+            match *list {
+                "routers" => self.routers = previous.routers.clone(),
+                "services" => self.services = previous.services.clone(),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A Traefik instance: search provider and status source.
@@ -294,6 +339,9 @@ pub struct Traefik {
     check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
+    /// Hosts of the bookmarks in `[[integrations.services]]` (lower case): routers with such
+    /// an address are not listed.
+    bookmarks: Vec<String>,
 }
 
 impl std::fmt::Debug for Traefik {
@@ -306,13 +354,31 @@ impl std::fmt::Debug for Traefik {
 
 impl Traefik {
     pub fn new(cfg: TraefikConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
+        Self::with_bookmarks(cfg, ctx, &[])
+    }
+
+    /// Like [`Traefik::new`]; routers whose address has the host of one of `bookmarks` (the
+    /// addresses of `[[integrations.services]]`) are not listed, so an application is found
+    /// once.
+    pub fn with_bookmarks(
+        cfg: TraefikConfig,
+        ctx: Ctx,
+        bookmarks: &[Url],
+    ) -> Result<Arc<Self>, ProviderError> {
         let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
+        let mut hosts: Vec<String> = bookmarks
+            .iter()
+            .filter_map(|u| u.host_str().map(str::to_ascii_lowercase))
+            .collect();
+        hosts.sort();
+        hosts.dedup();
         Ok(Arc::new(Self {
             cfg,
             http,
             check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
+            bookmarks: hosts,
         }))
     }
 
@@ -405,17 +471,32 @@ impl Traefik {
             self.list::<RawRouter>(http, "api/http/routers", auth),
             self.list::<RawService>(http, "api/http/services", auth),
         );
-        let routers: Vec<Router> = routers?
-            .into_iter()
-            .filter_map(Router::from_raw)
-            .filter(|r| self.listed(r))
-            .collect();
-        let mut inv = Inventory {
-            routers,
-            ..Inventory::default()
-        };
+        let mut inv = Inventory::default();
+        match routers {
+            Ok(list) => {
+                inv.parts.answered("routers");
+                inv.routers = list
+                    .into_iter()
+                    .filter_map(Router::from_raw)
+                    .filter(|r| self.listed(r))
+                    .collect();
+            }
+            // Neither list: Traefik is unreachable (or the password rejected).
+            Err(e) if services.is_err() => return Err(e.into()),
+            Err(e) => {
+                tracing::debug!(error = %e, "Traefik routers not readable; the last answer is kept");
+                inv.failed.push(("routers", e.to_string()));
+            }
+        }
+        if let Some(previous) = self.cache.last()
+            && inv.failed.iter().any(|(l, _)| *l == "routers")
+        {
+            // The services are filtered by their routers: take those over first.
+            inv.carry_over(&previous, self.cache.max_age());
+        }
         match services {
             Ok(list) => {
+                inv.parts.answered("services");
                 inv.services = list
                     .into_iter()
                     .filter_map(Service::from_raw)
@@ -429,8 +510,15 @@ impl Traefik {
                     .collect();
             }
             Err(e) => {
-                tracing::debug!(error = %e, "Traefik services not readable");
-                inv.services_error = Some(e.to_string());
+                tracing::debug!(error = %e, "Traefik services not readable; the last answer is kept");
+                inv.failed.push(("services", e.to_string()));
+                if let Some(previous) = self.cache.last()
+                    && inv
+                        .parts
+                        .carry(&previous.parts, "services", self.cache.max_age())
+                {
+                    inv.services = previous.services.clone();
+                }
             }
         }
         Ok(inv)
@@ -554,6 +642,15 @@ impl Traefik {
         item.preview(Preview::Table(rows))
     }
 
+    /// Whether a bookmark of `[[integrations.services]]` has the host of the router's address
+    /// (the bookmark is then the result for that application).
+    fn bookmarked(&self, r: &Router) -> bool {
+        r.address().is_some()
+            && r.hosts
+                .first()
+                .is_some_and(|h| self.bookmarks.iter().any(|b| b == h))
+    }
+
     fn title(&self) -> String {
         common::display_name(&KIND, &self.cfg.name)
     }
@@ -575,11 +672,13 @@ impl Provider for TraefikProvider {
         }
         let t = &self.0;
         let inv = t.inventory().await?;
+        // Routers taken over from an earlier answer are stale.
+        let carried = inv.parts.is_carried("routers");
         let items = inv
             .routers
             .iter()
-            .filter(|r| !Traefik::shadowed(&inv, r))
-            .map(|r| t.item(r))
+            .filter(|r| !Traefik::shadowed(&inv, r) && !t.bookmarked(r))
+            .map(|r| common::mark_stale_one(t.item(r), carried, &t.ctx))
             .collect();
         Ok(common::mark_stale(items, t.cache.stale(), &t.ctx))
     }
@@ -642,9 +741,14 @@ impl StatusSource for Traefik {
                     .url(self.dashboard_url("routers", &r.name)),
             );
         }
-        if let Some(e) = &inv.services_error {
+        for (list, e) in &inv.failed {
+            let title = if *list == "routers" {
+                "Router"
+            } else {
+                "Services"
+            };
             out.push(
-                Check::new("list/services", "Services", Health::Unknown)
+                Check::new(format!("list/{list}"), title, Health::Unknown)
                     .detail(format!("{}: {e}", ctx.tr("nicht lesbar", "not readable"))),
             );
         }
@@ -784,6 +888,9 @@ mod tests {
             "Host(`{name}.example.internal`)",
             "!Host(`a.example.internal`)",
             "! Host(`a.example.internal`)",
+            "!(Host(`a.example.internal`))",
+            "!(Host(`a.example.internal`) || Host(`b.example.internal`))",
+            "Host(`a.example.internal`) && !PathPrefix(`/admin`)",
             "HostSNI(`*`)",
             "PathPrefix(`/api`)",
             "Host(a.example.internal)",
@@ -1028,5 +1135,94 @@ mod tests {
             .await;
         let e = p.0.poll().await.unwrap_err();
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "{e}");
+    }
+
+    #[test]
+    fn a_negation_inside_a_quoted_host_is_no_negation() {
+        // `!` is not valid in a host name, but inside quotes it is no operator either.
+        assert!(!negates("Host(`a!.example.internal`)"));
+        assert!(negates("Host(`a.example.internal`) && !Path(`/x`)"));
+    }
+
+    #[tokio::test]
+    async fn a_list_that_fails_once_keeps_its_last_answer() {
+        let (server, p) = instance(false, "").await;
+        mock(&server).await;
+        let first = p.0.poll().await.unwrap();
+        assert!(first.iter().any(|c| c.id == "service/wiki@file"));
+        // The services fail: their failing servers stay, the gap is reported.
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/api/http/routers"))
+            .respond_with(json(ROUTERS))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/http/services"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let second = p.0.poll().await.unwrap();
+        assert!(second.iter().any(|c| c.id == "list/services"));
+        assert_eq!(
+            second
+                .iter()
+                .find(|c| c.id == "service/wiki@file")
+                .map(|c| c.health),
+            Some(Health::Down),
+            "{second:#?}"
+        );
+        // The routers fail: they stay (stale in the search), the services are current.
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/api/http/routers"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/http/services"))
+            .respond_with(json(SERVICES))
+            .mount(&server)
+            .await;
+        let third = p.0.poll().await.unwrap();
+        assert!(third.iter().any(|c| c.id == "list/routers"));
+        assert!(third.iter().any(|c| c.id == "router/api@docker"));
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 5);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.badges.iter().any(|b| b.text == "stale"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_router_with_the_host_of_a_bookmark_is_not_listed_twice() {
+        let server = MockServer::start().await;
+        mock(&server).await;
+        let toml = format!(
+            "[[integrations.traefik]]
+name = \"edge\"
+url = \"{}\"
+timeout = \"30s\"
+",
+            server.uri()
+        );
+        let cfg = scry_config::load_str(&toml)
+            .config
+            .integrations
+            .traefik
+            .remove(0);
+        let ctx = Ctx {
+            secrets: Secrets::new(Arc::new(MemoryStore::default()), None),
+            german: false,
+        };
+        let bookmark = Url::parse("https://Photos.example.internal/albums").unwrap();
+        let p = TraefikProvider(Traefik::with_bookmarks(cfg, ctx, &[bookmark]).unwrap());
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 4);
+        assert!(!items.iter().any(|i| i.id == "router/immich@docker"));
+        // Its problems are still Traefik's: the status is unchanged.
+        assert!(p.0.poll().await.is_ok());
     }
 }

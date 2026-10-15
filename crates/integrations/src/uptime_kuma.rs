@@ -10,8 +10,9 @@
 //!
 //! Status: one check per monitor from its newest heartbeat: down is down, pending (failed, being
 //! retried) is degraded, up and maintenance (planned work) are ok, no heartbeat yet is unknown.
-//! A page that cannot be read is a check of its own; only when no page answers is the instance
-//! unreachable.
+//! A page that cannot be read is a check of its own, and its monitors stay as they were last
+//! time (for up to ten times the cache time; marked stale in the search), so their confirmed
+//! problems do not vanish; only when no page answers is the instance unreachable.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,7 +34,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
 use crate::forge::web_address;
 
 pub const KIND: Kind = Kind {
@@ -221,6 +222,25 @@ pub struct Inventory {
     pub monitors: Vec<Monitor>,
     /// Pages that could not be read, with the reason.
     pub failed: Vec<(String, String)>,
+    /// When each page (by slug) last answered, and which ones are taken over.
+    pub parts: AnsweredParts,
+}
+
+impl Inventory {
+    /// Takes the monitors of the pages that could not be read from `previous`, while the
+    /// page's last real answer is younger than `limit`.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
+        for (slug, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, slug, limit) {
+                continue;
+            }
+            for m in previous.monitors.iter().filter(|m| &m.page == slug) {
+                if !self.monitors.iter().any(|x| x.id == m.id) {
+                    self.monitors.push(m.clone());
+                }
+            }
+        }
+    }
 }
 
 /// An Uptime Kuma instance: search provider and status source.
@@ -366,6 +386,7 @@ impl UptimeKuma {
         for (slug, result) in slugs.iter().zip(results) {
             match result {
                 Ok(page) => {
+                    inv.parts.answered(*slug);
                     for m in page.monitors {
                         if !inv.monitors.iter().any(|x| x.id == m.id) {
                             inv.monitors.push(m);
@@ -383,6 +404,9 @@ impl UptimeKuma {
             && let Some(e) = first_error
         {
             return Err(e.into());
+        }
+        if let Some(previous) = self.cache.last() {
+            inv.carry_over(&previous, self.cache.max_age());
         }
         Ok(inv)
     }
@@ -501,7 +525,12 @@ impl Provider for UptimeKumaProvider {
         }
         let k = &self.0;
         let inv = k.inventory().await?;
-        let items = inv.monitors.iter().map(|m| k.item(m)).collect();
+        // Monitors of a page taken over from an earlier answer are stale.
+        let items = inv
+            .monitors
+            .iter()
+            .map(|m| common::mark_stale_one(k.item(m), inv.parts.is_carried(&m.page), &k.ctx))
+            .collect();
         Ok(common::mark_stale(items, k.cache.stale(), &k.ctx))
     }
 }

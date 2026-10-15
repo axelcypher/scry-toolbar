@@ -10,8 +10,10 @@
 //! Status: one check per outpost that serves at least one provider, from
 //! `/api/v3/outposts/instances/<uuid>/health/` (one entry per running instance of the outpost):
 //! none is down (not connected), an instance whose version differs from the server's is
-//! degraded (outdated), otherwise ok. At most 25 outposts are asked per poll. An outpost list
-//! that cannot be read is a check of its own; the applications stay searchable.
+//! degraded (outdated), otherwise ok. At most 25 outposts are asked per poll. A list that cannot
+//! be read once keeps what it held last time (for up to ten times the cache time; marked stale in
+//! the search) and is a check of its own; an outpost whose health cannot be read once keeps its
+//! last health (for up to ten poll intervals).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,9 +34,10 @@ use scry_status::{Check, Health, StatusSource};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
 use crate::forge::web_address;
 
 pub const KIND: Kind = Kind {
@@ -237,6 +240,26 @@ pub struct Inventory {
     pub outposts: Vec<Outpost>,
     /// Lists that could not be read (`applications`, `outposts`), with the reason.
     pub failed: Vec<(&'static str, String)>,
+    /// When each list last answered, and which ones are taken over.
+    pub parts: AnsweredParts,
+}
+
+impl Inventory {
+    /// Takes the lists that could not be read from `previous` while their last real answer is
+    /// younger than `limit`: a list that fails once does not make its outposts (and their
+    /// confirmed problems) vanish.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
+        for (list, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, list, limit) {
+                continue;
+            }
+            match *list {
+                "applications" => self.applications = previous.applications.clone(),
+                "outposts" => self.outposts = previous.outposts.clone(),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// An authentik instance: search provider and status source.
@@ -247,8 +270,9 @@ pub struct Authentik {
     check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
-    /// The health of each outpost from the last poll, for the search.
-    health: Mutex<HashMap<String, OutpostHealth>>,
+    /// The health of each outpost from the polls, with the time it was read, for the search
+    /// and for an outpost whose health cannot be read once.
+    health: Mutex<HashMap<String, (OutpostHealth, Instant)>>,
 }
 
 impl std::fmt::Debug for Authentik {
@@ -381,6 +405,7 @@ impl Authentik {
             (apps, outposts) => {
                 match apps {
                     Ok(list) => {
+                        inv.parts.answered("applications");
                         inv.applications =
                             list.into_iter().filter_map(Application::from_raw).collect();
                     }
@@ -388,6 +413,7 @@ impl Authentik {
                 }
                 match outposts {
                     Ok(list) => {
+                        inv.parts.answered("outposts");
                         inv.outposts = list.into_iter().filter_map(Outpost::from_raw).collect();
                     }
                     Err(e) => inv.failed.push(("outposts", e.to_string())),
@@ -395,7 +421,10 @@ impl Authentik {
             }
         }
         for (list, e) in &inv.failed {
-            tracing::debug!(list, error = %e, "authentik list not readable; left out");
+            tracing::debug!(list, error = %e, "authentik list not readable; the last answer is kept");
+        }
+        if let Some(previous) = self.cache.last() {
+            inv.carry_over(&previous, self.cache.max_age());
         }
         Ok(inv)
     }
@@ -554,14 +583,23 @@ impl Provider for AuthentikProvider {
         }
         let a = &self.0;
         let inv = a.inventory().await?;
-        let mut items: Vec<Item> = inv.applications.iter().map(|x| a.app_item(x)).collect();
+        // Results of a list taken over from an earlier answer are stale.
+        let apps_stale = inv.parts.is_carried("applications");
+        let outposts_stale = inv.parts.is_carried("outposts");
+        let mut items: Vec<Item> = inv
+            .applications
+            .iter()
+            .map(|x| common::mark_stale_one(a.app_item(x), apps_stale, &a.ctx))
+            .collect();
         {
             let health = a.health.lock();
-            items.extend(
-                inv.outposts
-                    .iter()
-                    .map(|o| a.outpost_item(o, health.get(&o.id))),
-            );
+            items.extend(inv.outposts.iter().map(|o| {
+                common::mark_stale_one(
+                    a.outpost_item(o, health.get(&o.id).map(|(h, _)| h)),
+                    outposts_stale,
+                    &a.ctx,
+                )
+            }));
         }
         Ok(common::mark_stale(items, a.cache.stale(), &a.ctx))
     }
@@ -619,21 +657,37 @@ impl StatusSource for Authentik {
         }))
         .await;
         let mut health = HashMap::new();
+        let previous = std::mem::take(&mut *self.health.lock());
+        let keep = self.interval() * common::STALE_FACTOR;
         let url = self.admin_url("/outpost/outposts");
         for (o, result) in serving.iter().zip(results) {
             let (h, detail) = match result {
                 Ok(instances) => {
                     let h = OutpostHealth::of(&instances, ctx);
-                    health.insert(o.id.clone(), h.clone());
+                    health.insert(o.id.clone(), (h.clone(), Instant::now()));
                     (h.health, h.detail)
                 }
-                Err(e) => (
-                    Health::Unknown,
-                    format!(
-                        "{}: {e}",
-                        ctx.tr("Zustand nicht lesbar", "health not readable")
+                Err(e) => match previous.get(&o.id).filter(|(_, at)| at.elapsed() < keep) {
+                    // Not readable this time: the last health stays (with its old time).
+                    Some((last, at)) => {
+                        health.insert(o.id.clone(), (last.clone(), *at));
+                        (
+                            last.health,
+                            format!(
+                                "{} ({}: {e})",
+                                last.detail,
+                                ctx.tr("jetzt nicht lesbar", "not readable now")
+                            ),
+                        )
+                    }
+                    None => (
+                        Health::Unknown,
+                        format!(
+                            "{}: {e}",
+                            ctx.tr("Zustand nicht lesbar", "health not readable")
+                        ),
                     ),
-                ),
+                },
             };
             out.push(
                 Check::new(format!("outpost/{}", o.id), o.name.clone(), h)

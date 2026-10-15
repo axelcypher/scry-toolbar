@@ -19,7 +19,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, Ctx};
+use crate::common::{self, AnsweredParts, Ctx};
 
 /// Most runs asked for per repository (the newest ones; enough to find every workflow's last
 /// decisive run on the default branch in all but busy repositories).
@@ -249,6 +249,58 @@ pub fn ssh_address(s: &str) -> Option<String> {
     let (user, host) = user_host.split_once('@')?;
     (!user.is_empty() && !host.is_empty() && !path.is_empty() && !s.contains("://"))
         .then(|| s.to_owned())
+}
+
+/// The repositories of an instance (Gitea or GitHub).
+#[derive(Debug, Default)]
+pub struct Inventory {
+    pub repos: Vec<Repo>,
+    /// Owners whose repositories could not be read, with the reason.
+    pub failed: Vec<(String, String)>,
+    /// When the repositories of each owner (in lower case) last answered, and which owners
+    /// are taken over.
+    pub parts: AnsweredParts,
+}
+
+/// The key of an owner in [`Inventory::parts`].
+fn owner_key(owner: &str) -> String {
+    owner.trim().to_lowercase()
+}
+
+impl Inventory {
+    /// The repositories of `owner` answered now.
+    pub fn answered(&mut self, owner: &str) {
+        self.parts.answered(owner_key(owner));
+    }
+
+    /// Takes the repositories of the owners that could not be read from `previous`, while
+    /// that owner's last real answer is younger than `limit`: an owner that fails once does
+    /// not make its repositories, their verdicts and confirmed problems vanish.
+    pub fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
+        for (owner, _) in &self.failed {
+            let key = owner_key(owner);
+            if !self.parts.carry(&previous.parts, &key, limit) {
+                continue;
+            }
+            for r in previous.repos.iter().filter(|r| repo_owner(r) == key) {
+                if !self.repos.iter().any(|x| x.full_name == r.full_name) {
+                    self.repos.push(r.clone());
+                }
+            }
+        }
+    }
+
+    /// Whether a repository comes from an owner taken over from an earlier answer.
+    pub fn carried(&self, repo: &Repo) -> bool {
+        self.parts.is_carried(&repo_owner(repo))
+    }
+}
+
+/// The owner of a repository, in lower case.
+fn repo_owner(repo: &Repo) -> String {
+    repo.owner_and_name()
+        .map(|(o, _)| owner_key(o))
+        .unwrap_or_default()
 }
 
 // --- Workflow runs ---
@@ -497,6 +549,8 @@ pub const IDLE_RECHECK: Duration = Duration::from_secs(3600);
 pub struct RunMemory {
     verdicts: HashMap<String, Verdict>,
     checks: HashMap<String, Check>,
+    /// When the runs of a repository last gave a verdict.
+    answered: HashMap<String, Instant>,
     idle: HashMap<String, Instant>,
 }
 
@@ -513,6 +567,8 @@ impl RunMemory {
         self.verdicts
             .retain(|name, _| list.iter().any(|r| &r.full_name == name));
         self.checks
+            .retain(|name, _| list.iter().any(|r| &r.full_name == name));
+        self.answered
             .retain(|name, _| list.iter().any(|r| &r.full_name == name));
         list
     }
@@ -532,7 +588,8 @@ impl RunMemory {
             Some(v) => {
                 let c = check(repo, &v, ctx);
                 self.verdicts.insert(key.clone(), v);
-                self.checks.insert(key, c.clone());
+                self.checks.insert(key.clone(), c.clone());
+                self.answered.insert(key, now);
                 Some(c)
             }
             None => {
@@ -541,13 +598,32 @@ impl RunMemory {
                 }
                 self.verdicts.remove(&key);
                 self.checks.remove(&key);
+                self.answered.remove(&key);
                 None
             }
         }
     }
 
-    /// The check of a repository whose runs could not be read.
-    pub fn unreadable(&mut self, repo: &Repo, error: &str, ctx: &Ctx) -> Check {
+    /// The check of a repository whose runs could not be read: the last verdict's check while
+    /// it is younger than `keep` (so a confirmed failure does not vanish with one failed
+    /// request), else unknown.
+    pub fn unreadable(&mut self, repo: &Repo, error: &str, ctx: &Ctx, keep: Duration) -> Check {
+        let key = &repo.full_name;
+        let fresh = self.answered.get(key).is_some_and(|at| at.elapsed() < keep);
+        if fresh && let Some(last) = self.checks.get(key) {
+            let mut c = last.clone();
+            let note = format!(
+                "{}: {error}",
+                ctx.tr("jetzt nicht lesbar", "not readable now")
+            );
+            c.detail = Some(match c.detail.take() {
+                Some(d) => format!("{d} ({note})"),
+                None => note,
+            });
+            return c;
+        }
+        self.answered.remove(key);
+        self.verdicts.remove(key);
         let c = Check::new(
             format!("repo/{}", repo.full_name),
             repo.full_name.clone(),
@@ -777,6 +853,76 @@ mod tests {
 
     fn run(json: &str) -> RawRun {
         serde_json::from_str(json).unwrap()
+    }
+
+    fn repo(full_name: &str) -> Repo {
+        let (owner, name) = full_name.split_once('/').unwrap();
+        Repo::from_raw(RawRepo {
+            name: Some(name.into()),
+            full_name: Some(full_name.into()),
+            owner: Some(RawOwner {
+                login: Some(owner.into()),
+            }),
+            default_branch: Some("main".into()),
+            ..RawRepo::default()
+        })
+        .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_owner_that_fails_keeps_its_repositories_until_they_are_too_old() {
+        let limit = Duration::from_secs(1200);
+        let mut first = Inventory {
+            repos: vec![repo("tobias/a"), repo("HomeLab/apps")],
+            ..Inventory::default()
+        };
+        first.answered("tobias");
+        first.answered("homelab");
+        // `homelab` fails: its repository is taken over, `tobias` is current.
+        tokio::time::advance(Duration::from_secs(600)).await;
+        let mut second = Inventory {
+            repos: vec![repo("tobias/a")],
+            failed: vec![("homelab".into(), "HTTP 500".into())],
+            ..Inventory::default()
+        };
+        second.answered("tobias");
+        second.carry_over(&first, limit);
+        let names: Vec<&str> = second.repos.iter().map(|r| r.full_name.as_str()).collect();
+        assert_eq!(names, ["tobias/a", "HomeLab/apps"]);
+        assert!(second.carried(&second.repos[1]));
+        assert!(!second.carried(&second.repos[0]));
+        // Taking it over again does not make it younger.
+        tokio::time::advance(Duration::from_secs(600)).await;
+        let mut third = Inventory {
+            failed: vec![("homelab".into(), "HTTP 500".into())],
+            ..Inventory::default()
+        };
+        third.carry_over(&second, limit);
+        assert!(third.repos.is_empty(), "1200 s after its last answer");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_repository_whose_runs_fail_keeps_its_last_check_for_a_while() {
+        let ctx = ctx(false);
+        let keep = Duration::from_secs(300);
+        let r = repo("tobias/a");
+        let mut memory = RunMemory::default();
+        let runs = [run(
+            r#"{"id":1,"name":"ci","workflow_id":7,"head_branch":"main","status":"completed","conclusion":"failure","run_number":3}"#,
+        )];
+        let c = memory
+            .record(&r, Some(&runs), Instant::now(), &ctx)
+            .unwrap();
+        assert_eq!(c.health, Health::Degraded);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        let kept = memory.unreadable(&r, "timeout", &ctx, keep);
+        assert_eq!(kept.health, Health::Degraded, "the confirmed failure stays");
+        assert!(kept.detail.unwrap().contains("not readable now: timeout"));
+        assert!(memory.verdict("tobias/a").is_some());
+        tokio::time::advance(keep).await;
+        let gone = memory.unreadable(&r, "timeout", &ctx, keep);
+        assert_eq!(gone.health, Health::Unknown, "too old by now");
+        assert!(memory.verdict("tobias/a").is_none());
     }
 
     #[test]

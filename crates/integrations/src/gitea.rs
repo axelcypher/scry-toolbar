@@ -12,7 +12,10 @@
 //! archived, no mirror, no fork, Actions not switched off), `actions/runs` (Gitea 1.24+,
 //! Forgejo) or else `actions/tasks` (Gitea 1.22+), the newest 20 each. A repository whose
 //! newest decisive run of a workflow on the default branch failed is degraded (see
-//! [`forge::Verdict`]); one without any run is left alone for an hour.
+//! [`forge::Verdict`]); one without any run is left alone for an hour. An owner whose
+//! repositories cannot be read once keeps them (for up to ten times the cache time; marked stale
+//! in the search) and is a check of its own; a repository whose runs cannot be read once keeps
+//! its last check (for up to ten poll intervals).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -89,13 +92,7 @@ impl RunsApi {
     }
 }
 
-/// The repositories of an instance.
-#[derive(Debug, Default)]
-pub struct Inventory {
-    pub repos: Vec<Repo>,
-    /// Owners whose repositories could not be read, with the reason.
-    pub failed: Vec<(String, String)>,
-}
+pub use crate::forge::Inventory;
 
 /// A Gitea or Forgejo server: search provider and status source.
 pub struct Gitea {
@@ -274,9 +271,12 @@ impl Gitea {
             let mut first_error = None;
             for (owner, result) in owners.iter().zip(results) {
                 match result {
-                    Ok(list) => raw.extend(list),
+                    Ok(list) => {
+                        inv.answered(owner);
+                        raw.extend(list);
+                    }
                     Err(e) => {
-                        tracing::debug!(owner = %owner, error = %e, "Gitea owner not readable");
+                        tracing::debug!(owner = %owner, error = %e, "Gitea owner not readable; the last answer is kept");
                         inv.failed.push((owner.clone(), e.to_string()));
                         first_error.get_or_insert(e);
                     }
@@ -292,6 +292,9 @@ impl Gitea {
             if !inv.repos.iter().any(|x| x.full_name == r.full_name) {
                 inv.repos.push(r);
             }
+        }
+        if let Some(previous) = self.cache.last() {
+            inv.carry_over(&previous, self.cache.max_age());
         }
         Ok(inv)
     }
@@ -358,7 +361,14 @@ impl Provider for GiteaProvider {
             let memory = g.memory.lock();
             inv.repos
                 .iter()
-                .map(|r| forge::item(r, &g.ctx, SYSTEM, memory.verdict(&r.full_name)))
+                .map(|r| {
+                    // Repositories of an owner taken over from an earlier answer are stale.
+                    common::mark_stale_one(
+                        forge::item(r, &g.ctx, SYSTEM, memory.verdict(&r.full_name)),
+                        inv.carried(r),
+                        &g.ctx,
+                    )
+                })
                 .collect()
         };
         Ok(common::mark_stale(items, g.cache.stale(), &g.ctx))
@@ -406,7 +416,12 @@ impl StatusSource for Gitea {
                 Err(e) if matches!(e.kind(), ErrorKind::Unauthorized | ErrorKind::Forbidden) => {
                     denied.get_or_insert(e.to_string());
                 }
-                Err(e) => out.push(memory.unreadable(repo, &e.to_string(), ctx)),
+                Err(e) => out.push(memory.unreadable(
+                    repo,
+                    &e.to_string(),
+                    ctx,
+                    self.interval() * common::STALE_FACTOR,
+                )),
             }
         }
         if let Some(e) = denied {

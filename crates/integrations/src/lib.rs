@@ -250,7 +250,24 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         UptimeKuma,
         UptimeKumaProvider
     );
-    instances!(out, ctx, config.traefik, traefik, Traefik, TraefikProvider);
+    // Traefik's routers complement the bookmarks: a router with a bookmark's host is not a
+    // result of its own.
+    let bookmarks: Vec<url::Url> = config
+        .services
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.url.as_url().clone())
+        .collect();
+    for cfg in config.traefik.iter().filter(|c| c.enabled) {
+        match traefik::Traefik::with_bookmarks(cfg.clone(), ctx.clone(), &bookmarks) {
+            Ok(system) => {
+                out.providers
+                    .push(Arc::new(traefik::TraefikProvider(system.clone())));
+                out.sources.push(system);
+            }
+            Err(e) => out.failed.push(failure(traefik::KIND.key, &cfg.name, e)),
+        }
+    }
     instances!(out, ctx, config.gitea, gitea, Gitea, GiteaProvider);
     instances!(out, ctx, config.github, github, Github, GithubProvider);
     for f in &out.failed {

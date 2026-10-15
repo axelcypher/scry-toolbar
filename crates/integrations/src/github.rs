@@ -15,10 +15,16 @@
 //! left alone for an hour.
 //!
 //! Rate limits: every answer is asked for again with its `ETag` (`If-None-Match`); an unchanged
-//! answer (304) does not count against the limit. When the limit is used up
-//! (`x-ratelimit-remaining: 0`, or a 403/429 that says so), Scry sends nothing until it is
-//! renewed (`x-ratelimit-reset`, `Retry-After`, else a minute): the search shows the last
-//! answer, the status the last checks and one degraded check "rate limit".
+//! answer (304) does not count against the limit. The answers kept for that are bounded (at most
+//! 128, 4 MiB in all; the oldest go first). When the limit is used up
+//! (`x-ratelimit-remaining: 0`, a 403/429 that says so with its headers, or a 403 whose message
+//! names a rate limit, as GitHub's secondary limit may come without headers), Scry sends
+//! nothing until it is renewed (`x-ratelimit-reset`, `Retry-After`, else a minute): the search
+//! shows the last answer, the status the last checks and one degraded check "rate limit".
+//!
+//! An owner whose repositories cannot be read once keeps them (for up to ten times the cache
+//! time; marked stale in the search) and is a check of its own; a repository whose runs cannot
+//! be read once keeps its last check (for up to ten poll intervals).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,6 +76,8 @@ pub const MAX_RUN_REPOS: usize = 10;
 pub const DEFAULT_PAUSE: Duration = Duration::from_secs(60);
 /// Most answers kept for conditional requests.
 const MAX_ETAGS: usize = 128;
+/// Most bytes of the answers kept for conditional requests, in all.
+const MAX_ETAG_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -123,13 +131,50 @@ fn minutes(wait: Duration, german: bool) -> String {
 /// An answer kept with its `ETag`.
 type Tagged = (String, Arc<Vec<u8>>);
 
-/// The repositories of an instance.
+/// The answers kept for conditional requests, by address: at most [`MAX_ETAGS`] and
+/// [`MAX_ETAG_BYTES`] in all; the oldest are dropped first.
 #[derive(Debug, Default)]
-pub struct Inventory {
-    pub repos: Vec<Repo>,
-    /// Owners whose repositories could not be read, with the reason.
-    pub failed: Vec<(String, String)>,
+struct Etags {
+    /// Address → answer and the order it was stored in.
+    map: HashMap<String, (Tagged, u64)>,
+    bytes: usize,
+    next: u64,
 }
+
+impl Etags {
+    fn get(&self, key: &str) -> Option<Tagged> {
+        self.map.get(key).map(|(t, _)| t.clone())
+    }
+
+    fn insert(&mut self, key: String, tagged: Tagged) {
+        let size = tagged.1.len();
+        if let Some(((_, old), _)) = self.map.remove(&key) {
+            self.bytes -= old.len();
+        }
+        // An answer of more than a quarter of the room is not kept at all.
+        if size > MAX_ETAG_BYTES / 4 {
+            return;
+        }
+        while !self.map.is_empty()
+            && (self.map.len() >= MAX_ETAGS || self.bytes + size > MAX_ETAG_BYTES)
+        {
+            let oldest = self
+                .map
+                .iter()
+                .min_by_key(|(_, (_, order))| *order)
+                .map(|(k, _)| k.clone());
+            match oldest.and_then(|k| self.map.remove(&k)) {
+                Some(((_, body), _)) => self.bytes -= body.len(),
+                None => break,
+            }
+        }
+        self.next += 1;
+        self.bytes += size;
+        self.map.insert(key, (tagged, self.next));
+    }
+}
+
+pub use crate::forge::Inventory;
 
 /// A GitHub account or GitHub Enterprise Server: search provider and status source.
 pub struct Github {
@@ -140,7 +185,7 @@ pub struct Github {
     ctx: Ctx,
     cache: Cache<Inventory>,
     /// Answers by address, with their `ETag`.
-    etags: Mutex<HashMap<String, Tagged>>,
+    etags: Mutex<Etags>,
     /// No request before this time (the rate limit is used up).
     paused_until: Mutex<Option<Instant>>,
     owners_seen: Mutex<HashMap<String, Owner>>,
@@ -171,7 +216,7 @@ impl Github {
             check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
-            etags: Mutex::new(HashMap::new()),
+            etags: Mutex::new(Etags::default()),
             paused_until: Mutex::new(None),
             owners_seen: Mutex::new(HashMap::new()),
             login: Mutex::new(None),
@@ -321,7 +366,7 @@ impl Github {
             return Err(Failure::Paused(wait));
         }
         let key = url.to_string();
-        let known = self.etags.lock().get(&key).cloned();
+        let known = self.etags.lock().get(&key);
         let mut req = http.request_url(Method::GET, url);
         if let Some((tag, _)) = &known {
             req = req.header(header::IF_NONE_MATCH, tag.as_str());
@@ -334,6 +379,14 @@ impl Github {
                     let wait = retry_after.unwrap_or(DEFAULT_PAUSE);
                     self.pause(wait);
                     return Err(Failure::Paused(wait));
+                }
+                // GitHub's secondary rate limit may come as a plain 403 without headers; its
+                // message says so ("You have exceeded a secondary rate limit").
+                if let NetError::Forbidden { detail, .. } = &e
+                    && detail.to_ascii_lowercase().contains("rate limit")
+                {
+                    self.pause(DEFAULT_PAUSE);
+                    return Err(Failure::Paused(DEFAULT_PAUSE));
                 }
                 return Err(e.into());
             }
@@ -352,11 +405,7 @@ impl Github {
         let (bytes, at) = http.read_body(response).await?;
         let value = http.decode(&bytes, &at)?;
         if let Some(tag) = tag {
-            let mut etags = self.etags.lock();
-            if etags.len() >= MAX_ETAGS && !etags.contains_key(&key) {
-                etags.clear();
-            }
-            etags.insert(key, (tag, Arc::new(bytes)));
+            self.etags.lock().insert(key, (tag, Arc::new(bytes)));
         }
         Ok(value)
     }
@@ -474,10 +523,13 @@ impl Github {
             let mut first_error = None;
             for owner in &owners {
                 match self.owner_repos(http, &token, owner).await {
-                    Ok(list) => raw.extend(list),
+                    Ok(list) => {
+                        inv.answered(owner);
+                        raw.extend(list);
+                    }
                     Err(Failure::Paused(wait)) => return Err(self.paused_error(wait)),
                     Err(Failure::Net(e)) => {
-                        tracing::debug!(owner = %owner, error = %e, "GitHub owner not readable");
+                        tracing::debug!(owner = %owner, error = %e, "GitHub owner not readable; the last answer is kept");
                         inv.failed.push((owner.clone(), e.to_string()));
                         first_error.get_or_insert(e);
                     }
@@ -493,6 +545,9 @@ impl Github {
             if !inv.repos.iter().any(|x| x.full_name == r.full_name) {
                 inv.repos.push(r);
             }
+        }
+        if let Some(previous) = self.cache.last() {
+            inv.carry_over(&previous, self.cache.max_age());
         }
         Ok(inv)
     }
@@ -573,7 +628,14 @@ impl Provider for GithubProvider {
             let memory = g.memory.lock();
             inv.repos
                 .iter()
-                .map(|r| forge::item(r, &g.ctx, SYSTEM, memory.verdict(&r.full_name)))
+                .map(|r| {
+                    // Repositories of an owner taken over from an earlier answer are stale.
+                    common::mark_stale_one(
+                        forge::item(r, &g.ctx, SYSTEM, memory.verdict(&r.full_name)),
+                        inv.carried(r),
+                        &g.ctx,
+                    )
+                })
                 .collect()
         };
         Ok(common::mark_stale(items, g.cache.stale(), &g.ctx))
@@ -640,7 +702,12 @@ impl StatusSource for Github {
                     denied.get_or_insert(e.to_string());
                 }
                 Err(Failure::Net(e)) => {
-                    out.push(self.memory.lock().unreadable(repo, &e.to_string(), ctx));
+                    out.push(self.memory.lock().unreadable(
+                        repo,
+                        &e.to_string(),
+                        ctx,
+                        self.interval() * common::STALE_FACTOR,
+                    ));
                 }
             }
         }
@@ -1202,5 +1269,36 @@ mod tests {
             .await;
         let e = p.0.poll().await.unwrap_err();
         assert_eq!(e.kind, ProviderErrorKind::Unavailable, "{e}");
+    }
+
+    #[test]
+    fn kept_answers_are_bounded_by_count_and_size() {
+        let mut etags = Etags::default();
+        let body = |n: usize| Arc::new(vec![b'x'; n]);
+        for i in 0..(MAX_ETAGS + 10) {
+            etags.insert(format!("u{i}"), (format!("\"t{i}\""), body(10)));
+        }
+        assert_eq!(etags.map.len(), MAX_ETAGS);
+        assert!(etags.get("u0").is_none(), "the oldest went first");
+        assert!(etags.get(&format!("u{}", MAX_ETAGS + 9)).is_some());
+        // Large answers: the total stays within the limit.
+        let big = MAX_ETAG_BYTES / 4;
+        for i in 0..8 {
+            etags.insert(format!("big{i}"), ("\"b\"".into(), body(big)));
+        }
+        assert!(etags.bytes <= MAX_ETAG_BYTES, "{}", etags.bytes);
+        assert_eq!(
+            etags.bytes,
+            etags.map.values().map(|((_, b), _)| b.len()).sum::<usize>()
+        );
+        // Too large to keep at all; replacing an answer counts it once.
+        etags.insert("huge".into(), ("\"h\"".into(), body(big + 1)));
+        assert!(etags.get("huge").is_none());
+        etags.insert("big7".into(), ("\"b2\"".into(), body(5)));
+        assert_eq!(etags.get("big7").unwrap().0, "\"b2\"");
+        assert_eq!(
+            etags.bytes,
+            etags.map.values().map(|((_, b), _)| b.len()).sum::<usize>()
+        );
     }
 }
