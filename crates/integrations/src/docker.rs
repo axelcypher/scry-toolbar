@@ -217,11 +217,13 @@ impl Docker {
         Ok(self.http.get_json("info").await?)
     }
 
-    /// The logs page of a container: `logs_url` with `{name}` and `{id}` filled in.
+    /// The logs page of a container: `logs_url` with `{name}`, `{short_id}` and `{id}` filled in
+    /// (Dozzle links use the 12-character short id).
     fn logs_url(&self, c: &Container) -> Option<String> {
         let template = self.cfg.logs_url.as_deref()?;
         let filled = template
             .replace("{name}", &encode(c.name()))
+            .replace("{short_id}", &encode(c.short_id()))
             .replace("{id}", &encode(&c.id));
         url::Url::parse(&filled)
             .ok()
@@ -558,6 +560,21 @@ mod tests {
             )
         );
         assert_eq!(encode("a-b_c.d~e"), "a-b_c.d~e");
+        // Dozzle links use the short id.
+        let (_server, dozzle) = setup(
+            false,
+            Some("https://logs.example.internal/container/{short_id}"),
+        )
+        .await;
+        let long = Container {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            names: vec!["/web".into()],
+            ..Container::default()
+        };
+        assert_eq!(
+            dozzle.0.logs_url(&long).as_deref(),
+            Some("https://logs.example.internal/container/0123456789ab")
+        );
         assert_eq!(
             encode("{id}"),
             "%7Bid%7D",

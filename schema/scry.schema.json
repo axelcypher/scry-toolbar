@@ -256,7 +256,7 @@
           ]
         },
         "logs_url": {
-          "description": "Address that shows a container's logs, with `{name}` or `{id}`, e.g. a Dozzle URL\n\"https://logs.example.internal/container/{id}\".",
+          "description": "Address that shows a container's logs, with `{name}`, `{id}` or `{short_id}` (the\nfirst 12 characters of the id), e.g. a Dozzle URL\n\"https://logs.example.internal/container/{short_id}\".",
           "type": [
             "string",
             "null"
