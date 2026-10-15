@@ -37,6 +37,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 3 – Local sources (Nachtrag) | 4 | 8.9 | bestanden | [phase-3-attempt-4.md](phase-3-attempt-4.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
+| 5 – Network, home and services | 1 | 8.2 | nicht bestanden | [phase-5-attempt-1.md](phase-5-attempt-1.md) |
 
 ## Offene Punkte
 
@@ -108,3 +109,26 @@ Offen (für einen Nachtrags-Review):
 - Reviewer-Tests: `review-tests/phase-4-attempt-2.rs` (nach
   `crates/integrations/tests/review_phase4_v2.rs`) und `review-tests/phase-4-attempt-2.test.ts`
   (nach `ui/src/review/`). Die `befund_`-Tests belegen M1, N1 und N2.
+
+**Phase 5 (Stand nach Versuch 1, Note 8.2):** nicht bestanden. Geprüft wurde `601bd89`. Alle
+zehn Systeme sind mit Suche, Aktionen und Status da; die Prüfläufe sind grün. Offen:
+
+- Hoch: Ein abgelehntes DSM-Passwort wird bei jeder Suche und Abfrage erneut gesendet. DSMs
+  „Auto Block“ kann damit die Adresse des Rechners sperren (P5-H1).
+- Mittel:
+  - Home Assistant, OPNsense, UniFi, Synology und Vault leeren in `poll` den Such-Cache (keine
+    letzte Liste, kein „stale“). Home Assistant, OPNsense und UniFi fragen im Status dreimal;
+    die Doku sagt das Gegenteil (P5-M1).
+  - Teilausfälle verlieren ihre letzte Antwort (authentik, Uptime Kuma, Traefik, Gitea/GitHub)
+    oder lassen die ganze Abfrage scheitern (OPNsense, UniFi, Synology) (P5-M2).
+- Niedrig:
+  - Türen und Fenster in Home Assistant gelten bei „aus“ als ausgefallen (N1).
+  - Eine verneinte Klammer in einer Traefik-Regel ergibt trotzdem eine Adresse (N2).
+  - Das sekundäre GitHub-Limit ohne Header gilt als fehlendes Recht (N3).
+  - Doku: „repairs“, UniFi selbst gehostet, doppelter Abschnitt in `SECURITY.md`, Modellname in
+    den Commit-Zeilen (N4).
+  - Last der Statusabfragen (N5).
+  - Traefik-Router neben dem Dienstkatalog statt darin (N6).
+- Reviewer-Tests: `review-tests/phase-5-attempt-1.rs` (nach
+  `crates/integrations/tests/review_phase5_v1.rs`). Die 12 `befund_`-Tests belegen H1, M1, M2
+  und N1–N3.
