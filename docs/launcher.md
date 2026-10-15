@@ -102,7 +102,8 @@ the vaults are read for the first time, `o` says so.
 `=100 °F in °C`, `=2 GB in MiB`. Functions of one argument work without parentheses
 (`sqrt 2`, `sin pi`). Decimal marks follow the interface language: in English `1.5` and
 `1,000`; in German `1,5` and `1.000`, and `1.5` as well (a dot followed by exactly three digits
-groups thousands). Unit conversions show four decimals. Obvious results also appear without
+groups thousands when one to three digits without a leading zero come before it: `1.000`, but
+`0.125` is a decimal). Unit conversions show four decimals. Obvious results also appear without
 `=`. Enter copies the result; "Copy calculation" copies `2*(3+4) = 14`.
 
 **Web search.** `g weather berlin` searches Google. The engines and their keywords are set under

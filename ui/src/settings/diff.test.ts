@@ -65,8 +65,10 @@ describe('diffOps', () => {
 });
 
 describe('helpers', () => {
-  it('treats empty and missing as equal', () => {
-    expect(equal({ a: 1, b: '' }, { a: 1 })).toBe(true);
+  it('treats unset and missing as equal, but not an empty text', () => {
+    expect(equal({ a: 1, b: null }, { a: 1 })).toBe(true);
+    // `fallback = ""` is a value: it differs from an unset key.
+    expect(equal({ a: 1, b: '' }, { a: 1 })).toBe(false);
     expect(equal({ a: [1, 2] }, { a: [1, 2] })).toBe(true);
     expect(equal({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
   });

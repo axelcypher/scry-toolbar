@@ -21,6 +21,15 @@
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
 
+### Phase 3 follow-up (8.9) and phase 2 follow-up (8.7) fixed
+
+- The "Default" button of the fallback search also works when the file switches it off
+  (`fallback = ""`); an empty text is a value of its own when the window compares edits.
+- A text among web search engines in an inline list keeps the positions of the others; warnings
+  about vault paths and keyword collisions name the place in the file.
+- The same vault folder configured twice (or also detected) is indexed once; `o` says when vaults
+  are still being looked at; folders with a dot in their name count for the Start menu watcher.
+
 ### Phase 3 – review round 2 (8.7) and phase 2 follow-up (8.9) fixed
 
 - Settings: after a web search engine or a vault the loader skipped, edits land on the shown

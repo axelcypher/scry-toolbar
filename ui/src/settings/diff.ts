@@ -18,7 +18,11 @@ function isUnset(v: unknown): boolean {
   return v === undefined || v === null;
 }
 
-/** Deep equality for JSON values. */
+/**
+ * Deep equality for JSON values, as [`diffOps`] sees them: a missing key and `null` are the same
+ * (both mean "not set"), an empty text is a value of its own (`fallback = ""` switches the
+ * fallback off).
+ */
 export function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
@@ -27,7 +31,7 @@ export function equal(a: unknown, b: unknown): boolean {
   if (isObject(a) && isObject(b)) {
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
     for (const k of keys) {
-      if (!equal(isEmpty(a[k]) ? undefined : a[k], isEmpty(b[k]) ? undefined : b[k])) return false;
+      if (!equal(isUnset(a[k]) ? undefined : a[k], isUnset(b[k]) ? undefined : b[k])) return false;
     }
     return true;
   }

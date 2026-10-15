@@ -31,6 +31,14 @@ const MAX_SETTLE: Duration = Duration::from_secs(10);
 /// Files whose changes can change the list (shortcuts and programs).
 const LAUNCHABLE: &[&str] = &["lnk", "url", "exe", "appref-ms"];
 
+/// Files that change all the time in program folders and never are applications.
+fn noise(p: &Path) -> bool {
+    matches!(
+        extension(p).as_str(),
+        "log" | "tmp" | "txt" | "ini" | "json" | "xml" | "db" | "dat" | "cfg" | "lock"
+    )
+}
+
 /// Whether a file system event can change the application list: a shortcut or program, or a
 /// folder that appeared, vanished or was renamed. Log or settings files of portable programs in
 /// an extra folder do not count.
@@ -43,10 +51,12 @@ fn relevant(event: &notify::Event) -> bool {
             | EventKind::Remove(_)
             | EventKind::Modify(notify::event::ModifyKind::Name(_))
     );
+    // A new, removed or renamed folder (also one with a dot in its name, "App 2.1").
+    let folder = |p: &PathBuf| p.extension().is_none() || p.is_dir() || !p.exists();
     event
         .paths
         .iter()
-        .any(|p| launchable(p) || (structural && p.extension().is_none()))
+        .any(|p| launchable(p) || (structural && folder(p) && !noise(p)))
 }
 
 /// Words that make a name the uninstaller of another program when the name starts or ends with
@@ -651,6 +661,10 @@ mod tests {
         assert!(!relevant(&event(data, r"D:\Tools\tool.log")));
         assert!(!relevant(&event(create, r"D:\Tools\settings.ini")));
         assert!(!relevant(&event(data, r"D:\Tools\cache")));
+        // A removed folder with a dot in its name counts, a removed log file does not.
+        let remove = notify::EventKind::Remove(notify::event::RemoveKind::Any);
+        assert!(relevant(&event(remove, r"C:\SM\App 2.1")));
+        assert!(!relevant(&event(remove, r"D:\Tools\old.log")));
     }
 
     #[tokio::test]
