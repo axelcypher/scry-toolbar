@@ -22,6 +22,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+scry-ai.workspace = true
 scry-common.workspace = true
 scry-config.workspace = true
 scry-core.workspace = true

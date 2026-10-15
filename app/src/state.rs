@@ -68,6 +68,8 @@ pub struct AppState {
     pub tray_language: Mutex<&'static str>,
     /// The user chose "Quit"; window events must not keep the process alive.
     pub quitting: AtomicBool,
+    /// Questions to Claude Code and Codex, and the conversations (in memory only).
+    pub ai: scry_ai::AiHub,
 }
 
 impl std::fmt::Debug for AppState {

@@ -138,6 +138,20 @@ pub fn run() -> Result<(), StartError> {
     let secrets = Secrets::new(store.clone(), loaded.config.vault.as_ref());
     let args = parse_args(std::env::args());
 
+    // AI answers go to the launcher only; the handle is known once the app is built.
+    let ai_app: Arc<std::sync::OnceLock<tauri::AppHandle>> = Arc::new(std::sync::OnceLock::new());
+    let ai_sink = ai_app.clone();
+    let ai = scry_ai::AiHub::new(
+        scry_ai::Settings::from_config(&loaded.config.ai, &paths.data_dir),
+        tauri::async_runtime::handle().inner().clone(),
+        Arc::new(move |event| {
+            if let Some(app) = ai_sink.get()
+                && let Err(e) = tauri::Emitter::emit_to(app, launcher::LABEL, "ai-event", &event)
+            {
+                tracing::debug!(error = %e, "cannot deliver an AI event");
+            }
+        }),
+    );
     let autostart: Arc<dyn autostart::AutostartBackend> =
         Arc::new(autostart::WinAutostart::current().map_err(StartError::Platform)?);
     let state = Arc::new(AppState {
@@ -179,6 +193,7 @@ pub fn run() -> Result<(), StartError> {
         },
         tray_language: Mutex::new(""),
         quitting: AtomicBool::new(false),
+        ai,
     });
 
     let app = tauri::Builder::default()
@@ -223,9 +238,17 @@ pub fn run() -> Result<(), StartError> {
             commands::open_location,
             commands::local_status,
             commands::settings_pick_path,
+            commands::ai_ask,
+            commands::ai_follow_up,
+            commands::ai_cancel,
+            commands::ai_conversation,
+            commands::ai_copy,
+            commands::ai_open_terminal,
+            commands::ai_check,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            let _ = ai_app.set(handle.clone());
             let state = app.state::<Arc<AppState>>().inner().clone();
             for d in state.diagnostics.read().iter() {
                 tracing::warn!("{d}");

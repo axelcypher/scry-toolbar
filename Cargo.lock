@@ -3746,6 +3746,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap 2.14.2",
  "parking_lot",
+ "scry-ai",
  "scry-common",
  "scry-config",
  "scry-core",

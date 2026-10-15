@@ -410,6 +410,108 @@ pub async fn settings_pick_path(
         .map_err(CommandError::failed)?
 }
 
+/// Why an AI command did not work: a code of `scry_ai::ErrorCode`, or `platform.<kind>` when
+/// Windows refused (clipboard, starting the terminal). The launcher words it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AiFailure {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl From<scry_ai::AiError> for AiFailure {
+    fn from(e: scry_ai::AiError) -> Self {
+        Self {
+            code: e.code.as_str().to_owned(),
+            message: e.message,
+            detail: e.detail,
+        }
+    }
+}
+
+impl From<scry_core::PlatformError> for AiFailure {
+    fn from(e: scry_core::PlatformError) -> Self {
+        let kind = serde_json::to_value(e.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "failed".to_owned());
+        let message = e.to_string();
+        // What it was about (the program) and Windows' own words.
+        let detail = [e.target, e.detail]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(": ");
+        Self {
+            code: format!("platform.{kind}"),
+            message,
+            detail: (!detail.is_empty()).then_some(detail),
+        }
+    }
+}
+
+/// Asks Claude Code or Codex (`tool`; the default program when `None`). Returns the
+/// conversation; the answer arrives as `ai-event`s on the launcher window. Nothing is sent
+/// before the user pressed Enter on an "ask" result or in the answer view.
+#[tauri::command]
+pub fn ai_ask(
+    state: S<'_>,
+    tool: Option<scry_ai::Tool>,
+    question: String,
+) -> Result<u64, AiFailure> {
+    Ok(state.ai.ask(tool, &question)?)
+}
+
+/// A follow-up question in a conversation (continues the program's session).
+#[tauri::command]
+pub fn ai_follow_up(state: S<'_>, conversation: u64, question: String) -> Result<(), AiFailure> {
+    Ok(state.ai.follow_up(conversation, &question)?)
+}
+
+/// Cancels the running question of a conversation (or all of them); the program and everything
+/// it started are ended.
+#[tauri::command]
+pub fn ai_cancel(state: S<'_>, conversation: Option<u64>) {
+    state.ai.cancel(conversation);
+}
+
+/// A conversation as it is now (the launcher shows it again after a reload of its page).
+#[tauri::command]
+pub fn ai_conversation(state: S<'_>, conversation: u64) -> Option<scry_ai::ConversationView> {
+    state.ai.conversation(conversation)
+}
+
+/// Copies the last answer or the whole conversation. The text comes from the backend's own
+/// copy of the conversation, not from the web view.
+#[tauri::command(async)]
+pub fn ai_copy(state: S<'_>, conversation: u64, what: scry_ai::CopyWhat) -> Result<(), AiFailure> {
+    let text = state.ai.copy_text(conversation, what)?;
+    Ok(state.platform.copy(&text)?)
+}
+
+/// Continues a conversation in a new console window (Windows Terminal when installed) and
+/// hides the launcher. The program and its arguments are built by the backend from the
+/// conversation's session, never taken from the web view.
+#[tauri::command(async)]
+pub fn ai_open_terminal(app: AppHandle, state: S<'_>, conversation: u64) -> Result<(), AiFailure> {
+    let launch = state.ai.terminal(conversation)?;
+    state
+        .platform
+        .launch(&launch.program, &launch.args, Some(&launch.cwd), false)?;
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || launcher::hide(&handle));
+    Ok(())
+}
+
+/// Finds Claude Code and Codex with the saved settings and asks them for their version (the
+/// settings page "AI").
+#[tauri::command]
+pub async fn ai_check(state: S<'_>) -> Result<Vec<scry_ai::ToolStatus>, CommandError> {
+    let hub = state.ai.clone();
+    Ok(hub.check().await)
+}
+
 fn pick_path(app: &AppHandle, kind: &str, title: &str) -> Result<Option<String>, CommandError> {
     let kind = match kind {
         "folder" => scry_win::dialog::Pick::Folder,
@@ -491,6 +593,21 @@ mod tests {
             let err = check_target(bad).unwrap_err();
             assert_eq!(err.code, "foreign-credential", "{bad:?}");
         }
+    }
+
+    #[test]
+    fn ai_failures_carry_codes() {
+        let v = |f: AiFailure| serde_json::to_value(f).unwrap();
+        let ai = v(AiFailure::from(
+            scry_ai::AiError::new(scry_ai::ErrorCode::NoSession, "no session").with_detail("x"),
+        ));
+        assert_eq!(ai["code"], "no-session");
+        assert_eq!(ai["detail"], "x");
+        let platform = v(AiFailure::from(scry_core::PlatformError::new(
+            scry_core::PlatformErrorKind::ClipboardBusy,
+        )));
+        assert_eq!(platform["code"], "platform.clipboard-busy");
+        assert!(platform.get("detail").is_none());
     }
 
     #[test]

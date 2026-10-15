@@ -27,6 +27,13 @@ const COMMANDS: &[&str] = &[
     "open_location",
     "local_status",
     "settings_pick_path",
+    "ai_ask",
+    "ai_follow_up",
+    "ai_cancel",
+    "ai_conversation",
+    "ai_copy",
+    "ai_open_terminal",
+    "ai_check",
 ];
 
 fn main() {

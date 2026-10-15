@@ -135,6 +135,23 @@ const texts = {
   'local.obsidian.unreachable': ['Nicht erreichbar, wird jede Minute erneut versucht: {paths}', 'Not reachable, tried again every minute: {paths}'],
   'local.apps.reading': ['Anwendungen werden gelesen …', 'Applications are being read …'],
   'local.apps.count': ['Anwendungen gefunden: {count}', 'Applications found: {count}'],
+  'nav.ai': ['KI', 'AI'],
+  'ai.note.login': [
+    'Scry fragt Claude Code und Codex über ihre offiziellen Programme mit deiner eigenen Anmeldung. Scry liest, kopiert oder speichert deren Zugangsdaten nie; angemeldet wird einmal im Terminal („claude“ bzw. „codex login“).',
+    'Scry asks Claude Code and Codex through their official programs with your own login. Scry never reads, copies or stores their credentials; sign in once in a terminal ("claude" or "codex login").',
+  ],
+  'ai.note.subscription': [
+    'Jede Frage läuft über dein Abo bzw. Konto beim Anbieter; ob dessen Bedingungen diese Nutzung erlauben, prüfst du selbst. Gesendet werden nur deine Frage und deine Rückfragen; die Programme dürfen nichts ändern (siehe Doku).',
+    'Every question uses your subscription or account with the provider; whether its terms allow this use is for you to check. Only your question and follow-ups are sent; the programs may not change anything (see the docs).',
+  ],
+  'ai.check': ['Erneut prüfen', 'Check again'],
+  'ai.checking': ['Wird geprüft …', 'Checking …'],
+  'ai.found': ['Gefunden: {program} · Version {version}', 'Found: {program} · version {version}'],
+  'ai.found.npm': ['Gefunden (aus dem npm-Paket): {program} · Version {version}', 'Found (from the npm package): {program} · version {version}'],
+  'ai.found.noversion': ['Gefunden: {program} · Version unbekannt ({error})', 'Found: {program} · version unknown ({error})'],
+  'ai.off': ['Ausgeschaltet.', 'Switched off.'],
+  'ai.check.failed': ['Prüfung nicht möglich: {error}', 'Check not possible: {error}'],
+  'ai.saved.only': ['Geprüft wird die gespeicherte Einstellung; Änderungen zuerst speichern.', 'The saved settings are checked; save changes first.'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type TextKey = keyof typeof texts;

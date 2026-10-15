@@ -93,6 +93,10 @@ pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
     *state.diagnostics.write() = loaded.diagnostics;
 
     state.engine.set_config(EngineConfig::from(config.as_ref()));
+    state.ai.set_settings(scry_ai::Settings::from_config(
+        &config.ai,
+        &state.paths.data_dir,
+    ));
     *state.secrets.write() = Secrets::new(state.store.clone(), config.vault.as_ref());
     register_providers(app, state);
     register_hotkey(state);
@@ -166,6 +170,7 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
         &config,
         ui.language,
     ));
+    providers.extend(scry_ai::ai_providers(&config.ai, german));
     state.engine.set_providers(providers, &config.providers);
     *state.providers.write() = state.engine.providers();
 }

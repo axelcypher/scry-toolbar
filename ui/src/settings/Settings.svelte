@@ -13,6 +13,7 @@
     Search,
     Settings2,
     ShieldCheck,
+    Sparkles,
     TriangleAlert,
     Vault as VaultIcon,
   } from '@lucide/svelte';
@@ -32,6 +33,7 @@
   import { commandErrorText, diagnosticText } from './messages';
   import SchemaForm from './SchemaForm.svelte';
   import About from './pages/About.svelte';
+  import AiPage from './pages/Ai.svelte';
   import Audit from './pages/Audit.svelte';
   import Diagnostics from './pages/Diagnostics.svelte';
   import Integrations from './pages/Integrations.svelte';
@@ -50,6 +52,7 @@
     | 'providers'
     | 'local'
     | 'integrations'
+    | 'ai'
     | 'secrets'
     | 'vault'
     | 'diagnostics'
@@ -64,6 +67,7 @@
     { id: 'providers', icon: LayoutGrid },
     { id: 'local', icon: HardDrive },
     { id: 'integrations', icon: Plug },
+    { id: 'ai', icon: Sparkles },
     { id: 'secrets', icon: KeyRound },
     { id: 'vault', icon: VaultIcon },
     { id: 'diagnostics', icon: Activity },
@@ -399,6 +403,13 @@
         saved={(original.integrations ?? {}) as Record<string, unknown[]>}
         diagnostics={snapshot.diagnostics}
         bind:value={() => (draft.integrations ?? {}) as Record<string, unknown[]>, (v) => (draft = { ...draft, integrations: v })}
+      />
+    {:else if section === 'ai'}
+      <AiPage
+        schema={snapshot.schema}
+        revision={snapshot.revision}
+        dirty={!equal(original.ai, draft.ai)}
+        bind:value={() => (draft.ai ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, ai: v })}
       />
     {:else if section === 'secrets'}
       <Secrets />

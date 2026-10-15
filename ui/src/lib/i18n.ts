@@ -1,7 +1,7 @@
 // German and English texts of the user interface.
 
 import { lang, type Lang } from './lang.svelte';
-import type { Action, HotkeyProblem, ProviderError, ProviderState, Risk } from './types';
+import type { Action, AiFailure, AiTool, HotkeyProblem, ProviderError, ProviderState, Risk } from './types';
 
 export type { Lang };
 
@@ -64,6 +64,44 @@ const de = {
   'provider.error.unsupported': 'Nicht unterstützt: {detail}',
   'provider.error.invalid-request': 'Ungültige Anfrage: {detail}',
   'provider.error.failed': 'Fehler: {detail}',
+  'ai.busy': '{tool} antwortet …',
+  'ai.busy.hint': 'Esc bricht ab',
+  'ai.waiting': 'Wird gestartet …',
+  'ai.followup': 'Rückfrage an {tool} …',
+  'ai.followup.label': 'Rückfrage',
+  'ai.copy': 'Antwort kopieren',
+  'ai.copy-all': 'Verlauf kopieren',
+  'ai.terminal': 'Im Terminal öffnen',
+  'ai.new': 'Neue Frage',
+  'ai.back': 'Zurück',
+  'ai.cancel': 'Abbrechen',
+  'ai.answer': 'Antwort von {tool}',
+  'ai.account': 'Über dein eigenes Konto bei {tool}',
+  'ai.warning.truncated': 'Die Antwort ist sehr lang; der Rest wurde weggelassen.',
+  'ai.warning.overlong-line': 'Eine Zeile der Ausgabe war zu lang und wurde übersprungen.',
+  'ai.warning.rate-limit-near': 'Das Nutzungslimit ist fast erreicht.',
+  'ai.error.disabled': 'Die KI-Werkzeuge oder {tool} sind in den Einstellungen ausgeschaltet.',
+  'ai.error.not-found': '{tool} wurde nicht gefunden. Installieren oder den Pfad in den Einstellungen (KI) eintragen.',
+  'ai.error.script-only':
+    'Gefunden wurde nur ein Skript ({detail}). Scry startet keine Skripte; bitte das Programm (.exe) installieren oder seinen Pfad eintragen.',
+  'ai.error.spawn': '{tool} konnte nicht gestartet werden: {detail}',
+  'ai.error.working-dir': 'Der Arbeitsordner ist nicht verfügbar: {detail}',
+  'ai.error.not-logged-in': '{tool} ist nicht angemeldet. Einmal in einem Terminal „{login}“ ausführen und anmelden.',
+  'ai.error.rate-limited': 'Das Nutzungslimit von {tool} ist erreicht. {detail}',
+  'ai.error.timeout': 'Keine Antwort innerhalb des Zeitlimits; {tool} wurde beendet.',
+  'ai.error.cancelled': 'Abgebrochen.',
+  'ai.error.exit-code': '{tool} wurde mit einem Fehler beendet. {detail}',
+  'ai.error.failed': '{tool} meldet einen Fehler: {detail}',
+  'ai.error.bad-output': '{tool} hat keine verständliche Antwort geliefert. {detail}',
+  'ai.error.empty-question': 'Die Frage ist leer.',
+  'ai.error.too-long': 'Die Frage ist zu lang für eine Befehlszeile (höchstens 24 000 Zeichen, mit Verlauf).',
+  'ai.error.unknown-conversation': 'Das Gespräch ist nicht mehr vorhanden; bitte neu fragen.',
+  'ai.error.no-session': '{tool} hat für dieses Gespräch keine Sitzung behalten.',
+  'ai.error.platform.not-found': 'Das Programm wurde nicht gefunden: {detail}',
+  'ai.error.platform.clipboard-busy': 'Die Zwischenablage wird gerade von einem anderen Programm verwendet.',
+  'ai.error.platform.timeout': 'Windows hat nicht rechtzeitig reagiert.',
+  'ai.error.platform.unavailable': 'Die Verbindung von Scry zu Windows läuft nicht; bitte Scry neu starten.',
+  'ai.error.platform.failed': 'Windows konnte das nicht ausführen: {detail}',
 } as const;
 
 type Key = keyof typeof de;
@@ -128,6 +166,44 @@ const en: Record<Key, string> = {
   'provider.error.unsupported': '{detail}',
   'provider.error.invalid-request': '{detail}',
   'provider.error.failed': '{detail}',
+  'ai.busy': '{tool} is answering…',
+  'ai.busy.hint': 'Esc cancels',
+  'ai.waiting': 'Starting…',
+  'ai.followup': 'Follow-up question to {tool}…',
+  'ai.followup.label': 'Follow-up question',
+  'ai.copy': 'Copy answer',
+  'ai.copy-all': 'Copy conversation',
+  'ai.terminal': 'Open in terminal',
+  'ai.new': 'New question',
+  'ai.back': 'Back',
+  'ai.cancel': 'Cancel',
+  'ai.answer': 'Answer of {tool}',
+  'ai.account': 'With your own {tool} account',
+  'ai.warning.truncated': 'The answer is very long; the rest was left out.',
+  'ai.warning.overlong-line': 'A line of output was too long and was skipped.',
+  'ai.warning.rate-limit-near': 'The usage limit is nearly reached.',
+  'ai.error.disabled': 'The AI tools or {tool} are switched off in the settings.',
+  'ai.error.not-found': '{tool} was not found. Install it or set its path in the settings (AI).',
+  'ai.error.script-only':
+    'Only a script was found ({detail}). Scry does not start scripts; please install the program (.exe) or set its path.',
+  'ai.error.spawn': '{tool} could not be started: {detail}',
+  'ai.error.working-dir': 'The working folder is not available: {detail}',
+  'ai.error.not-logged-in': '{tool} is not signed in. Run "{login}" once in a terminal and sign in.',
+  'ai.error.rate-limited': 'The usage limit of {tool} is reached. {detail}',
+  'ai.error.timeout': 'No answer within the time limit; {tool} was ended.',
+  'ai.error.cancelled': 'Cancelled.',
+  'ai.error.exit-code': '{tool} ended with an error. {detail}',
+  'ai.error.failed': '{tool} reports an error: {detail}',
+  'ai.error.bad-output': '{tool} gave no answer Scry understands. {detail}',
+  'ai.error.empty-question': 'The question is empty.',
+  'ai.error.too-long': 'The question is too long for a command line (at most 24,000 characters, with the earlier exchange).',
+  'ai.error.unknown-conversation': 'The conversation is gone; please ask again.',
+  'ai.error.no-session': '{tool} kept no session of this conversation.',
+  'ai.error.platform.not-found': 'The program was not found: {detail}',
+  'ai.error.platform.clipboard-busy': 'The clipboard is in use by another program.',
+  'ai.error.platform.timeout': 'Windows did not respond in time.',
+  'ai.error.platform.unavailable': "Scry's connection to Windows is not running; please restart Scry.",
+  'ai.error.platform.failed': 'Windows could not do it: {detail}',
 };
 
 const dictionaries: Record<Lang, Record<Key, string>> = { de, en };
@@ -178,6 +254,30 @@ export function riskLabel(risk: Risk): string {
 export function providerErrorText(e: ProviderError): string {
   const key = `provider.error.${e.kind}` as Key;
   return key in de ? t(key, { detail: e.message }) : e.message;
+}
+
+/** Display name of an AI program. */
+export function aiToolName(tool: AiTool): string {
+  return tool === 'codex' ? 'Codex' : 'Claude Code';
+}
+
+/** Why a question or an AI command failed, by its code; the program's words are the detail. */
+export function aiErrorText(e: AiFailure, tool: AiTool): string {
+  const key = `ai.error.${e.code}` as Key;
+  if (!(key in de)) return e.detail ? `${e.message}: ${e.detail}` : e.message;
+  const text = t(key, {
+    tool: aiToolName(tool),
+    login: tool === 'codex' ? 'codex login' : 'claude',
+    detail: e.detail ?? (e.code === 'failed' || e.code === 'spawn' ? e.message : ''),
+  }).trim();
+  // Without a detail, "…: " has nothing to introduce.
+  return text.endsWith(':') ? `${text.slice(0, -1)}.` : text;
+}
+
+/** A warning during an answer: known codes in the interface's language, else the program's text. */
+export function aiWarningText(code: string | undefined, text: string): string {
+  const key = `ai.warning.${code ?? ''}` as Key;
+  return code && key in de ? t(key) : text;
 }
 
 export function providerStateLabel(state: ProviderState): string {

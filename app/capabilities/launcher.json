@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "launcher",
-  "description": "The launcher shows data of other systems, so it may only search, run actions through the engine and manage its own window.",
+  "description": "The launcher shows data of other systems, so it may only search, run actions through the engine, manage its own window and ask the AI tools (questions, follow-ups, cancel, copy and open in terminal of its own conversations).",
   "windows": ["launcher"],
   "permissions": [
     "core:event:default",
@@ -12,6 +12,12 @@
     "allow-forget",
     "allow-launcher-hide",
     "allow-launcher-resize",
-    "allow-settings-open"
+    "allow-settings-open",
+    "allow-ai-ask",
+    "allow-ai-follow-up",
+    "allow-ai-cancel",
+    "allow-ai-conversation",
+    "allow-ai-copy",
+    "allow-ai-open-terminal"
   ]
 }

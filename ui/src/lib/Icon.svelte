@@ -110,6 +110,7 @@
     refresh: RefreshCw,
     restart: RotateCw,
     scry: Sparkles,
+    sparkles: Sparkles,
     search: Search,
     server: Server,
     settings: Settings,

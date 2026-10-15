@@ -4,6 +4,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   ActionOutcome,
+  AiEvent,
+  AiTool,
+  AiToolStatus,
+  ConversationView,
   Diagnostic,
   ExecError,
   Health,
@@ -24,11 +28,28 @@ export const api = {
   hide: (): Promise<void> => invoke('launcher_hide'),
   resize: (height: number): Promise<void> => invoke('launcher_resize', { height }),
   openSettings: (section?: string): Promise<void> => invoke('settings_open', { section: section ?? null }),
+  /** Asks Claude Code or Codex; returns the conversation, the answer arrives as `ai-event`s. */
+  aiAsk: (tool: AiTool | null, question: string): Promise<number> => invoke('ai_ask', { tool, question }),
+  aiFollowUp: (conversation: number, question: string): Promise<void> =>
+    invoke('ai_follow_up', { conversation, question }),
+  /** Cancels the running question of a conversation (or all of them with `null`). */
+  aiCancel: (conversation: number | null): Promise<void> => invoke('ai_cancel', { conversation }),
+  aiConversation: (conversation: number): Promise<ConversationView | null> =>
+    invoke('ai_conversation', { conversation }),
+  /** Copies the last answer or the whole conversation (from the backend's copy). */
+  aiCopy: (conversation: number, what: 'answer' | 'exchange'): Promise<void> =>
+    invoke('ai_copy', { conversation, what }),
+  /** Continues the conversation in a new console window; the launcher hides. */
+  aiOpenTerminal: (conversation: number): Promise<void> => invoke('ai_open_terminal', { conversation }),
 };
 
 /** Returns `true` if `e` is an `ExecError` from the backend. */
 export function isExecError(e: unknown): e is ExecError {
   return typeof e === 'object' && e !== null && 'error' in e && 'message' in e;
+}
+
+export function onAiEvent(cb: (e: AiEvent) => void): Promise<UnlistenFn> {
+  return listen<AiEvent>('ai-event', (e) => cb(e.payload));
 }
 
 export function onSearchUpdate(cb: (u: SearchUpdate) => void): Promise<UnlistenFn> {
@@ -184,6 +205,8 @@ export const settingsApi = {
   /** Windows' own dialog to choose a folder or a program; `null` when cancelled. */
   pickPath: (kind: 'folder' | 'program', title: string): Promise<string | null> =>
     invoke('settings_pick_path', { kind, title }),
+  /** Finds Claude Code and Codex with the saved settings and asks them for their version. */
+  aiCheck: (): Promise<AiToolStatus[]> => invoke('ai_check'),
 };
 
 export function onSection(cb: (section: string) => void): Promise<UnlistenFn> {

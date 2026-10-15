@@ -1,11 +1,22 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { Search, LoaderCircle, TriangleAlert, Settings as SettingsIcon } from '@lucide/svelte';
-  import { api, isExecError, onConfigChanged, onHidden, onSearchUpdate, onShown, onStatusChanged } from '../lib/ipc';
-  import { actionLabel, hotkeyErrorText, providerErrorText, setLanguage, t } from '../lib/i18n';
+  import { api, isExecError, onAiEvent, onConfigChanged, onHidden, onSearchUpdate, onShown, onStatusChanged } from '../lib/ipc';
+  import { actionLabel, aiErrorText, hotkeyErrorText, providerErrorText, setLanguage, t } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
-  import type { Action, ExecError, Ranked, SearchUpdate, StatusLine, UiState } from '../lib/types';
+  import type { Action, AiFailure, AiTool, ExecError, Ranked, SearchUpdate, StatusLine, UiState } from '../lib/types';
   import ActionPanel from './ActionPanel.svelte';
+  import AnswerView from './AnswerView.svelte';
+  import {
+    addFollowUp,
+    applyAiEvent,
+    askOf,
+    assignConversation,
+    failLast,
+    isRunning,
+    startAnswer,
+    type Answer,
+  } from './answer';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
   import { applyUpdate, canConfirm, keepSelection, keyToCommand, repeatsWhileHeld } from './logic';
@@ -35,6 +46,10 @@
   } | null>(null);
   /** An action is running; further Enter presses wait for it. */
   let executing = $state(false);
+  /** The answer view (a conversation with Claude Code or Codex) replaces the results. */
+  let answer = $state<Answer | null>(null);
+  /** The conversation can be continued in a terminal. */
+  let answerTerminal = $state(false);
   let enterDown = false;
   let input = $state<HTMLInputElement>();
   let root = $state<HTMLElement>();
@@ -103,8 +118,92 @@
     }
   }
 
+  /** The failure of an AI command, as the backend sends it (or as text). */
+  function aiFailure(e: unknown): AiFailure {
+    if (typeof e === 'object' && e !== null && 'code' in e && 'message' in e) return e as AiFailure;
+    return { code: 'failed', message: String(e) };
+  }
+
+  /** Enter on an "ask" result: the question goes to the program now, the answer view opens. */
+  async function startAi(tool: AiTool, question: string): Promise<void> {
+    panelOpen = false;
+    confirm = null;
+    toast = null;
+    answerTerminal = false;
+    answer = startAnswer(tool, question, update?.query.keyword ?? null);
+    try {
+      const conversation = await api.aiAsk(tool, question);
+      if (answer) answer = assignConversation(answer, conversation);
+    } catch (e) {
+      if (answer) answer = failLast(answer, aiFailure(e));
+    }
+  }
+
+  async function followUpAi(question: string): Promise<void> {
+    if (!answer || answer.conversation === null) return;
+    const conversation = answer.conversation;
+    answer = addFollowUp(answer, question);
+    try {
+      await api.aiFollowUp(conversation, question);
+    } catch (e) {
+      if (answer) answer = failLast(answer, aiFailure(e));
+    }
+  }
+
+  function cancelAi(): void {
+    if (answer?.conversation != null) void api.aiCancel(answer.conversation);
+  }
+
+  async function copyAi(what: 'answer' | 'exchange'): Promise<void> {
+    if (answer?.conversation == null) return;
+    try {
+      await api.aiCopy(answer.conversation, what);
+      showToast(t('toast.copied'));
+    } catch (e) {
+      showToast(aiErrorText(aiFailure(e), answer.tool), 'error');
+    }
+  }
+
+  async function terminalAi(): Promise<void> {
+    if (answer?.conversation == null) return;
+    try {
+      await api.aiOpenTerminal(answer.conversation);
+    } catch (e) {
+      if (answer) showToast(aiErrorText(aiFailure(e), answer.tool), 'error');
+    }
+  }
+
+  /** Back to the search, with the question still in the box. */
+  async function closeAnswer(): Promise<void> {
+    answer = null;
+    toast = null;
+    search(query);
+    await tick();
+    input?.focus();
+    input?.select();
+  }
+
+  /** A new question to the same program. */
+  async function newQuestion(): Promise<void> {
+    const current = answer;
+    if (!current) return;
+    if (isRunning(current)) cancelAi();
+    answer = null;
+    toast = null;
+    query = `${current.keyword ?? (current.tool === 'codex' ? 'cx' : 'cc')} `;
+    search(query);
+    await tick();
+    input?.focus();
+    input?.setSelectionRange(query.length, query.length);
+  }
+
   async function runAction(ranked: Ranked | undefined, action: Action | undefined, token: string | null = null) {
     if (!ranked || !action || executing) return;
+    const ask = askOf(action);
+    if (ask) {
+      void startAi(ask.tool, ask.question);
+      return;
+    }
     panelOpen = false;
     executing = true;
     try {
@@ -177,6 +276,7 @@
   function onkeydown(e: KeyboardEvent): void {
     altHeld = e.altKey;
     const wasDown = enterWasDown;
+    if (answer) return; // the answer view handles its own keys
     if (panelOpen) return; // the panel handles its own keys
     if (confirm) {
       if (e.key === 'Enter') {
@@ -283,7 +383,20 @@
           update = next;
         }
       }),
+      onAiEvent((e) => {
+        if (!answer) return;
+        answer = applyAiEvent(answer, e);
+        if (e.type === 'done' && e.conversation === answer.conversation) {
+          void api
+            .aiConversation(e.conversation)
+            .then((v) => (answerTerminal = v?.terminal ?? false))
+            .catch(() => (answerTerminal = false));
+        }
+      }),
       onShown((s) => {
+        // A running answer is shown again; a finished one stays until the launcher resets.
+        if (answer && (s.reset || s.query) && !isRunning(answer)) answer = null;
+        if (answer) return;
         if (s.reset) {
           query = s.query ?? '';
           selected = 0;
@@ -338,6 +451,20 @@
 />
 
 <main class="launcher" class:alt-held={altHeld} bind:this={root}>
+  {#if answer}
+    <AnswerView
+      {answer}
+      terminal={answerTerminal}
+      rows={ui?.visible_results ?? 8}
+      {toast}
+      onback={() => void closeAnswer()}
+      oncancel={cancelAi}
+      onfollowup={(q) => void followUpAi(q)}
+      oncopy={(what) => void copyAi(what)}
+      onterminal={() => void terminalAi()}
+      onnew={() => void newQuestion()}
+    />
+  {:else}
   <header class="bar">
     <span class="search-icon" aria-hidden="true">
       {#if pending}<LoaderCircle size={20} class="spin" />{:else}<Search size={20} />{/if}
@@ -478,6 +605,7 @@
         input?.focus();
       }}
     />
+  {/if}
   {/if}
 </main>
 

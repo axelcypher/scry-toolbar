@@ -199,3 +199,47 @@ export interface Shown {
   reset: boolean;
   query: string | null;
 }
+
+/** One of the AI command line programs. */
+export type AiTool = 'claude' | 'codex';
+
+/** Why an AI command or question failed (code of `scry_ai::ErrorCode` or `platform.<kind>`). */
+export interface AiFailure {
+  code: string;
+  /** English text; the fallback where the code has no translation. */
+  message: string;
+  /** The program's own words (shortened). */
+  detail?: string;
+  exit_code?: number;
+}
+
+/** Progress of a question (`ai-event`), in order: started, deltas and warnings, done or failed. */
+export type AiEvent =
+  | { type: 'started'; conversation: number; turn: number; tool: AiTool }
+  | { type: 'delta'; conversation: number; turn: number; text: string }
+  | { type: 'warning'; conversation: number; turn: number; code?: string; text: string }
+  | { type: 'done'; conversation: number; turn: number; text: string; session_id: string | null }
+  | { type: 'failed'; conversation: number; turn: number; error: AiFailure };
+
+/** A conversation as the backend keeps it (`ai_conversation`). */
+export interface ConversationView {
+  id: number;
+  tool: AiTool;
+  exchanges: ({ question: string; answer: string } & (
+    | { state: 'running' }
+    | { state: 'done' }
+    | { state: 'failed'; error: AiFailure }
+  ))[];
+  resumable: boolean;
+  terminal: boolean;
+}
+
+/** What the settings window shows about a program (`ai_check`). */
+export interface AiToolStatus {
+  tool: AiTool;
+  enabled: boolean;
+  program?: string;
+  source?: 'configured' | 'path' | 'npm-package';
+  version?: string;
+  error?: AiFailure;
+}
