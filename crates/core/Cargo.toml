@@ -1,0 +1,36 @@
+[package]
+name = "scry-core"
+description = "Search engine of Scry: providers, routing, ranking, actions, history and audit log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+scry-common.workspace = true
+scry-config.workspace = true
+scry-net.workspace = true
+scry-secrets.workspace = true
+async-trait.workspace = true
+indexmap.workspace = true
+nucleo-matcher.workspace = true
+parking_lot.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+indexmap.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

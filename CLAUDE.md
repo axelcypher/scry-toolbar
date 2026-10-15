@@ -1,0 +1,52 @@
+# Arbeitsregeln für dieses Repository
+
+## Abnahme durch Review-Agenten (verbindlich)
+
+Jede Phase der [Roadmap](docs/roadmap.md) und jede wesentliche Änderung gilt erst als fertig, wenn
+ein **unabhängiger Review-Agent** sie abgenommen hat. Wesentlich sind neue Crates, neue
+Integrationen, Umbauten der Oberfläche und geändertes Verhalten. Kleine Doku- oder
+Tippfehler-Korrekturen brauchen keine Abnahme.
+
+- **Bewertung:** Der Reviewer vergibt eine Note von 1–10 nach den Kriterien und Gewichten in
+  [docs/reviews/README.md](docs/reviews/README.md). **Bestanden ab 8.5.**
+- **Durchgefallen:** Die Befunde werden behoben, dann prüft ein neuer Review-Agent erneut. Pro
+  Phase sind **höchstens vier Runden** vorgesehen. Liegt die Note danach noch unter 8.5, geht die
+  Arbeit weiter; die offenen Befunde stehen unter „Offene Punkte“ und werden dem Auftraggeber
+  gemeldet.
+- **Berichte:** Jeder Bericht wird unverändert als `docs/reviews/phase-<n>-attempt-<m>.md`
+  abgelegt (auf Deutsch, mit Kriterientabelle, gewichteter Rechnung, Status der früheren Befunde
+  und neuen Befunden mit Schweregrad und Datei:Zeile, dazu was für 8.5 fehlt). In
+  `docs/reviews/README.md` kommen eine Zeile in der Tabelle und der Stand unter „Offene Punkte“.
+- **Nachträge:** Code, der nach einer bestandenen Phase hinzukommt, bekommt einen
+  Nachtrags-Review derselben Phase.
+- **Unabhängigkeit:** Der Reviewer ändert keinen Produktcode. Seine Tests legt er unter
+  `review-tests/` ab; wer die Befunde behebt, übernimmt sie in die regulären Test-Suites.
+
+## Vorgaben des Auftraggebers
+
+- Anspruch: Enterprise-Qualität, alle Komfortfunktionen, durchdacht und strukturiert; modernes
+  Aussehen und geringe Last.
+- Anbindungen für alle Homelab-Systeme (Bestand: Obsidian `homelab-docs/`). Interne Adressen,
+  Hostnamen und Zugangsdaten gehören **nicht** ins Repository; Beispiele nutzen
+  `example.internal`, die echte Konfiguration liegt beim Nutzer.
+- Secrets: Windows Credential Manager als Standard, HashiCorp Vault optional.
+- KI-Werkzeuge (Claude Code, Codex) nur über die offiziellen CLIs mit der Anmeldung des Nutzers.
+  Scry liest, kopiert oder speichert deren Anmeldedaten nie.
+- Statusanzeige später in der Statusleiste von Tessera (`tessera-wm`) über IPC.
+- Kein Zugriff auf den Chrome-Browser des Nutzers; Oberflächen werden mit Unit- und
+  Komponententests geprüft.
+- **Keine Modellnamen** in Code, Doku oder Commit-Nachrichten.
+
+## Technische Regeln
+
+- **Toolchain:** Rust 2024, MSRV 1.90 (Vorgabe von Tauri 2.12), `windows` 0.62; Oberfläche Svelte 5 + TypeScript (strict).
+- **Lints:** `unwrap`/`expect` sind außerhalb von Tests verboten. Jeder `unsafe`-Block braucht einen
+  `// SAFETY:`-Kommentar. Secrets nur als `SecretString` (kein `Debug`/`Display` im Klartext).
+- **Schichten:** Fachlogik liegt in UI-unabhängigen Crates und ist ohne Fenster testbar. Die
+  Tauri-App (`app/`) ist nur Klebstoff.
+- **Prüfungen vor jedem Commit:**
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --workspace --all-targets -- -D warnings`
+  - `cargo test --workspace`
+  - Oberfläche: `npm run check` und `npm test` in `ui/`
+- **Generierte Dateien** erzeugt man mit `SCRY_BLESS=1` neu (Schema: `cargo test -p scry-config`).

@@ -1,0 +1,90 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/common",
+    "crates/config",
+    "crates/net",
+    "crates/secrets",
+    "crates/core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+# Not meant for crates.io: an accidental `cargo publish` must not claim the crate names.
+publish = false
+repository = "https://github.com/axelcypher/scry-toolbar"
+authors = ["Scry contributors"]
+
+[workspace.dependencies]
+scry-common = { path = "crates/common" }
+scry-config = { path = "crates/config" }
+scry-secrets = { path = "crates/secrets" }
+scry-net = { path = "crates/net" }
+scry-core = { path = "crates/core" }
+
+anyhow = "1.0"
+async-trait = "0.1"
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures = "0.3"
+hex = "0.4"
+http = "1.5"
+indexmap = { version = "2.14", features = ["serde"] }
+notify = "8.2"
+nucleo-matcher = "0.3"
+parking_lot = "0.12"
+proptest = "1.12"
+rcgen = "0.14"
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "json", "query", "form", "gzip", "charset"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-platform-verifier = "0.7"
+schemars = { version = "1.2", features = ["indexmap2"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_path_to_error = "0.1"
+sha2 = "0.11"
+tempfile = "3.27"
+thiserror = "2.0"
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util", "net"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-util = "0.7"
+toml = { version = "1.1", features = ["preserve_order"] }
+toml_edit = "0.25"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+unicode-normalization = "0.1"
+url = { version = "2.5", features = ["serde"] }
+windows = "0.62"
+wiremock = "0.6"
+zeroize = { version = "1.9", features = ["zeroize_derive"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+debug = false
+
+[profile.dev]
+debug = "line-tables-only"

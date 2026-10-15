@@ -1,0 +1,213 @@
+# Configuration
+
+Scry reads `%APPDATA%\Scry\scry.toml` (override the folder with `SCRY_CONFIG_DIR`). Every key is
+optional; an empty or missing file gives the defaults below. A complete example is
+[`examples/scry.example.toml`](../examples/scry.example.toml), the JSON schema for editors is
+[`schema/scry.schema.json`](../schema/scry.schema.json).
+
+Changes are picked up while Scry runs. Saving a file that is not valid TOML keeps the previous
+configuration active and shows the error.
+
+- [How mistakes are handled](#how-mistakes-are-handled)
+- [Value types](#value-types)
+- [`[general]`](#general)
+- [`[appearance]`](#appearance)
+- [`[search]`](#search)
+- [`[actions]`](#actions)
+- [`[vault]`](#vault)
+- [`[providers.<id>]`](#providersid)
+- [`[[integrations.<type>]]`](#integrationstype)
+- [Secrets](#secrets)
+- [TLS](#tls)
+
+## How mistakes are handled
+
+The file is parsed once; then every section and every integration entry is read on its own, so a
+mistake only disables the part it is in:
+
+| Problem | Effect | Severity |
+|---|---|---|
+| The file is not valid TOML | The previous configuration stays active (defaults at start-up) | error |
+| A section has a wrong type, unknown key or invalid value | That section uses its defaults | error |
+| An integration entry is invalid (missing `url`, duplicate `name`, bad TLS fingerprint) | That entry is skipped | error |
+| A value is out of range | It is clamped to the range | warning |
+| An unknown top-level section | Ignored | warning |
+
+Every message names the line and the key, e.g.
+`error: line 12, integrations.services[1].url: only http:// and https:// URLs are supported; the entry "cloud" is skipped`.
+Unknown keys get a "did you mean" suggestion. Messages never repeat a secret value.
+
+## Value types
+
+| Type | Form | Example |
+|---|---|---|
+| Duration | number with one unit `ms`, `s`, `m`, `h`, `d` | `"1500ms"`, `"30s"`, `"14d"` |
+| Hotkey | modifiers and a key joined with `+` | `"Alt+Space"`, `"Ctrl+Shift+K"`, `"F13"` |
+| Colour | `#rgb`, `#rrggbb`, `#rrggbbaa` | `"#7aa2f7"` |
+| URL | `http://` or `https://`, no user name or password | `"https://pve.example.internal:8006"` |
+| Secret reference | `credman:`, `vault:` or `env:`, see [Secrets](#secrets) | `"credman:scry/proxmox"` |
+| Keyword | 1–16 characters without spaces or quotes | `"px"`, `"="` |
+
+Hotkey keys: `A`–`Z`, `0`–`9`, `F1`–`F24`, `Space`, `Enter`, `Tab`, `Backquote` (`` ` ``),
+`Minus`, `Equal`, `Comma`, `Period`, `Slash`, `Backslash`, `Semicolon`, `Quote`, `BracketLeft`,
+`BracketRight`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Pause`, `ScrollLock`.
+Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is a function key.
+
+## `[general]`
+
+| Key | Default | Description |
+|---|---|---|
+| `language` | `"system"` | `"system"` (Windows display language), `"de"` or `"en"`. |
+| `hotkey` | `"Alt+Space"` | Opens and closes the launcher. |
+| `autostart` | `true` | Start Scry when signing in to Windows. |
+| `hide_on_blur` | `true` | Hide the launcher when it loses the focus. |
+| `position` | `"cursor-monitor"` | Monitor to open on: `"cursor-monitor"`, `"focused-monitor"`, `"primary"`. |
+| `fullscreen` | `"ignore"` | While a fullscreen application is in front: `"ignore"` the hotkey, open on an `"other-monitor"`, or `"show"` anyway. |
+| `log_level` | `"info"` | Log filter (`RUST_LOG` syntax). `SCRY_LOG` overrides it. |
+
+## `[appearance]`
+
+| Key | Default | Range | Description |
+|---|---|---|---|
+| `theme` | `"system"` | | `"system"`, `"dark"`, `"light"`. |
+| `accent` | Windows accent | colour | Accent colour. |
+| `backdrop` | `"mica"` | | `"none"`, `"mica"`, `"acrylic"`, `"blur"`. |
+| `width` | `760` | 480–1600 | Width in logical pixels. |
+| `visible_results` | `8` | 3–20 | Rows without scrolling. |
+| `font_scale` | `1.0` | 0.8–1.5 | Text scale. |
+| `animations` | `true` | | Also follows the Windows animation setting. |
+| `status_line` | `true` | | Homelab health line under the search box. |
+| `preview` | `true` | | Preview panel when the window is wide enough. |
+
+## `[search]`
+
+| Key | Default | Range | Description |
+|---|---|---|---|
+| `timeout` | `"1500ms"` | 100ms–30s | Time a provider has to answer; later results are dropped and the provider shows "timed out". |
+| `remote_debounce` | `"120ms"` | 0–1s | Pause after the last keystroke before remote systems are asked. |
+| `max_results` | `100` | 10–500 | Results kept per query. |
+| `frecency` | `true` | | Rank by how often and how recently a result was chosen. |
+| `frecency_half_life` | `"14d"` | 1d–365d | Age at which a past choice counts half. |
+| `fallback` | `"g"` | keyword | Providers with this keyword are asked with the whole input when nothing matched; `""` disables it. |
+
+### Keywords
+
+A keyword limits a search to the providers that own it. Word keywords (`px`, `ha`) activate when
+followed by a space: `px web` searches Proxmox for "web", `px ` lists everything, `px` alone is an
+ordinary search. Symbol keywords (`=`, `>`) activate immediately: `=2*21`. Two providers may
+share a keyword (a warning tells you); both take part.
+
+### Ranking
+
+`score = (0.7 · match + 0.3 · frecency) · weight`. *match* is the fuzzy match of the query words
+(in any order, accents ignored) against the title, the result's own keywords (aliases, IP
+addresses) and the subtitle, with bonuses for exact and prefix matches. *frecency* grows with
+every choice and halves every `frecency_half_life`; a result chosen after typing a query that
+starts like the current one (or that the current one starts with) counts five times as much. *weight* is the provider weight.
+
+## `[actions]`
+
+| Key | Default | Description |
+|---|---|---|
+| `confirm` | `"dangerous"` | Which actions ask first: `"dangerous"` (stop, reboot, delete), `"changes"` (also start, deploy, toggle) or `"never"` (warning). |
+| `audit_log` | `true` | Record every action that changes a system: time, result, action, outcome. |
+| `audit_retention` | `"90d"` | 1d–3650d. |
+
+Risk levels: *safe* (open, copy), *change* (easy to undo), *dangerous* (interrupts or destroys).
+Integrations in `mode = "read-only"` never offer anything but safe actions, and the engine
+refuses them even if asked directly.
+
+## `[vault]`
+
+Optional. Enables `vault:` references. Without this section such references fail with a clear
+message, and everything else keeps working.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of Vault. |
+| `auth` | `"token"` | `"token"` or `"approle"`. |
+| `token` | | Secret reference to a Vault token (`auth = "token"`). Not a `vault:` reference. |
+| `role_id` | | AppRole role id (`auth = "approle"`). |
+| `secret_id` | | Secret reference to the AppRole secret id. Not a `vault:` reference. |
+| `approle_mount` | `"approle"` | Mount path of the AppRole method. |
+| `namespace` | | Vault Enterprise namespace. |
+| `cache_ttl` | `"10m"` | 0s–24h. How long read secrets stay in memory. |
+| `timeout` | `"10s"` | 1s–60s. |
+| `tls` | | See [TLS](#tls). |
+
+A sealed Vault (after every restart, unless auto-unseal is set up) makes only the references to
+Vault fail ("Vault is sealed"); they work again as soon as it is unsealed.
+
+## `[providers.<id>]`
+
+Overrides for one provider, e.g. `[providers.files]`.
+
+| Key | Range | Description |
+|---|---|---|
+| `enabled` | | `false` switches the provider off. |
+| `keyword` | keyword | Replaces the provider's keyword. |
+| `global` | | Take part in searches without a keyword. |
+| `weight` | 0.1–3.0 | Ranking weight, 1.0 is neutral. |
+| `max_results` | 1–200 | Results per query (default 30). |
+
+## `[[integrations.<type>]]`
+
+Each homelab system type is an array of tables; write one `[[integrations.<type>]]` block per
+instance. Every entry has these common keys:
+
+| Key | Default | Description |
+|---|---|---|
+| `name` | required | Unique per type; letters, digits, spaces, `-`, `_`, `.` (max. 64). Shown in results. |
+| `enabled` | `true` | Keep the entry without using it. |
+| `keyword` | type default | Keyword for this instance. |
+| `mode` | `"full"` | `"full"` or `"read-only"`. |
+| `poll_interval` | type default | 10s–1d. Status polling. |
+| `timeout` | type default | 1s–120s. Request timeout. |
+| `tls` | | See [TLS](#tls). |
+
+### `services`
+
+Web applications to open from the launcher, with an optional health check.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address to open. |
+| `description` | | Shown under the title. |
+| `aliases` | `[]` | Additional search terms. |
+| `tags` | `[]` | Free tags for grouping and filtering. |
+| `icon` | | Icon slug (Dashboard Icons / Simple Icons) or image URL. |
+| `health.enabled` | `true` | Check the service in the status hub. |
+| `health.path` | `"/"` | Path of the check, relative to `url`. |
+| `health.expect_status` | 2xx/3xx | Status codes that count as healthy. |
+
+Further types (Proxmox, Komodo, Kubernetes, Home Assistant, …) follow with their phases; see the
+[roadmap](roadmap.md).
+
+## Secrets
+
+Credentials never appear in `scry.toml`. A field that needs one holds a reference:
+
+| Reference | Source |
+|---|---|
+| `credman:<name>` | Windows Credential Manager, generic credential `<name>`. Store it with `scryctl secrets set <name>`, the settings window, or `cmdkey /generic:<name> /user:scry /pass`. |
+| `vault:<mount>/<path>#<field>` | Field of a KV v2 secret in Vault. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. |
+| `env:<NAME>` | Environment variable of the Scry process. |
+
+Anything else is rejected, so a pasted token never ends up in the file by accident ("this looks
+like a secret written directly into the configuration"). Resolved secrets are held in memory only
+as long as needed and are wiped when dropped; they never appear in logs or error messages.
+
+## TLS
+
+Every connection (`[vault]`, each integration entry) accepts a `tls` table:
+
+| Key | Description |
+|---|---|
+| `ca_file` | PEM file with additional CA certificates (e.g. an internal CA). The Windows certificate store is always trusted too. |
+| `fingerprint_sha256` | Trust exactly the certificate with this SHA-256 fingerprint (hex, colons optional), also when it is self-signed or issued for an IP address. Typical for Proxmox, OPNsense or a NAS reached by IP. The settings window can read the fingerprint from the server. |
+| `insecure_skip_verify` | Accept any certificate. Insecure (warning); prefer `fingerprint_sha256`. |
+
+A certificate the Windows store does not trust is reported as such, with the fingerprint the
+server presented when a pin does not match. Note: for an unknown root, Windows may first try to
+download it (automatic root certificate update). Without internet access that can take several
+seconds before the error appears.

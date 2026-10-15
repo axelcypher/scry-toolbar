@@ -1,0 +1,236 @@
+//! The provider interface every result source implements.
+
+use async_trait::async_trait;
+use scry_config::AccessMode;
+use serde::Serialize;
+
+use crate::model::{Icon, Item};
+use crate::query::Query;
+
+/// Static description of a provider.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProviderInfo {
+    /// Unique id: `files`, `apps`, or `<type>.<instance>` for integrations (`proxmox.cluster`).
+    pub id: String,
+    /// Display name ("Files", "Proxmox cluster").
+    pub name: String,
+    /// Keyword that scopes a search to this provider ("f", "px"); may be overridden by the user.
+    pub keyword: Option<String>,
+    /// Takes part in searches without a keyword unless the user switches it off.
+    pub global: bool,
+    /// Talks to another machine; queried after the remote debounce and shown with a spinner.
+    pub remote: bool,
+    /// What the user allows ("read-only" hides every action that changes something).
+    pub mode: AccessMode,
+    /// Ranking weight before user overrides.
+    pub weight: f32,
+    pub icon: Option<Icon>,
+}
+
+impl ProviderInfo {
+    pub fn local(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            keyword: None,
+            global: true,
+            remote: false,
+            mode: AccessMode::Full,
+            weight: 1.0,
+            icon: None,
+        }
+    }
+
+    pub fn remote(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            remote: true,
+            ..Self::local(id, name)
+        }
+    }
+
+    pub fn keyword(mut self, k: impl Into<String>) -> Self {
+        self.keyword = Some(k.into());
+        self
+    }
+
+    pub fn global(mut self, global: bool) -> Self {
+        self.global = global;
+        self
+    }
+
+    pub fn mode(mut self, mode: AccessMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    pub fn weight(mut self, weight: f32) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+}
+
+/// Category of a provider failure, stable for the user interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProviderErrorKind {
+    /// The configuration of the provider is incomplete or wrong.
+    Config,
+    /// The system could not be reached or did not answer in time.
+    Unavailable,
+    /// Credentials are missing, rejected or lack permissions.
+    Unauthorized,
+    /// The operation is not supported by this provider.
+    Unsupported,
+    /// The provider was asked for an action of a different item or with bad arguments.
+    InvalidRequest,
+    /// Anything else.
+    Failed,
+}
+
+/// Failure of a search or an action, with a message for the user (never containing secrets).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
+#[error("{message}")]
+pub struct ProviderError {
+    pub kind: ProviderErrorKind,
+    pub message: String,
+    /// Fine-grained code (`tls`, `vault-sealed`, …) for hints in the user interface.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+impl ProviderError {
+    pub fn new(kind: ProviderErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            code: None,
+        }
+    }
+
+    pub fn config(message: impl Into<String>) -> Self {
+        Self::new(ProviderErrorKind::Config, message)
+    }
+
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::new(ProviderErrorKind::Unsupported, message)
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ProviderErrorKind::InvalidRequest, message)
+    }
+
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self::new(ProviderErrorKind::Failed, message)
+    }
+
+    pub fn with_code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into());
+        self
+    }
+}
+
+impl From<scry_net::NetError> for ProviderError {
+    fn from(e: scry_net::NetError) -> Self {
+        use scry_net::ErrorKind as K;
+        let kind = match e.kind() {
+            K::Config => ProviderErrorKind::Config,
+            K::Unauthorized | K::Forbidden => ProviderErrorKind::Unauthorized,
+            K::Unreachable | K::Timeout | K::Tls | K::RateLimited | K::Server => {
+                ProviderErrorKind::Unavailable
+            }
+            K::NotFound | K::Client | K::Decode => ProviderErrorKind::Failed,
+        };
+        let code = serde_json::to_value(e.kind())
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned));
+        Self {
+            kind,
+            message: e.to_string(),
+            code,
+        }
+    }
+}
+
+impl From<scry_secrets::SecretError> for ProviderError {
+    fn from(e: scry_secrets::SecretError) -> Self {
+        let kind = if e.is_transient() {
+            ProviderErrorKind::Unavailable
+        } else {
+            ProviderErrorKind::Unauthorized
+        };
+        Self {
+            kind,
+            message: e.to_string(),
+            code: Some(e.code().to_owned()),
+        }
+    }
+}
+
+/// What happened after an action.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ActionOutcome {
+    /// Confirmation shown as a toast ("VM 100 is starting").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Hide the launcher.
+    pub close: bool,
+    /// Run the current query again (e.g. to show a new state).
+    pub refresh: bool,
+    /// Replace the query.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_query: Option<String>,
+}
+
+impl ActionOutcome {
+    pub fn closed() -> Self {
+        Self {
+            close: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn message(message: impl Into<String>) -> Self {
+        Self {
+            message: Some(message.into()),
+            ..Self::default()
+        }
+    }
+
+    pub fn refreshed(mut self) -> Self {
+        self.refresh = true;
+        self
+    }
+}
+
+/// A source of results.
+///
+/// Implementations must be cheap to call concurrently: the engine runs every provider of a query
+/// in parallel and drops calls that exceed the search timeout or belong to an outdated query.
+#[async_trait]
+pub trait Provider: Send + Sync {
+    fn info(&self) -> ProviderInfo;
+
+    /// Results for a query. `query.text` is the input without the keyword. Item ids only need
+    /// to be unique within the provider.
+    async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError>;
+
+    /// Runs an `Invoke` action of one of this provider's items. `item_id` is the provider's own
+    /// id (without the provider prefix).
+    async fn execute(
+        &self,
+        item_id: &str,
+        command: &str,
+        args: &serde_json::Value,
+    ) -> Result<ActionOutcome, ProviderError> {
+        let _ = (item_id, args);
+        Err(ProviderError::unsupported(format!(
+            "{} has no action {command:?}",
+            self.info().name
+        )))
+    }
+}

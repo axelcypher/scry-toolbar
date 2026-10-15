@@ -1,0 +1,556 @@
+//! Semantic validation after deserialization.
+//!
+//! Values outside their range are clamped (warning). Entries that cannot work are removed
+//! (error). The configuration that comes out is always usable.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use crate::duration::Dur;
+use crate::integrations::CommonFields;
+use crate::load::{LoadContext, Seg, Severity};
+use crate::model::{Config, ConfirmPolicy, VaultAuthMethod};
+use crate::secret_ref::SecretRef;
+use crate::types::Tls;
+
+/// Validates a configuration built in code (e.g. by the settings window) and returns the
+/// diagnostics. The configuration is repaired in place like after loading.
+pub fn validate_config(config: &mut Config) -> Vec<crate::load::Diagnostic> {
+    let mut ctx = LoadContext::detached();
+    validate(config, &mut ctx, true);
+    ctx.diagnostics
+}
+
+pub(crate) fn validate(config: &mut Config, ctx: &mut LoadContext<'_>, integrations: bool) {
+    general(config, ctx);
+    appearance(config, ctx);
+    search(config, ctx);
+    actions(config, ctx);
+    vault(config, ctx);
+    providers(config, ctx);
+    if integrations {
+        config.integrations.validate(ctx);
+    }
+    keywords(config, ctx);
+}
+
+fn general(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    if config.general.log_level.trim().is_empty() {
+        ctx.warn(
+            &["general", "log_level"],
+            "empty log level; \"info\" is used",
+        );
+        config.general.log_level = "info".to_owned();
+    }
+}
+
+fn appearance(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    let a = &mut config.appearance;
+    clamp(ctx, &["appearance", "width"], &mut a.width, 480, 1600);
+    clamp(
+        ctx,
+        &["appearance", "visible_results"],
+        &mut a.visible_results,
+        3,
+        20,
+    );
+    if !a.font_scale.is_finite() {
+        ctx.warn(&["appearance", "font_scale"], "not a number; 1.0 is used");
+        a.font_scale = 1.0;
+    }
+    clamp_f32(
+        ctx,
+        &["appearance", "font_scale"],
+        &mut a.font_scale,
+        0.8,
+        1.5,
+    );
+}
+
+fn search(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    let s = &mut config.search;
+    clamp_dur(
+        ctx,
+        &["search", "timeout"],
+        &mut s.timeout,
+        Dur::millis(100),
+        Dur::secs(30),
+    );
+    clamp_dur(
+        ctx,
+        &["search", "remote_debounce"],
+        &mut s.remote_debounce,
+        Dur::millis(0),
+        Dur::secs(1),
+    );
+    clamp(ctx, &["search", "max_results"], &mut s.max_results, 10, 500);
+    clamp_dur(
+        ctx,
+        &["search", "frecency_half_life"],
+        &mut s.frecency_half_life,
+        Dur::secs(86_400),
+        Dur::secs(365 * 86_400),
+    );
+    if !s.fallback.is_empty()
+        && let Err(msg) = check_keyword(&s.fallback)
+    {
+        ctx.warn(
+            &["search", "fallback"],
+            format!("{msg}; the fallback is disabled"),
+        );
+        s.fallback.clear();
+    }
+}
+
+fn actions(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    let a = &mut config.actions;
+    if a.confirm == ConfirmPolicy::Never {
+        ctx.warn(
+            &["actions", "confirm"],
+            "\"never\" runs stop, reboot and delete actions without asking",
+        );
+    }
+    clamp_dur(
+        ctx,
+        &["actions", "audit_retention"],
+        &mut a.audit_retention,
+        Dur::secs(86_400),
+        Dur::secs(3650 * 86_400),
+    );
+}
+
+fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    let Some(v) = config.vault.as_mut() else {
+        return;
+    };
+    let mut disable = false;
+    match v.auth {
+        VaultAuthMethod::Token => match &v.token {
+            None => {
+                ctx.error(
+                    &["vault", "token"],
+                    "auth = \"token\" needs `token`, e.g. \"credman:scry/vault\"",
+                );
+                disable = true;
+            }
+            Some(SecretRef::Vault { .. }) => {
+                ctx.error(
+                    &["vault", "token"],
+                    "the Vault token cannot itself come from Vault",
+                );
+                disable = true;
+            }
+            Some(_) => {}
+        },
+        VaultAuthMethod::Approle => {
+            if v.role_id.as_deref().is_none_or(|r| r.trim().is_empty()) {
+                ctx.error(&["vault", "role_id"], "auth = \"approle\" needs `role_id`");
+                disable = true;
+            }
+            match &v.secret_id {
+                None => {
+                    ctx.error(
+                        &["vault", "secret_id"],
+                        "auth = \"approle\" needs `secret_id`",
+                    );
+                    disable = true;
+                }
+                Some(SecretRef::Vault { .. }) => {
+                    ctx.error(
+                        &["vault", "secret_id"],
+                        "the AppRole secret id cannot itself come from Vault",
+                    );
+                    disable = true;
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    clamp_dur(
+        ctx,
+        &["vault", "cache_ttl"],
+        &mut v.cache_ttl,
+        Dur::secs(0),
+        Dur::secs(86_400),
+    );
+    clamp_dur(
+        ctx,
+        &["vault", "timeout"],
+        &mut v.timeout,
+        Dur::secs(1),
+        Dur::secs(60),
+    );
+    if !tls(ctx, &[Seg::Key("vault"), Seg::Key("tls")], &v.tls) {
+        disable = true;
+    }
+    if disable {
+        let last = ctx.diagnostics.len().saturating_sub(1);
+        if let Some(d) = ctx.diagnostics.get_mut(last) {
+            d.message.push_str("; Vault is disabled");
+        }
+        config.vault = None;
+    }
+}
+
+fn providers(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    for (id, p) in &mut config.providers {
+        if let Some(k) = &p.keyword
+            && let Err(msg) = check_keyword(k)
+        {
+            ctx.push(
+                Severity::Error,
+                &[Seg::Key("providers"), Seg::Key(id), Seg::Key("keyword")],
+                format!("{msg}; the provider keeps its default keyword"),
+            );
+            p.keyword = None;
+        }
+        if let Some(w) = &mut p.weight {
+            if !w.is_finite() {
+                *w = 1.0;
+            }
+            let path = [Seg::Key("providers"), Seg::Key(id), Seg::Key("weight")];
+            clamp_f32_path(ctx, &path, w, 0.1, 3.0);
+        }
+        if let Some(m) = &mut p.max_results {
+            let path = [Seg::Key("providers"), Seg::Key(id), Seg::Key("max_results")];
+            clamp_path(ctx, &path, m, 1, 200);
+        }
+    }
+}
+
+/// Reports keywords used by more than one provider or integration instance.
+fn keywords(config: &Config, ctx: &mut LoadContext<'_>) {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut entries: Vec<(String, Vec<Seg<'_>>, String)> = Vec::new();
+    for (id, p) in &config.providers {
+        if let Some(k) = &p.keyword {
+            entries.push((
+                k.to_lowercase(),
+                vec![Seg::Key("providers"), Seg::Key(id), Seg::Key("keyword")],
+                format!("provider `{id}`"),
+            ));
+        }
+    }
+    for (kind, i, c) in config.integrations.all_common() {
+        if let Some(k) = c.keyword {
+            entries.push((
+                k.to_lowercase(),
+                vec![
+                    Seg::Key("integrations"),
+                    Seg::Key(kind),
+                    Seg::Index(i),
+                    Seg::Key("keyword"),
+                ],
+                format!("{kind} \"{}\"", c.name),
+            ));
+        }
+    }
+    for (keyword, path, owner) in entries {
+        if let Some(first) = seen.get(&keyword) {
+            ctx.push(
+                Severity::Warning,
+                &path,
+                format!(
+                    "keyword \"{keyword}\" is also used by {first}; both take part in its searches"
+                ),
+            );
+        } else {
+            seen.insert(keyword, owner);
+        }
+    }
+}
+
+/// Validates the common fields of an integration entry. Returns `false` if the entry cannot be
+/// used. `names` collects the names seen so far for this type.
+pub(crate) fn integration_common(
+    ctx: &mut LoadContext<'_>,
+    kind: &str,
+    index: usize,
+    common: &CommonFields<'_>,
+    names: &mut Vec<String>,
+) -> bool {
+    let base = [Seg::Key("integrations"), Seg::Key(kind), Seg::Index(index)];
+    let with = |key: &'static str| {
+        let mut p = base.to_vec();
+        p.push(Seg::Key(key));
+        p
+    };
+    let name = common.name.trim();
+    if let Err(msg) = check_name(name) {
+        ctx.push(
+            Severity::Error,
+            &with("name"),
+            format!("{msg}; the entry is skipped"),
+        );
+        return false;
+    }
+    let lower = name.to_lowercase();
+    if names.contains(&lower) {
+        ctx.push(
+            Severity::Error,
+            &with("name"),
+            format!("another {kind} entry is already called \"{name}\"; this one is skipped"),
+        );
+        return false;
+    }
+    names.push(lower);
+    if let Some(k) = common.keyword
+        && let Err(msg) = check_keyword(k)
+    {
+        ctx.push(
+            Severity::Warning,
+            &with("keyword"),
+            format!("{msg}; the type's keyword is used"),
+        );
+    }
+    if let Some(p) = common.poll_interval
+        && (p.get() < Duration::from_secs(10) || p.get() > Duration::from_secs(86_400))
+    {
+        ctx.push(
+            Severity::Warning,
+            &with("poll_interval"),
+            "must be between 10s and 1d; the type's default is used",
+        );
+    }
+    if let Some(t) = common.timeout
+        && (t.get() < Duration::from_secs(1) || t.get() > Duration::from_secs(120))
+    {
+        ctx.push(
+            Severity::Warning,
+            &with("timeout"),
+            "must be between 1s and 120s; the type's default is used",
+        );
+    }
+
+    let mut tls_path = base.to_vec();
+    tls_path.push(Seg::Key("tls"));
+    if !tls(ctx, &tls_path, common.tls) {
+        let last = ctx.diagnostics.len().saturating_sub(1);
+        if let Some(d) = ctx.diagnostics.get_mut(last) {
+            d.message
+                .push_str(&format!("; the entry \"{name}\" is skipped"));
+        }
+        return false;
+    }
+    true
+}
+
+/// Returns `false` if the TLS options are unusable.
+fn tls(ctx: &mut LoadContext<'_>, path: &[Seg<'_>], tls: &Tls) -> bool {
+    let with = |key: &'static str| {
+        let mut p = path.to_vec();
+        p.push(Seg::Key(key));
+        p
+    };
+    let mut ok = true;
+    if let Some(Err(msg)) = tls.fingerprint_bytes() {
+        ctx.push(Severity::Error, &with("fingerprint_sha256"), msg);
+        ok = false;
+    }
+    if let Some(ca) = &tls.ca_file
+        && !ca.is_file()
+    {
+        ctx.push(
+            Severity::Warning,
+            &with("ca_file"),
+            format!(
+                "{} does not exist; only the Windows certificate store is trusted",
+                ca.display()
+            ),
+        );
+    }
+    if tls.insecure_skip_verify {
+        ctx.push(
+            Severity::Warning,
+            &with("insecure_skip_verify"),
+            "certificate checks are off: anyone in the network path can read the credentials; prefer fingerprint_sha256",
+        );
+    }
+    ok
+}
+
+/// Instance names become part of result ids and keywords.
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("the name is empty".to_owned());
+    }
+    if name.chars().count() > 64 {
+        return Err("the name is longer than 64 characters".to_owned());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+    {
+        return Err(format!(
+            "the name {name:?} may only contain letters, digits, spaces, '-', '_' and '.'"
+        ));
+    }
+    Ok(())
+}
+
+/// Keywords: 1–16 characters without whitespace or quotes.
+pub fn check_keyword(keyword: &str) -> Result<(), String> {
+    if keyword.is_empty() {
+        return Err("the keyword is empty".to_owned());
+    }
+    if keyword.chars().count() > 16 {
+        return Err(format!(
+            "the keyword {keyword:?} is longer than 16 characters"
+        ));
+    }
+    if keyword
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\''))
+    {
+        return Err(format!(
+            "the keyword {keyword:?} must not contain spaces or quotes"
+        ));
+    }
+    Ok(())
+}
+
+fn clamp<T: PartialOrd + Copy + std::fmt::Display>(
+    ctx: &mut LoadContext<'_>,
+    path: &[&str],
+    v: &mut T,
+    lo: T,
+    hi: T,
+) {
+    let segs: Vec<Seg<'_>> = path.iter().map(|s| Seg::Key(s)).collect();
+    clamp_path(ctx, &segs, v, lo, hi);
+}
+
+fn clamp_path<T: PartialOrd + Copy + std::fmt::Display>(
+    ctx: &mut LoadContext<'_>,
+    path: &[Seg<'_>],
+    v: &mut T,
+    lo: T,
+    hi: T,
+) {
+    let fixed = if *v < lo {
+        lo
+    } else if *v > hi {
+        hi
+    } else {
+        return;
+    };
+    ctx.push(
+        Severity::Warning,
+        path,
+        format!("{} is outside {lo}–{hi}; {fixed} is used", *v),
+    );
+    *v = fixed;
+}
+
+fn clamp_f32(ctx: &mut LoadContext<'_>, path: &[&str], v: &mut f32, lo: f32, hi: f32) {
+    let segs: Vec<Seg<'_>> = path.iter().map(|s| Seg::Key(s)).collect();
+    clamp_f32_path(ctx, &segs, v, lo, hi);
+}
+
+fn clamp_f32_path(ctx: &mut LoadContext<'_>, path: &[Seg<'_>], v: &mut f32, lo: f32, hi: f32) {
+    clamp_path(ctx, path, v, lo, hi);
+}
+
+fn clamp_dur(ctx: &mut LoadContext<'_>, path: &[&str], v: &mut Dur, lo: Dur, hi: Dur) {
+    clamp(ctx, path, v, lo, hi);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::load::{Severity, load_str};
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let l = load_str(
+            "[appearance]\nwidth = 100\nfont_scale = 9.0\n[search]\ntimeout = \"1ms\"\nmax_results = 9999\n",
+        );
+        assert_eq!(l.config.appearance.width, 480);
+        assert!((l.config.appearance.font_scale - 1.5).abs() < f32::EPSILON);
+        assert_eq!(l.config.search.timeout.to_string(), "100ms");
+        assert_eq!(l.config.search.max_results, 500);
+        assert_eq!(l.diagnostics.len(), 4, "{:#?}", l.diagnostics);
+        assert!(
+            l.diagnostics
+                .iter()
+                .all(|d| d.severity == Severity::Warning)
+        );
+        assert_eq!(l.diagnostics[0].line, Some(2));
+        assert!(l.diagnostics[0].message.contains("outside 480–1600"));
+    }
+
+    #[test]
+    fn vault_needs_credentials() {
+        let l = load_str("[vault]\nurl = \"https://v.example.internal\"\n");
+        assert!(l.config.vault.is_none());
+        assert!(l.diagnostics[0].message.contains("needs `token`"));
+        assert!(l.diagnostics[0].message.ends_with("Vault is disabled"));
+
+        let l =
+            load_str("[vault]\nurl = \"https://v.example.internal\"\ntoken = \"vault:kv/x#t\"\n");
+        assert!(l.config.vault.is_none());
+        assert!(
+            l.diagnostics[0]
+                .message
+                .contains("cannot itself come from Vault")
+        );
+
+        let l = load_str(
+            "[vault]\nurl = \"https://v.example.internal\"\nauth = \"approle\"\nrole_id = \"r\"\nsecret_id = \"credman:scry/approle\"\n",
+        );
+        assert!(l.config.vault.is_some(), "{:?}", l.diagnostics);
+    }
+
+    #[test]
+    fn bad_fingerprint_disables_vault() {
+        let l = load_str(
+            "[vault]\nurl = \"https://v.example.internal\"\ntoken = \"credman:t\"\n[vault.tls]\nfingerprint_sha256 = \"abc\"\n",
+        );
+        assert!(l.config.vault.is_none());
+        assert_eq!(l.diagnostics[0].path, "vault.tls.fingerprint_sha256");
+    }
+
+    #[test]
+    fn insecure_tls_warns() {
+        let l = load_str(
+            "[vault]\nurl = \"https://v.example.internal\"\ntoken = \"credman:t\"\n[vault.tls]\ninsecure_skip_verify = true\n",
+        );
+        assert!(l.config.vault.is_some());
+        assert_eq!(l.diagnostics[0].severity, Severity::Warning);
+        assert_eq!(l.diagnostics[0].line, Some(5));
+    }
+
+    #[test]
+    fn provider_keyword_checks() {
+        let l = load_str(
+            "[providers.files]\nkeyword = \"a b\"\n[providers.apps]\nkeyword = \"x\"\n[providers.calc]\nkeyword = \"X\"\nweight = 50.0\n",
+        );
+        assert!(l.config.providers["files"].keyword.is_none());
+        assert_eq!(l.config.providers["calc"].weight, Some(3.0));
+        let msgs: Vec<_> = l.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            msgs.iter().any(|m| m.contains("must not contain spaces")),
+            "{msgs:?}"
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("also used by provider `apps`")),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn never_confirm_warns() {
+        let l = load_str("[actions]\nconfirm = \"never\"\n");
+        assert_eq!(l.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn validate_config_on_code_built_config() {
+        let mut c = crate::Config::default();
+        c.appearance.visible_results = 99;
+        let d = super::validate_config(&mut c);
+        assert_eq!(c.appearance.visible_results, 20);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].line, None);
+    }
+}

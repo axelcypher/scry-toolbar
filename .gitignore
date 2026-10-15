@@ -1,0 +1,9 @@
+/target
+node_modules/
+/ui/dist
+/app/gen
+*.log
+.env
+.env.*
+!.env.example
+/scry.local.toml

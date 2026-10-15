@@ -1,0 +1,714 @@
+{
+  "$defs": {
+    "AccessMode": {
+      "description": "What Scry may do with an integration.",
+      "oneOf": [
+        {
+          "const": "full",
+          "description": "Search, status and every action (risky ones ask for confirmation).",
+          "type": "string"
+        },
+        {
+          "const": "read-only",
+          "description": "Search and status only; actions that change something are hidden.",
+          "type": "string"
+        }
+      ]
+    },
+    "Actions": {
+      "additionalProperties": false,
+      "description": "Action execution.",
+      "properties": {
+        "audit_log": {
+          "default": true,
+          "description": "Record every action that changes a remote system in the audit log.",
+          "type": "boolean"
+        },
+        "audit_retention": {
+          "$ref": "#/$defs/Duration",
+          "default": "90d",
+          "description": "How long audit entries are kept (1d–3650d)."
+        },
+        "confirm": {
+          "$ref": "#/$defs/ConfirmPolicy",
+          "default": "dangerous"
+        }
+      },
+      "type": "object"
+    },
+    "Appearance": {
+      "additionalProperties": false,
+      "description": "Look of the launcher.",
+      "properties": {
+        "accent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Accent colour; `None` uses the Windows accent colour."
+        },
+        "animations": {
+          "default": true,
+          "description": "Animate showing, hiding and result changes. Windows' \"animation effects\" setting is\nrespected as well.",
+          "type": "boolean"
+        },
+        "backdrop": {
+          "$ref": "#/$defs/Backdrop",
+          "default": "mica"
+        },
+        "font_scale": {
+          "default": 1.0,
+          "description": "Scale of all text (0.8–1.5).",
+          "format": "float",
+          "type": "number"
+        },
+        "preview": {
+          "default": true,
+          "description": "Show a preview panel for the selected result when the window is wide enough.",
+          "type": "boolean"
+        },
+        "status_line": {
+          "default": true,
+          "description": "Show a line with the homelab health summary under the search box.",
+          "type": "boolean"
+        },
+        "theme": {
+          "$ref": "#/$defs/Theme",
+          "default": "system"
+        },
+        "visible_results": {
+          "default": 8,
+          "description": "Number of result rows visible without scrolling (3–20).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "default": 760,
+          "description": "Width of the launcher in logical pixels (480–1600).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Backdrop": {
+      "description": "Material behind the launcher window.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "Opaque background.",
+          "type": "string"
+        },
+        {
+          "const": "mica",
+          "description": "Windows 11 Mica (falls back to acrylic, then opaque).",
+          "type": "string"
+        },
+        {
+          "const": "acrylic",
+          "description": "Acrylic blur with noise.",
+          "type": "string"
+        },
+        {
+          "const": "blur",
+          "description": "Plain blur.",
+          "type": "string"
+        }
+      ]
+    },
+    "Color": {
+      "description": "A colour: #rgb, #rrggbb or #rrggbbaa.",
+      "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+      "type": "string"
+    },
+    "ConfirmPolicy": {
+      "description": "Which actions ask for confirmation.",
+      "oneOf": [
+        {
+          "const": "dangerous",
+          "description": "Only dangerous actions (stop, reboot, delete).",
+          "type": "string"
+        },
+        {
+          "const": "changes",
+          "description": "Every action that changes something (start, deploy, toggle) and dangerous ones.",
+          "type": "string"
+        },
+        {
+          "const": "never",
+          "description": "Never ask. Not recommended.",
+          "type": "string"
+        }
+      ]
+    },
+    "Duration": {
+      "description": "A duration with one unit: ms, s, m, h or d, e.g. \"30s\" or \"5m\".",
+      "pattern": "^\\s*[0-9]+\\s*(ms|s|m|min|h|d)\\s*$",
+      "type": "string"
+    },
+    "FullscreenPolicy": {
+      "description": "Behaviour of the hotkey while a fullscreen application (game, video) is in front.",
+      "oneOf": [
+        {
+          "const": "ignore",
+          "description": "Ignore the hotkey, so games are never interrupted.",
+          "type": "string"
+        },
+        {
+          "const": "other-monitor",
+          "description": "Open the launcher on a monitor without a fullscreen application, if there is one.",
+          "type": "string"
+        },
+        {
+          "const": "show",
+          "description": "Open the launcher anyway.",
+          "type": "string"
+        }
+      ]
+    },
+    "General": {
+      "additionalProperties": false,
+      "description": "General behaviour.",
+      "properties": {
+        "autostart": {
+          "default": true,
+          "description": "Start Scry when signing in to Windows.",
+          "type": "boolean"
+        },
+        "fullscreen": {
+          "$ref": "#/$defs/FullscreenPolicy",
+          "default": "ignore"
+        },
+        "hide_on_blur": {
+          "default": true,
+          "description": "Hide the launcher when it loses the focus.",
+          "type": "boolean"
+        },
+        "hotkey": {
+          "$ref": "#/$defs/Hotkey",
+          "default": "Alt+Space",
+          "description": "Global hotkey that opens and closes the launcher."
+        },
+        "language": {
+          "$ref": "#/$defs/Language",
+          "default": "system"
+        },
+        "log_level": {
+          "default": "info",
+          "description": "Log filter, e.g. \"info\" or \"scry_core=debug,info\". `SCRY_LOG` overrides it.",
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/WindowPosition",
+          "default": "cursor-monitor"
+        }
+      },
+      "type": "object"
+    },
+    "HealthCheck": {
+      "additionalProperties": false,
+      "description": "HTTP health check of a service.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Check the service in the status hub.",
+          "type": "boolean"
+        },
+        "expect_status": {
+          "description": "Status codes that count as healthy; any 2xx or 3xx when empty.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Path requested for the check, relative to `url` (e.g. \"/api/health\"); \"/\" when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Hotkey": {
+      "description": "Modifiers and a key joined with '+', e.g. \"Alt+Space\" or \"Ctrl+Shift+K\".",
+      "examples": [
+        "Alt+Space",
+        "Ctrl+Shift+K",
+        "Win+Backquote",
+        "F13"
+      ],
+      "type": "string"
+    },
+    "HttpUrl": {
+      "description": "An http:// or https:// URL without credentials.",
+      "format": "uri",
+      "pattern": "^https?://",
+      "type": "string"
+    },
+    "Integrations": {
+      "additionalProperties": false,
+      "description": "All configured integration instances, by type.",
+      "properties": {
+        "services": {
+          "description": "Web applications (bookmarks with health checks).",
+          "items": {
+            "$ref": "#/$defs/ServiceConfig"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Language": {
+      "description": "Language of the user interface.",
+      "oneOf": [
+        {
+          "enum": [
+            "de",
+            "en"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "system",
+          "description": "Follow the Windows display language (German or English).",
+          "type": "string"
+        }
+      ]
+    },
+    "ProviderSettings": {
+      "additionalProperties": false,
+      "description": "Overrides for one provider.",
+      "properties": {
+        "enabled": {
+          "description": "Switch the provider off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "global": {
+          "description": "Take part in searches without a keyword.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this provider, e.g. \"f\" for files (\"f report\").",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_results": {
+          "description": "Maximum number of results of this provider per query (1–200).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "weight": {
+          "description": "Ranking weight (0.1–3.0); 1.0 is neutral.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Search": {
+      "additionalProperties": false,
+      "description": "Search behaviour.",
+      "properties": {
+        "fallback": {
+          "default": "g",
+          "description": "Shortcut of the web search used when nothing matches (see the web search provider);\nempty disables the fallback.",
+          "type": "string"
+        },
+        "frecency": {
+          "default": true,
+          "description": "Rank results by how often and how recently they were chosen.",
+          "type": "boolean"
+        },
+        "frecency_half_life": {
+          "$ref": "#/$defs/Duration",
+          "default": "14d",
+          "description": "Age at which a past choice counts half (1d–365d)."
+        },
+        "max_results": {
+          "default": 100,
+          "description": "Maximum number of results kept for one query (10–500).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remote_debounce": {
+          "$ref": "#/$defs/Duration",
+          "default": "120ms",
+          "description": "Pause after the last keystroke before remote providers are queried (0–1s). Local\nproviders answer on every keystroke."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Duration",
+          "default": "1500ms",
+          "description": "Time a provider has to answer before its results are dropped (100ms–30s)."
+        }
+      },
+      "type": "object"
+    },
+    "SecretRef": {
+      "description": "Reference to a secret: \"credman:<name>\" (Windows Credential Manager), \"vault:<mount>/<path>#<field>\" (HashiCorp Vault KV v2) or \"env:<NAME>\". Never the secret itself.",
+      "examples": [
+        "credman:scry/proxmox",
+        "vault:kv/scry/proxmox#secret",
+        "env:SCRY_TOKEN"
+      ],
+      "pattern": "^(credman|vault|env):.+$",
+      "type": "string"
+    },
+    "ServiceConfig": {
+      "additionalProperties": false,
+      "description": "A web application of the homelab (Immich, Nextcloud, Vaultwarden, …).",
+      "properties": {
+        "aliases": {
+          "description": "Additional search terms (\"photos\" for Immich).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Short description shown under the title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "health": {
+          "$ref": "#/$defs/HealthCheck",
+          "default": {
+            "enabled": true
+          }
+        },
+        "icon": {
+          "description": "Icon: a Simple Icons / Dashboard Icons slug (\"immich\") or an image URL.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "tags": {
+          "description": "Free tags for grouping and filtering (\"media\", \"k3s\").",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address the launcher opens."
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "Theme": {
+      "description": "Colour scheme.",
+      "oneOf": [
+        {
+          "enum": [
+            "dark",
+            "light"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "system",
+          "description": "Follow the Windows app mode.",
+          "type": "string"
+        }
+      ]
+    },
+    "Tls": {
+      "additionalProperties": false,
+      "description": "TLS options of a connection.",
+      "properties": {
+        "ca_file": {
+          "description": "PEM file with additional trusted CA certificates (e.g. an internal CA). The Windows\ncertificate store is always trusted as well.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fingerprint_sha256": {
+          "description": "SHA-256 fingerprint of the server certificate (hex, colons optional). When set, exactly\nthis certificate is accepted, also when it is self-signed (typical for Proxmox and\nOPNsense on their IP address).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "insecure_skip_verify": {
+          "description": "Accept any certificate. Insecure: anyone in the network path can read the credentials.\nPrefer `fingerprint_sha256`.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Vault": {
+      "additionalProperties": false,
+      "description": "Connection to HashiCorp Vault.",
+      "properties": {
+        "approle_mount": {
+          "default": "approle",
+          "description": "Mount path of the AppRole auth method.",
+          "type": "string"
+        },
+        "auth": {
+          "$ref": "#/$defs/VaultAuthMethod",
+          "default": "token"
+        },
+        "cache_ttl": {
+          "$ref": "#/$defs/Duration",
+          "default": "10m",
+          "description": "How long resolved secrets are kept in memory (0s–24h)."
+        },
+        "namespace": {
+          "description": "Vault Enterprise namespace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_id": {
+          "description": "Role id for `auth = \"approle\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Secret id for `auth = \"approle\"`. Must not be a `vault:` reference."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Duration",
+          "default": "10s",
+          "description": "Request timeout (1s–60s)."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Token for `auth = \"token\"`. Must not be a `vault:` reference."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of Vault, e.g. \"https://vault.example.internal\"."
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "VaultAuthMethod": {
+      "description": "How Scry signs in to Vault.",
+      "oneOf": [
+        {
+          "const": "token",
+          "description": "A Vault token (field `token`).",
+          "type": "string"
+        },
+        {
+          "const": "approle",
+          "description": "AppRole (fields `role_id` and `secret_id`).",
+          "type": "string"
+        }
+      ]
+    },
+    "WindowPosition": {
+      "description": "Monitor on which the launcher opens.",
+      "oneOf": [
+        {
+          "const": "cursor-monitor",
+          "description": "The monitor under the mouse cursor.",
+          "type": "string"
+        },
+        {
+          "const": "focused-monitor",
+          "description": "The monitor of the focused window.",
+          "type": "string"
+        },
+        {
+          "const": "primary",
+          "description": "The primary monitor.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The complete configuration.",
+  "properties": {
+    "actions": {
+      "$ref": "#/$defs/Actions",
+      "default": {
+        "audit_log": true,
+        "audit_retention": "90d",
+        "confirm": "dangerous"
+      }
+    },
+    "appearance": {
+      "$ref": "#/$defs/Appearance",
+      "default": {
+        "animations": true,
+        "backdrop": "mica",
+        "font_scale": 1.0,
+        "preview": true,
+        "status_line": true,
+        "theme": "system",
+        "visible_results": 8,
+        "width": 760
+      }
+    },
+    "general": {
+      "$ref": "#/$defs/General",
+      "default": {
+        "autostart": true,
+        "fullscreen": "ignore",
+        "hide_on_blur": true,
+        "hotkey": "Alt+Space",
+        "language": "system",
+        "log_level": "info",
+        "position": "cursor-monitor"
+      }
+    },
+    "integrations": {
+      "$ref": "#/$defs/Integrations",
+      "default": {},
+      "description": "Connections to homelab systems."
+    },
+    "providers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ProviderSettings"
+      },
+      "description": "Per-provider overrides, keyed by provider id (e.g. `files`, `apps`, `calc`).",
+      "type": "object"
+    },
+    "search": {
+      "$ref": "#/$defs/Search",
+      "default": {
+        "fallback": "g",
+        "frecency": true,
+        "frecency_half_life": "14d",
+        "max_results": 100,
+        "remote_debounce": "120ms",
+        "timeout": "1500ms"
+      }
+    },
+    "vault": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Vault"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "HashiCorp Vault as an optional secret source for `vault:` references."
+    },
+    "version": {
+      "default": 1,
+      "description": "Version of the configuration format. Written by Scry; leave it unchanged.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "title": "Config",
+  "type": "object"
+}

@@ -1,0 +1,71 @@
+# Example configuration of Scry. Copy it to %APPDATA%\Scry\scry.toml and adapt it.
+# Every key is optional; see docs/configuration.md for the full reference.
+# Editors with TOML schema support can validate this file with schema/scry.schema.json.
+
+version = 1
+
+[general]
+language = "system"        # "system", "de" or "en"
+hotkey = "Alt+Space"
+autostart = true
+hide_on_blur = true
+position = "cursor-monitor" # "cursor-monitor", "focused-monitor" or "primary"
+fullscreen = "ignore"       # "ignore", "other-monitor" or "show"
+
+[appearance]
+theme = "system"            # "system", "dark" or "light"
+backdrop = "mica"           # "none", "mica", "acrylic" or "blur"
+width = 760
+visible_results = 8
+status_line = true
+
+[search]
+timeout = "1500ms"
+remote_debounce = "120ms"
+frecency_half_life = "14d"
+fallback = "g"              # web search when nothing matches
+
+[actions]
+confirm = "dangerous"       # "dangerous", "changes" or "never"
+audit_log = true
+audit_retention = "90d"
+
+# Optional: secrets from HashiCorp Vault (KV v2). The AppRole secret id itself lives in the
+# Windows Credential Manager: scryctl secrets set scry/vault-secret-id
+[vault]
+url = "https://vault.example.internal"
+auth = "approle"
+role_id = "scry-launcher"
+secret_id = "credman:scry/vault-secret-id"
+cache_ttl = "10m"
+
+# Overrides for built-in providers, keyed by provider id.
+[providers.files]
+keyword = "f"
+
+[providers.calc]
+weight = 1.5
+
+# Web applications of the homelab. Each entry is one search result with a health check.
+[[integrations.services]]
+name = "photos"
+url = "https://photos.example.internal"
+description = "Immich"
+aliases = ["immich", "fotos"]
+tags = ["media"]
+icon = "immich"
+health = { path = "/api/server/ping" }
+
+[[integrations.services]]
+name = "passwords"
+url = "https://vault-warden.example.internal"
+description = "Vaultwarden"
+aliases = ["bitwarden"]
+mode = "read-only"
+
+[[integrations.services]]
+name = "hypervisor"
+url = "https://192.0.2.10:8006"
+description = "Proxmox VE web interface"
+# Self-signed certificate on an IP address: trust exactly this certificate.
+tls = { fingerprint_sha256 = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89" }
