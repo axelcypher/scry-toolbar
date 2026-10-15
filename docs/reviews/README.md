@@ -31,12 +31,15 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 4 | 8.9 | bestanden | [phase-2-attempt-4.md](phase-2-attempt-4.md) |
 | 2 – Launcher shell (Nachtrag) | 5 | 8.7 | bestanden | [phase-2-attempt-5.md](phase-2-attempt-5.md) |
 | 2 – Launcher shell (Nachtrag) | 6 | 8.9 | bestanden | [phase-2-attempt-6.md](phase-2-attempt-6.md) |
+| 2 – Launcher shell (Nachtrag) | 7 | 8.9 | bestanden | [phase-2-attempt-7.md](phase-2-attempt-7.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
 | 3 – Local sources (Nachtrag) | 4 | 8.9 | bestanden | [phase-3-attempt-4.md](phase-3-attempt-4.md) |
+| 3 – Local sources (Nachtrag) | 5 | 9.0 | bestanden | [phase-3-attempt-5.md](phase-3-attempt-5.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
+| 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
 
 ## Offene Punkte
 
@@ -46,65 +49,85 @@ nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/rev
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
 
-**Phase 2 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Die Befunde aus Versuch 1 bis
-4 sind behoben (`2a0d413..0282eeb`, `84cae14..b7503d6`, `a8fa257`, `a5ffbe6`), die aus Versuch 5
-mit `6bf841b`: P2v5-M1 und N1 vollständig (der Knopf „Voreinstellung „g““ wirkt auch bei
-`fallback = ""`, das Feld zeigt danach die Voreinstellung). Die englischen Details (Pfadfehler,
-serde-Typnamen) bleiben als dokumentierter Rückfall. Die Reviewer-Tests aus Versuch 1 bis 5 laufen
-als `app/tests/review_phase2_v1.rs` bis `_v4.rs` und `ui/src/review/phase-2-attempt-1.test.ts` bis
-`-5.test.ts`. Offen (Politur, kein weiterer Nachtrags-Review nötig):
+**Phase 2 (Stand nach Versuch 7, Nachtrag, Note 8.9):** bestanden. Die Befunde aus Versuch 1 bis
+5 sind behoben (`2a0d413..0282eeb`, `84cae14..b7503d6`, `a8fa257`, `a5ffbe6`, `6bf841b`), die aus
+Versuch 6 mit `7711a03`:
+
+- P2v6-N1: `diffOps` schreibt einen leeren Text auch dort, wo nichts gesetzt war, wie `equal`.
+- P2v6-N2: Neben der Ersatzsuche steht der Knopf „Ausschalten“.
+
+Die englischen Details (Pfadfehler, serde-Typnamen) bleiben als dokumentierter Rückfall. Die
+Reviewer-Tests aus Versuch 1 bis 6 laufen als `app/tests/review_phase2_v1.rs` bis `_v4.rs` und
+`ui/src/review/phase-2-attempt-1.test.ts` bis `-6.test.ts`. Offen (Politur, kein weiterer
+Nachtrags-Review nötig):
 
 - Niedrig:
-  - `equal` und `diffOps` sind sich bei einem leeren Text, wo nichts gesetzt war, uneinig
-    (ungespeichert ohne Operation). Über die Oberfläche ist das heute nicht erreichbar (P2v6-N1).
-  - Nach dem Klick auf „Voreinstellung“ führt der Weg zurück zu „aus“ nur über eine zweite
-    Eingabe (P2v6-N2).
-- Reviewer-Tests: `review-tests/phase-2-attempt-6.test.ts` (nach `ui/src/review/`). Der
+  - In einem neuen Abschnitt oder Eintrag entfernt `prune` einen leeren Text. Das Fenster
+    speichert dann nicht den Entwurf. Heute nicht erreichbar (P2v7-N1).
+  - Der Knopf „Ausschalten“ hat keinen Test. `settings.md` und `CHANGELOG.md` nennen die
+    Nacharbeit nicht (P2v7-N2).
+- Reviewer-Tests: `review-tests/phase-2-attempt-7.test.ts` (nach `ui/src/review/`). Der
   `befund_`-Test belegt N1.
 
-**Phase 3 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Alle Befunde aus Versuch 1
-(`681d32f..ebd9475`) und Versuch 2 (`a5ffbe6`) sind behoben. Aus Versuch 3 sind P3v3-N1 bis N3
-vollständig und N5 weitgehend behoben (`6bf841b`). Der Live-Test gegen ein echtes Everything läuft
-jetzt und besteht, damit ist auch der Rest von P3v2-N5 erledigt. P3v3-N4 (quadratische
-Reparaturschleife, ~1 s für 2000 kaputte Einträge) bleibt bewusst offen; das ist vertretbar und
-sollte beim nächsten Umbau von `load_tolerant` erledigt werden. Die Reviewer-Tests aus Versuch 1
-bis 3 laufen als `app/tests/review_phase3_v1.rs` bis `_v3.rs` und
+**Phase 3 (Stand nach Versuch 5, Nachtrag, Note 9.0):** bestanden. Alle Befunde aus Versuch 1 bis
+3 sind behoben, bis auf P3v3-N4 (`681d32f..ebd9475`, `a5ffbe6`, `6bf841b`). Aus Versuch 4 sind
+mit `7711a03` behoben:
+
+- P3v4-N1 weitgehend: Eine gelöschte DLL und sicheres Speichern über `*.new` lesen nicht mehr
+  neu.
+- P3v4-N2 bis auf die englische Formmeldung bei einer Liste nur aus Texten:
+  - Kommentar in `everything.rs`,
+  - Tests für `same_folder` und den Indexierungshinweis,
+  - Warnung `vault-duplicate`,
+  - Live-Tests verlangen Treffer.
+
+P3v3-N4 (quadratische Reparaturschleife, ~1 s für 2000 kaputte Einträge) bleibt bewusst offen.
+Sie sollte beim nächsten Umbau von `load_tolerant` erledigt werden. Die Reviewer-Tests aus
+Versuch 1 bis 4 laufen als `app/tests/review_phase3_v1.rs` bis `_v4.rs` und
 `ui/src/review/phase-3-attempt-1.test.ts` bis `-3.test.ts`. Offen (Politur, kein weiterer
 Nachtrags-Review nötig):
 
 - Niedrig:
-  - Gelöschte oder umbenannte Dateien mit einer Endung außerhalb von `noise` (eine DLL, sicheres
-    Speichern über `*.new`) lassen die Anwendungsliste wieder neu lesen. Das nimmt einen Teil
-    von P3v2-N4 zurück (P3v4-N1).
+  - SQLite-Journale (`*.db-journal`, `*.sqlite-wal`) und rotierte Protokolle (`app.log.5`) in
+    einem zusätzlichen Ordner lassen die Anwendungsliste weiter neu lesen. Die Ordnerregel rät
+    an der Endung (P3v5-N1).
   - Kleinigkeiten (N2):
-    - Der Kommentar in `everything.rs:278` sagt noch „not guessable“.
-    - `same_folder` und der Hinweis „werden noch indexiert“ haben keinen eigenen Test.
-    - Ein doppelter Vault wird ohne Warnung zusammengelegt.
-    - Bei einer Liste nur aus Texten kommt eine englische Formmeldung.
-    - Die eingebauten Live-Tests bestünden auch mit einer leeren Antwort.
-  - P3v3-N4 (siehe oben).
-- Reviewer-Tests: `review-tests/phase-3-attempt-4.rs` (nach `app/tests/review_phase3_v4.rs`). Die
+    - `vault-duplicate` hat keinen Test in `scry-config`.
+    - Die Normalisierung der Pfade steht doppelt (`validate.rs`, `same_folder`).
+    - Der deutsche Text der Warnung ist holprig.
+    - `CHANGELOG.md` fehlt die Nacharbeit.
+  - Die englische Formmeldung bei einer Liste nur aus Texten (Rest von P3v4-N2) und P3v3-N4
+    (siehe oben).
+- Reviewer-Tests: `review-tests/phase-3-attempt-5.rs` (nach `app/tests/review_phase3_v5.rs`). Die
   zwei `befund_`-Tests belegen N1.
 
-**Phase 4 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `601bb35`. Alle Befunde
-aus Versuch 1 sind behoben (`3ca8d9b`, `4a9a6e0`, `63dd73e`, `bcdf967`): H1, M1–M3 und N1–N9
-vollständig, N10 weitgehend. Die Reviewer-Tests aus Versuch 1 laufen als
-`crates/integrations/tests/review_phase4_v1.rs` und `ui/src/review/phase-4-attempt-1.test.ts`.
-Offen (für einen Nachtrags-Review):
+**Phase 4 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `7711a03`. Alle
+Befunde aus Versuch 1 sind behoben. Aus Versuch 2 sind mit `809bd10` behoben:
 
-- Mittel: Ein einzelner fehlgeschlagener Listenabruf (Kubernetes-Pods, Komodo-Stacks,
-  PBS-Gruppen eines Datastores) lässt bestätigte Störungen dieser Liste sofort verschwinden,
-  samt Historie; danach brauchen sie wieder zwei Abfragen (P4v2-M1).
+- M1 im Kern: Ein einmal fehlgeschlagener Teil wird aus der letzten Inventur übernommen.
+- N1, N2, N3 und N5 vollständig.
+- N4 teilweise.
+
+Die Reviewer-Tests aus Versuch 1 und 2 laufen als `crates/integrations/tests/review_phase4_v1.rs`,
+`_v2.rs` und `ui/src/review/phase-4-attempt-1.test.ts`, `-2.test.ts`. Offen (für einen
+Nachtrags-Review):
+
+- Mittel: Übernommene Teile altern nicht (P4v3-M1).
+  - Sie werden mit neuem Zeitstempel gespeichert und so ohne Ende weitergereicht.
+  - In der Suche erscheinen sie ohne „veraltet“.
+  - Bei PBS werden die Gruppen eines ausgehängten Datastores nach `max_backup_age` als
+    überfällig gemeldet.
 - Niedrig:
-  - Prüfungen „unbekannt“ zählen in Statuszeile und Tray als „noch ohne Antwort“; `!` meldet
-    dabei „Alles in Ordnung“ (N1).
-  - „Verbindung prüfen“ zeigt nach Ändern und Speichern wieder das alte Ergebnis (N2).
-  - Ein ausgehängter PBS-Wechseldatenträger ist dauerhaft „gestört“ (N3).
-  - Wiremock-Tests scheitern unter paralleler Last (Zeitlimits gegen 127.0.0.1, genaue
-    Anfragezählung) (N4).
-  - Kleinigkeiten (N5): Fehler- und Warteeinträge erscheinen bei jedem `! text`; die Rückfrage
-    vor „Deploy“ folgt dem angezeigten Zustand; `refresh` während einer Abfrage löst eine
-    zweite aus; `! *` fehlt in der Doku.
-- Reviewer-Tests: `review-tests/phase-4-attempt-2.rs` (nach
-  `crates/integrations/tests/review_phase4_v2.rs`) und `review-tests/phase-4-attempt-2.test.ts`
-  (nach `ui/src/review/`). Die `befund_`-Tests belegen M1, N1 und N2.
+  - Der „gewählte Zustand“ eines Datastores wird an Wörtern im ganzen Fehlertext erkannt
+    („403“ im Port, „Permission denied“ des Betriebssystems). Echte Störungen gelten so als
+    „unbekannt“ (N1).
+  - Unter paralleler Last scheitern weiter einzelne Tests; das Verbindungslimit bleibt 4 s
+    (N2).
+  - Kleinigkeiten (N3):
+    - Komodo, PBS und das Auslassen von `refresh` im Hub haben keine eigenen Tests.
+    - Bei Kubernetes werden die Eigentümer der Pods vor der Übernahme aufgelöst.
+    - Eine Verbindungsprüfung, die über ein Speichern läuft, kann ein altes Ergebnis zeigen.
+    - Komodo prüft den Zustand gegen den Cache.
+- Reviewer-Tests: `review-tests/phase-4-attempt-3.rs` (nach
+  `crates/integrations/tests/review_phase4_v3.rs`). Die vier `befund_`-Tests belegen M1 (drei)
+  und N1.
