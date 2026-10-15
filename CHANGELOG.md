@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Phase 3 – Local sources
+
+- `scry-local`: applications (Start menu and Apps folder, with icons, run as administrator,
+  file location), files through Everything's IPC (global from three characters, `f` with
+  Everything syntax, previews, exclusions, start Everything when it is not running), Obsidian
+  (vault detection, frontmatter, tags, headings, full text with excerpts, live index),
+  calculator (functions, percentages, bases, units, German and English number formats), web
+  search shortcuts with a fallback, system commands with confirmation (lock, sleep, hibernate,
+  sign out, restart, shut down, empty recycle bin) plus settings pages and tools, window switcher,
+  recently copied results (in memory only).
+- `scry-win`: Everything IPC client, shell icons as PNG, Start menu and Apps folder enumeration,
+  top-level window list, power and session commands.
+- App: `scry-icon` protocol for icons (local paths and Apps folder entries only), local sources
+  kept across reloads, settings page "Local sources" with an editor for lists of tables.
+- `scry-core`: transient providers (results not remembered); results of remote providers cannot
+  reference local files for icons or previews.
+- `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
+  empty instead of falling back to defaults.
+
 ### Phase 2 – Launcher shell
 
 - `scry-win`: shell actions on a COM thread with CRT-correct argument quoting, clipboard (with

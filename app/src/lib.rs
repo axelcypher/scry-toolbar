@@ -121,8 +121,12 @@ pub fn run() -> Result<(), StartError> {
                 .map(Arc::new)
         }
     };
-    let platform: Arc<dyn Platform> =
-        Arc::new(scry_win::WinPlatform::new().map_err(StartError::Platform)?);
+    // Copies through Scry are remembered (in memory) for "recently copied" (`cb`).
+    let copies = Arc::new(scry_local::CopyLog::default());
+    let platform: Arc<dyn Platform> = Arc::new(scry_local::LoggingPlatform::new(
+        Arc::new(scry_win::WinPlatform::new().map_err(StartError::Platform)?),
+        copies.clone(),
+    ));
     let engine = Engine::new(
         platform.clone(),
         history.clone(),
@@ -159,6 +163,7 @@ pub fn run() -> Result<(), StartError> {
         effects_failed: AtomicBool::new(false),
         windows_build: scry_win::window::windows_build(),
         local_sources: Mutex::new(sources::LocalSources::default()),
+        copies,
         icons: match scry_win::icons::IconService::start() {
             Ok(s) => Some(Arc::new(s)),
             Err(e) => {

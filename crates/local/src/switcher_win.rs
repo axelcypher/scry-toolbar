@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use scry_win::toplevel;
 
-use crate::switcher::{WindowEntry, WindowSource};
+use crate::switcher::{WINDOW_GONE, WindowEntry, WindowSource};
 
 /// How long `close` waits for the window to go away, so the refreshed list no longer shows it.
 /// A program asking to save keeps its window; the wait then simply ends.
@@ -30,10 +30,16 @@ impl WindowSource for WinWindows {
     }
 
     fn switch_to(&self, hwnd: isize, pid: u32) -> Result<(), String> {
+        if !toplevel::is_same(hwnd, pid) {
+            return Err(WINDOW_GONE.to_owned());
+        }
         toplevel::switch_to(hwnd, pid)
     }
 
     fn close(&self, hwnd: isize, pid: u32) -> Result<(), String> {
+        if !toplevel::is_same(hwnd, pid) {
+            return Err(WINDOW_GONE.to_owned());
+        }
         toplevel::close(hwnd, pid)?;
         let started = Instant::now();
         while toplevel::is_same(hwnd, pid) && started.elapsed() < CLOSE_WAIT {
@@ -55,7 +61,7 @@ mod tests {
             assert_ne!(w.hwnd, 0);
         }
         // A handle that is no window is refused before anything is sent.
-        assert!(WinWindows.close(0, 0).is_err());
-        assert!(WinWindows.switch_to(0, 0).is_err());
+        assert_eq!(WinWindows.close(0, 0), Err(WINDOW_GONE.to_owned()));
+        assert_eq!(WinWindows.switch_to(0, 0), Err(WINDOW_GONE.to_owned()));
     }
 }

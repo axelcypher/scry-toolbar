@@ -46,6 +46,72 @@ commands:
 | Clear history | Forgets recently used results and the learned ranking |
 | Quit Scry | Ends the program (the tray icon menu offers the same) |
 
+## Sources
+
+Without a keyword every source that takes part in global searches answers; a keyword limits the
+search to one. Keywords, weights and taking part without keyword can be changed per source
+under [`[providers.<id>]`](configuration.md#providersid).
+
+| Source | Keyword | What it finds |
+|---|---|---|
+| Applications | – | Start menu programs, Store apps and shell entries (File Explorer, Control Panel) |
+| Files | `f` | Files and folders through Everything |
+| Obsidian | `o` | Notes of your vaults |
+| Calculator | `=` | Arithmetic, functions, percentages, unit and base conversion |
+| Web search | `g`, `ddg`, `gh`, `yt`, `wiki`, `maps` | A web search for the rest of the input |
+| System | `sys` | Lock, sleep, restart …, Windows settings pages and tools |
+| Windows | `w` | The open windows |
+| Recently copied | `cb` | What Scry copied in this session |
+
+**Applications.** Programs from the Start menu (yours and the machine's) and the Apps folder,
+with their own icons. Enter starts the program; further actions run it as administrator,
+open its file location and copy its path. Uninstallers are left out; more folders and
+exclusions are set under [`[apps]`](configuration.md#apps). The list is read in the background
+at start-up and refreshed every ten minutes.
+
+**Files (`f`).** File and folder search uses [Everything](https://www.voidtools.com/) by
+voidtools, which must be installed and running. Searches without a keyword ask Everything from
+three characters on and show up to 8 results; `f <text>` shows up to 50 and accepts Everything's
+search syntax (`ext:pdf`, `*.log`, `"exact phrase"`). Enter opens the file or folder; further
+actions show it in Explorer and copy its path or name. The preview shows path, size and
+modification date, or the beginning of small text files (`files.preview_text`). Folders listed
+under `files.exclude` are left out (prefix match, case-insensitive). If Everything is not
+running, `f` offers to start it in the background (the path comes from `files.everything` or
+the default install folder) or opens the download page.
+
+**Obsidian (`o`).** Notes of the vaults Obsidian knows (and those under
+[`[obsidian]`](configuration.md#obsidian)), by title, alias, tag (`#idee`) and path, and with
+`obsidian.full_text` by their text, with an excerpt. `o` alone lists the notes changed last.
+Enter opens the note in Obsidian; further actions copy a `[[link]]`, show the file in Explorer
+and copy its path. The index follows changes in the vault within a few seconds.
+
+**Calculator (`=`).** `=2*(3+4)`, `=sqrt 2`, `=15% of 80`, `=0x1F`, `=5 km in mi`,
+`=100 °F in °C`, `=2 GB in MiB`. Decimal commas follow the interface language (`1,5` in
+German). Obvious results also appear without `=`. Enter copies the result.
+
+**Web search.** `g weather berlin` searches Google. The engines and their keywords are set under
+[`[web]`](configuration.md#web); an engine with `global = true` is offered at the end of every
+search. When nothing matches, the fallback engine (`search.fallback`) is offered.
+
+**System (`sys`).** Lock, sleep, hibernate (only when hibernation is enabled), sign out,
+restart, shut down and empty the recycle bin, plus about 35 Windows settings pages (display,
+sound, volume mixer, Bluetooth, Wi-Fi, Windows Update, installed apps, …) and classic tools such
+as Task Manager, Device Manager, Services, Event Viewer and Disk Management. German and English
+names as well as common synonyms ("reboot", "logoff", "standby") find an entry. Sign out,
+restart, shut down and emptying the recycle bin always ask for confirmation; lock and sleep do
+so only under `actions.confirm = "changes"`.
+
+**Windows (`w`).** The open application windows, front to back; Enter switches to a window, the
+action panel closes it (the program may ask to save first). Window results are not remembered
+and not written to the audit log.
+
+**Recently copied (`cb`).** The last 20 texts Scry copied (calculation results, paths, links), to
+copy them again. They are kept in memory only, never on disk, and are gone when Scry quits or the
+history is cleared. Windows' own clipboard history is `Win+V`.
+
+Results that describe a moment (a calculation, a web search, an open window) are not remembered
+as recently used.
+
 ## Confirmation
 
 Actions that change something carry a risk level. Dangerous ones (stop, reboot, delete), and with

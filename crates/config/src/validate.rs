@@ -570,6 +570,84 @@ mod tests {
     use crate::load::{Severity, load_str};
 
     #[test]
+    fn local_sources_have_working_defaults() {
+        let l = load_str("");
+        let keywords: Vec<_> = l
+            .config
+            .web
+            .engines
+            .iter()
+            .map(|e| e.keyword.as_str())
+            .collect();
+        assert_eq!(keywords, ["g", "ddg", "gh", "yt", "wiki", "maps"]);
+        assert!(l.config.obsidian.auto_detect && l.config.obsidian.full_text);
+        assert!(l.config.files.preview_text);
+        assert!(l.config.apps.exclude.is_empty());
+    }
+
+    #[test]
+    fn web_engines_are_checked_one_by_one() {
+        let l = load_str(
+            "[[web.engines]]\nkeyword = \"G\"\nname = \"Google\"\nurl = \"https://www.google.com/search?q={query}\"\n\
+             [[web.engines]]\nkeyword = \"g\"\nname = \"Again\"\nurl = \"https://example.internal/?q={query}\"\n\
+             [[web.engines]]\nkeyword = \"nq\"\nname = \"No placeholder\"\nurl = \"https://example.internal/\"\n\
+             [[web.engines]]\nkeyword = \"ftp\"\nname = \"Wrong scheme\"\nurl = \"ftp://example.internal/{query}\"\n\
+             [[web.engines]]\nkeyword = \"has space\"\nname = \"Bad keyword\"\nurl = \"https://example.internal/?q={query}\"\n\
+             [[web.engines]]\nkeyword = \"ok\"\nname = \"Fine\"\nurl = \"https://example.internal/?q={query}\"\nglobal = true\n",
+        );
+        let kept: Vec<_> = l
+            .config
+            .web
+            .engines
+            .iter()
+            .map(|e| e.keyword.as_str())
+            .collect();
+        assert_eq!(kept, ["g", "ok"], "{:#?}", l.diagnostics);
+        let errors: Vec<_> = l
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.path.as_str())
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                "web.engines[1].keyword",
+                "web.engines[2].url",
+                "web.engines[3].url",
+                "web.engines[4].keyword"
+            ]
+        );
+        assert!(l.config.web.engines[1].global);
+        // An explicitly empty list means no engines at all.
+        assert!(
+            load_str("[web]\nengines = []\n")
+                .config
+                .web
+                .engines
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn missing_vault_folders_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(
+            "[[obsidian.vaults]]\npath = '{}'\n[[obsidian.vaults]]\npath = 'C:/does/not/exist'\nname = \"Gone\"\n",
+            dir.path().display()
+        );
+        let l = load_str(&text);
+        assert_eq!(
+            l.config.obsidian.vaults.len(),
+            2,
+            "kept; the provider skips it"
+        );
+        assert_eq!(l.diagnostics.len(), 1, "{:#?}", l.diagnostics);
+        assert_eq!(l.diagnostics[0].path, "obsidian.vaults[1].path");
+        assert_eq!(l.diagnostics[0].severity, Severity::Warning);
+    }
+
+    #[test]
     fn out_of_range_values_are_clamped() {
         let l = load_str(
             "[appearance]\nwidth = 100\nfont_scale = 9.0\n[search]\ntimeout = \"1ms\"\nmax_results = 9999\n",

@@ -53,6 +53,8 @@ pub struct AppState {
     pub effects_failed: AtomicBool,
     /// Windows build number, for the backdrops it supports.
     pub windows_build: Option<u32>,
+    /// Texts copied through Scry, for "recently copied".
+    pub copies: Arc<scry_local::CopyLog>,
     /// Local sources with a background index, kept across reloads.
     pub local_sources: Mutex<crate::sources::LocalSources>,
     /// Renders shell icons for the `scry-icon` protocol (absent if its thread did not start).

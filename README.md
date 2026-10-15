@@ -5,8 +5,10 @@ hotkey, type, and get files, applications, Obsidian notes, a calculator — and 
 Proxmox cluster, Docker stacks, Kubernetes workloads and smart home — with actions on every
 result.
 
-> **Status:** phase 2 of 7 (launcher shell). The launcher window, settings window, hotkey, tray
-> and Windows integration are in place; local sources (files, apps, Obsidian) follow in phase 3.
+> **Status:** phase 3 of 7 (local sources). Launcher, settings, hotkey, tray and Windows
+> integration are in place, with applications, files (Everything), Obsidian, calculator, web
+> search, system commands, window switching and recently copied results; homelab integrations
+> follow from phase 4.
 > See the [roadmap](docs/roadmap.md), [using the launcher](docs/launcher.md) and
 > [the settings window](docs/settings.md).
 

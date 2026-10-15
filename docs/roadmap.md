@@ -7,7 +7,7 @@ is done at a grade of 8.5 or better.
 |---|---|
 | 1 – Foundation | Workspace, lints, CI; `scry-common`, `scry-config` (model, validation, schema, reload), `scry-secrets` (Credential Manager, Vault, env), `scry-net` (HTTP client, TLS pinning, retries), `scry-core` (model, routing, ranking, frecency, streaming search, action policy, audit log). |
 | 2 – Launcher shell | Tauri app, Svelte UI (launcher, action panel, preview, settings), global hotkey, focus handling, fullscreen detection, tray, autostart, single instance, themes (light/dark/system, accent, Mica), German and English UI. |
-| 3 – Local sources | Everything (files), applications (Start menu, UWP), Obsidian vault, calculator and unit conversion, web search shortcuts, system commands, open windows, clipboard of recent results. |
+| 3 – Local sources | Everything (files), applications (Start menu, UWP), Obsidian vault, calculator and unit conversion, web search shortcuts, system commands, open windows, recently copied results (Scry's own copies, in memory; the system clipboard history stays `Win+V`). |
 | 4 – Infrastructure | Status hub; Proxmox VE, Proxmox Backup Server, Komodo, Docker (read-only socket proxy), Glances, Kubernetes (k3s), Argo CD. |
 | 5 – Network, home and services | Home Assistant, OPNsense, UniFi Network, Synology DSM, HashiCorp Vault (seal state), Authentik, Uptime Kuma, Traefik (route discovery), Gitea, GitHub, service catalogue with HTTP health checks. |
 | 6 – AI | Claude Code and Codex through their CLIs: ask, stream, continue, copy, open in terminal. |

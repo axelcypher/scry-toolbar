@@ -9,12 +9,14 @@
 //! | Obsidian notes | `obsidian` | `o` |
 //! | System commands | `system` | `sys` |
 //! | Open windows | `windows` | `w` |
+//! | Recently copied results | `clipboard` | `cb` |
 
 pub mod apps;
 #[cfg(windows)]
 pub mod apps_win;
 pub mod calc;
 pub mod calc_provider;
+pub mod clipboard;
 pub mod files;
 #[cfg(windows)]
 pub mod files_win;
@@ -31,6 +33,7 @@ pub use apps::{AppCatalog, AppsProvider};
 #[cfg(windows)]
 pub use apps_win::WinApps;
 pub use calc_provider::CalcProvider;
+pub use clipboard::{ClipboardProvider, CopyLog, LoggingPlatform};
 pub use files::{FileHit, FileIndex, FileIndexError, FilesProvider};
 #[cfg(windows)]
 pub use files_win::EverythingIndex;

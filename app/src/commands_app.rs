@@ -82,6 +82,7 @@ pub fn run_app_command(app: &AppHandle, cmd: AppCommand) -> Result<ActionOutcome
             if let Some(h) = &state.history {
                 h.clear().map_err(|e| e.to_string())?;
             }
+            state.copies.clear();
             Ok(ActionOutcome::message(tr(
                 language,
                 "Verlauf gelöscht",

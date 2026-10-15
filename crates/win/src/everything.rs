@@ -156,10 +156,12 @@ pub fn is_running() -> bool {
     unsafe { FindWindowW(EVERYTHING_CLASS, None) }.is_ok_and(|h| !h.is_invalid())
 }
 
+/// A query: search, maximum, time limit, when it was asked, where the answer goes.
 type Job = (
     String,
     u32,
     Duration,
+    Instant,
     mpsc::Sender<Result<Vec<Found>, EverythingError>>,
 );
 
@@ -208,7 +210,13 @@ impl Everything {
                         return;
                     }
                 };
-                while let Ok((search, max, timeout, reply)) = rx.recv() {
+                while let Ok((search, max, timeout, asked, reply)) = rx.recv() {
+                    // A query its caller already gave up on (Everything was slow) is not run:
+                    // queued, it would only make the following queries late as well.
+                    if asked.elapsed() > timeout {
+                        let _ = reply.send(Err(EverythingError::Timeout));
+                        continue;
+                    }
                     let _ = reply.send(run_query(hwnd, &search, max, timeout));
                 }
             })
@@ -228,7 +236,7 @@ impl Everything {
     ) -> Result<Vec<Found>, EverythingError> {
         let (tx, rx) = mpsc::channel();
         self.jobs
-            .send((search.to_owned(), max_results, timeout, tx))
+            .send((search.to_owned(), max_results, timeout, Instant::now(), tx))
             .map_err(|_| EverythingError::Unavailable("thread stopped".to_owned()))?;
         rx.recv_timeout(timeout + Duration::from_secs(1))
             .unwrap_or(Err(EverythingError::Timeout))

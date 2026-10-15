@@ -41,7 +41,7 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 | `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2), environment. |
 | `scry-core` | common, config, net, secrets | Domain model, keyword routing, ranking with frecency, concurrent streaming search, action policy, confirmation, audit log, history. |
 | `scry-win` | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme. |
-| `scry-local` *(phase 3)* | core, … | Local providers. |
+| `scry-local` | config, core, win (Windows only) | Local providers: applications, files (Everything), Obsidian, calculator, web search, system commands, windows, recently copied. Platform-neutral logic behind small traits (`AppCatalog`, `FileIndex`, `SystemControl`, `WindowSource`), Windows backends in `*_win.rs`. |
 | `scry-integrations` *(phases 4–5)* | core, net, secrets, … | One module per homelab system. |
 | `scry-status`, `scry-ai`, `scry-ipc` *(phases 4, 6, 7)* | | Status hub, AI CLIs, named pipe. |
 | `app/` | everything above | Tauri glue: commands, events, windows, tray. |

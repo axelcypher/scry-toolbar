@@ -493,10 +493,23 @@ impl Provider for FilesProvider {
         .await
         .map_err(|e| ProviderError::failed(format!("the file search stopped: {e}")))?;
         let de = self.german;
+        // With Everything's own syntax (`ext:pdf report`, `*.log`) the text is no pattern the
+        // engine could match file names against: Everything's choice and order stand.
+        let syntax = uses_everything_syntax(text);
         match found {
             Ok(hits) => Ok(hits
                 .into_iter()
-                .map(|(hit, text)| self.item(&hit, text))
+                .enumerate()
+                .map(|(i, (hit, text))| {
+                    let item = self.item(&hit, text);
+                    if syntax {
+                        #[allow(clippy::cast_precision_loss)]
+                        let r = 0.9 - (i as f32) / 1000.0;
+                        item.relevance(r)
+                    } else {
+                        item
+                    }
+                })
                 .collect()),
             // Not worth a message on every keystroke; asked directly, the hint explains it.
             Err(FileIndexError::NotRunning) if scoped => Ok(vec![self.not_running()]),
@@ -519,11 +532,36 @@ impl Provider for FilesProvider {
     }
 }
 
+/// Whether the search text uses Everything operators or functions (`ext:`, wildcards, `|`, `!`,
+/// `<…>` grouping, quotes).
+pub fn uses_everything_syntax(text: &str) -> bool {
+    text.contains([':', '*', '?', '|', '<', '>', '"'])
+        || text.split_whitespace().any(|w| w.starts_with('!'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::FixedOffset;
     use parking_lot::Mutex;
+
+    #[test]
+    fn everything_syntax_is_recognised() {
+        for t in [
+            "ext:pdf report",
+            "*.log",
+            "a | b",
+            "!temp notes",
+            "\"exact phrase\"",
+            "<a b>",
+            "size:>1mb",
+        ] {
+            assert!(uses_everything_syntax(t), "{t}");
+        }
+        for t in ["report", "annual report 2024", "c++ notes", "don't"] {
+            assert!(!uses_everything_syntax(t), "{t}");
+        }
+    }
 
     #[derive(Default)]
     struct FakeIndex {

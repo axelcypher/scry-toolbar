@@ -26,6 +26,10 @@ pub struct WindowEntry {
     pub minimized: bool,
 }
 
+/// The error of [`WindowSource::switch_to`] and [`WindowSource::close`] for a window that closed
+/// meanwhile (its handle no longer belongs to the process); the provider words it.
+pub const WINDOW_GONE: &str = "window-gone";
+
 /// The open windows; `WinWindows` on Windows, a fake in tests. Every call blocks.
 pub trait WindowSource: Send + Sync {
     /// The windows the user can switch to, front to back.
@@ -142,10 +146,22 @@ impl SwitcherProvider {
         call: impl FnOnce(&dyn WindowSource) -> Result<T, String> + Send + 'static,
     ) -> Result<T, ProviderError> {
         let source = Arc::clone(&self.source);
+        let de = self.german;
         tokio::task::spawn_blocking(move || call(source.as_ref()))
             .await
             .map_err(|e| ProviderError::failed(e.to_string()).with_code("crashed"))?
-            .map_err(ProviderError::failed)
+            .map_err(|e| {
+                if e == WINDOW_GONE {
+                    let text = if de {
+                        "Das Fenster ist inzwischen geschlossen"
+                    } else {
+                        "The window has been closed in the meantime"
+                    };
+                    ProviderError::failed(text).with_code(WINDOW_GONE)
+                } else {
+                    ProviderError::failed(e)
+                }
+            })
     }
 }
 
@@ -622,5 +638,28 @@ mod tests {
         assert_eq!(source.calls.lock().last(), Some(&("switch", 0x1_0001, 100)));
         assert!(history.audit_entries(10).unwrap().is_empty());
         assert!(history.recent(10).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_closed_window_is_worded() {
+        struct Gone;
+        impl WindowSource for Gone {
+            fn list(&self) -> Result<Vec<WindowEntry>, String> {
+                Ok(Vec::new())
+            }
+            fn switch_to(&self, _: isize, _: u32) -> Result<(), String> {
+                Err(WINDOW_GONE.to_owned())
+            }
+            fn close(&self, _: isize, _: u32) -> Result<(), String> {
+                Err(WINDOW_GONE.to_owned())
+            }
+        }
+        let p = SwitcherProvider::new(Arc::new(Gone), true);
+        let e = p
+            .execute("5-7", "window.switch", &json!({"hwnd": 5, "pid": 7}))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code.as_deref(), Some(WINDOW_GONE));
+        assert_eq!(e.message, "Das Fenster ist inzwischen geschlossen");
     }
 }

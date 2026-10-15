@@ -143,6 +143,58 @@ message, and everything else keeps working.
 A sealed Vault (after every restart, unless auto-unseal is set up) makes only the references to
 Vault fail ("Vault is sealed"); they work again as soon as it is unsealed.
 
+## `[web]`
+
+Web search shortcuts. The list replaces the built-in one (`g` Google, `ddg` DuckDuckGo, `gh`
+GitHub, `yt` YouTube, `wiki` Wikipedia, `maps` Google Maps); `engines = []` switches web search
+off.
+
+```toml
+[[web.engines]]
+keyword = "ddg"
+name = "DuckDuckGo"
+url = "https://duckduckgo.com/?q={query}"
+global = true
+```
+
+| Key | Description |
+|---|---|
+| `keyword` | Required. Letters, digits, `-`, `_` or a symbol; unique among the engines. |
+| `name` | Required. Shown in results. |
+| `url` | Required. `http(s)://` address with `{query}` where the search text goes. |
+| `global` | `false`. Also offer the engine at the end of searches without a keyword. |
+
+An engine with a mistake (missing `{query}`, another scheme, a keyword used twice) is skipped
+with an error; the others work.
+
+## `[files]`
+
+File search through Everything.
+
+| Key | Default | Description |
+|---|---|---|
+| `everything` | found automatically | Path of `Everything.exe`, to start it when it is not running. |
+| `exclude` | `[]` | Folders whose files are left out (prefix match, e.g. `"C:\\Windows"`). |
+| `preview_text` | `true` | Show the beginning of small text files in the preview. |
+
+## `[apps]`
+
+| Key | Default | Description |
+|---|---|---|
+| `extra_folders` | `[]` | More folders with shortcuts (`.lnk`, `.url`) or programs (`.exe`). |
+| `exclude` | `[]` | Applications whose name contains one of these texts are left out (uninstallers always are). |
+
+## `[obsidian]`
+
+| Key | Default | Description |
+|---|---|---|
+| `auto_detect` | `true` | Use the vaults Obsidian knows (from `%APPDATA%\obsidian\obsidian.json`). |
+| `vaults` | `[]` | More vaults: `[[obsidian.vaults]]` with `path` and optionally `name` (the folder name otherwise). A missing folder is reported and skipped. |
+| `full_text` | `true` | Search the text of notes too, not only titles, aliases and tags. |
+| `exclude_folders` | `[]` | Folders inside a vault to leave out (`.obsidian` and `.trash` always are). |
+
+Notes larger than 2 MB are not indexed; a vault is indexed up to 50 000 notes.
+
 ## `[providers.<id>]`
 
 Overrides for one provider, e.g. `[providers.files]`.

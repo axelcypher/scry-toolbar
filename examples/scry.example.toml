@@ -39,6 +39,34 @@ role_id = "scry-launcher"
 secret_id = "credman:scry/vault-secret-id"
 cache_ttl = "10m"
 
+# Local sources. Without these sections the defaults apply (six web engines, Obsidian vaults
+# found automatically, file previews on).
+[files]
+exclude = ['C:\Windows', 'C:\$Recycle.Bin']
+
+[apps]
+exclude = ["Help", "Website"]
+
+[obsidian]
+exclude_folders = ["Templates"]
+
+# This list replaces the built-in engines.
+[[web.engines]]
+keyword = "g"
+name = "Google"
+url = "https://www.google.com/search?q={query}"
+
+[[web.engines]]
+keyword = "ddg"
+name = "DuckDuckGo"
+url = "https://duckduckgo.com/?q={query}"
+global = true
+
+[[web.engines]]
+keyword = "wiki"
+name = "Wikipedia"
+url = "https://de.wikipedia.org/w/index.php?search={query}"
+
 # Overrides for built-in providers, keyed by provider id.
 [providers.files]
 keyword = "f"

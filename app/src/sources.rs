@@ -12,7 +12,10 @@ use parking_lot::Mutex;
 use scry_config::Config;
 use scry_core::Provider;
 use scry_local::calc::Locale;
-use scry_local::{AppsProvider, CalcProvider, ObsidianProvider, web_providers};
+use scry_local::{
+    AppsProvider, CalcProvider, EverythingIndex, FilesProvider, ObsidianProvider, SwitcherProvider,
+    SystemProvider, WinSystem, WinWindows, web_providers,
+};
 
 /// A value built for a key, reused while the key stays the same.
 #[derive(Debug)]
@@ -49,6 +52,8 @@ impl<K: PartialEq, V: Clone> Default for Cached<K, V> {
 pub struct LocalSources {
     obsidian: Cached<(scry_config::Obsidian, bool), Arc<ObsidianProvider>>,
     apps: Cached<(scry_config::Apps, bool), Arc<AppsProvider>>,
+    /// The connection to Everything (its reply thread) outlives reloads.
+    everything: Option<Arc<EverythingIndex>>,
 }
 
 impl std::fmt::Debug for LocalSources {
@@ -60,6 +65,7 @@ impl std::fmt::Debug for LocalSources {
 /// The local providers for `config` in `language` (`de` or `en`).
 pub fn local_providers(
     cache: &Mutex<LocalSources>,
+    copies: &Arc<scry_local::CopyLog>,
     config: &Config,
     language: &str,
 ) -> Vec<Arc<dyn Provider>> {
@@ -83,6 +89,24 @@ pub fn local_providers(
         AppsProvider::start(Arc::new(scry_local::WinApps), &config.apps, german)
     });
     out.push(apps);
+    let everything = cache
+        .everything
+        .get_or_insert_with(|| Arc::new(EverythingIndex::new()))
+        .clone();
+    out.push(Arc::new(FilesProvider::new(
+        everything,
+        &config.files,
+        german,
+    )));
+    out.push(Arc::new(SystemProvider::new(Arc::new(WinSystem), german)));
+    out.push(Arc::new(SwitcherProvider::new(
+        Arc::new(WinWindows),
+        german,
+    )));
+    out.push(Arc::new(scry_local::ClipboardProvider::new(
+        copies.clone(),
+        german,
+    )));
     out
 }
 
