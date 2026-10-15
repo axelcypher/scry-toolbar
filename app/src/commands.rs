@@ -172,10 +172,22 @@ pub fn file_view(text: &str, active: &Config) -> FileView {
 pub fn settings_load(state: S<'_>) -> Result<SettingsSnapshot, CommandError> {
     let text = scry_config::edit::read(&state.paths.config_file())?;
     let view = file_view(&text, &state.config());
+    let mut diagnostics = view.diagnostics;
+    // Integrations that could not be set up belong to the active configuration: shown while
+    // the window shows the text that is active.
+    if state.revision.read().as_deref() == Some(view.revision.as_str()) {
+        diagnostics.extend(
+            state
+                .integration_failures
+                .read()
+                .iter()
+                .map(scry_integrations::SetupFailure::diagnostic),
+        );
+    }
     Ok(SettingsSnapshot {
         config: serde_json::to_value(&view.config).map_err(CommandError::failed)?,
         schema: scry_config::json_schema(),
-        diagnostics: view.diagnostics,
+        diagnostics,
         revision: view.revision,
         config_file: state.paths.config_file().display().to_string(),
         data_dir: state.paths.data_dir.display().to_string(),
@@ -289,6 +301,23 @@ pub async fn vault_health(state: S<'_>) -> Result<scry_secrets::VaultHealth, Com
         .vault()
         .ok_or_else(|| CommandError::new("vault-not-configured", "Vault is not configured"))?;
     Ok(vault.health().await?)
+}
+
+/// Asks one saved integration instance once ("check connection"): what it reports, or why it
+/// cannot be reached. The window saves first; an entry that is not saved yet is
+/// `integration-unknown`.
+#[tauri::command]
+pub async fn integration_check(
+    state: S<'_>,
+    kind: String,
+    name: String,
+) -> Result<scry_integrations::ConnectionReport, CommandError> {
+    let config = state.config();
+    let ctx = scry_integrations::Ctx {
+        secrets: state.secrets(),
+        german: ui_state(&state).language == "de",
+    };
+    Ok(scry_integrations::check_connection(&config.integrations, &ctx, &kind, &name).await?)
 }
 
 /// Reads the certificate an https server presents (for "trust this certificate").

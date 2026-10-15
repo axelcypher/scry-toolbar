@@ -2,7 +2,8 @@
 //!
 //! One request (`/cluster/resources`) lists everything; it is cached briefly, so typing does not
 //! ask the cluster on every key. Actions go to `/nodes/<node>/<qemu|lxc>/<vmid>/status/<cmd>`.
-//! Status: nodes (online), storage (usage) and guests whose high availability failed.
+//! Status: nodes (online, CPU and memory load), storage (usage), guests whose high availability
+//! failed and guests that high availability should run but that do not run.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,7 @@ use scry_status::{Check, Health, StatusSource};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Ctx, Envelope, Kind};
 
 pub const KIND: Kind = Kind {
     key: "proxmox",
@@ -33,6 +34,8 @@ pub const KIND: Kind = Kind {
 
 /// Storage use from which the storage counts as degraded.
 const STORAGE_WARN: f64 = 0.9;
+/// CPU and memory load of a node from which it counts as degraded (as Glances does by default).
+const NODE_LOAD_WARN: f64 = 0.9;
 
 /// One entry of `/cluster/resources`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -105,11 +108,6 @@ impl Resource {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct Envelope<T> {
-    data: T,
-}
-
 /// A command of a guest: the API path segment, the action id, labels and risk.
 struct GuestCommand {
     cmd: &'static str,
@@ -168,6 +166,8 @@ const GUEST_COMMANDS: &[GuestCommand] = &[
 pub struct Proxmox {
     cfg: ProxmoxConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Vec<Resource>>,
 }
@@ -182,10 +182,11 @@ impl std::fmt::Debug for Proxmox {
 
 impl Proxmox {
     pub fn new(cfg: ProxmoxConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
         }))
@@ -198,21 +199,22 @@ impl Proxmox {
     /// Adds the API token (`PVEAPIToken=<id>=<secret>`).
     async fn auth(&self, builder: RequestBuilder) -> Result<RequestBuilder, ProviderError> {
         let secret = self.ctx.secret(&self.cfg.token_secret).await?;
+        // The bare secret is removed from errors too, not only the whole header.
+        self.http
+            .set_secret("proxmox-token-secret", secret.expose());
         let value = format!("PVEAPIToken={}={}", self.cfg.token_id, secret.expose());
         Ok(self.http.secret_header(builder, "Authorization", &value)?)
     }
 
     /// Everything in the cluster (cached).
     pub async fn resources(&self) -> Result<Arc<Vec<Resource>>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let req = self
-                    .auth(self.http.get("api2/json/cluster/resources")?)
-                    .await?;
-                let env: Envelope<Vec<Resource>> = self.http.json(req).await?;
-                Ok(env.data)
-            })
-            .await
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    async fn fetch(&self, http: &Http) -> Result<Vec<Resource>, ProviderError> {
+        let req = self.auth(http.get("api2/json/cluster/resources")?).await?;
+        let env: Envelope<Vec<Resource>> = http.json(req).await?;
+        Ok(env.data)
     }
 
     /// The web interface, at a resource if given.
@@ -413,6 +415,39 @@ impl Proxmox {
     }
 }
 
+impl Proxmox {
+    /// A node: down when offline, degraded when its CPU or memory load reaches
+    /// [`NODE_LOAD_WARN`]; the detail names both loads.
+    fn node_check(&self, r: &Resource) -> Check {
+        let ctx = &self.ctx;
+        let check = |h: Health| Check::new(r.id.clone(), r.label(ctx), h);
+        if r.status.as_deref() != Some("online") {
+            return check(Health::Down).detail(ctx.tr("Knoten offline", "node offline"));
+        }
+        let cpu = r.cpu.filter(|c| c.is_finite() && *c >= 0.0);
+        #[allow(clippy::cast_precision_loss)]
+        let mem = match (r.mem, r.maxmem) {
+            (Some(used), Some(max)) if max > 0 => Some(used as f64 / max as f64),
+            _ => None,
+        };
+        let mut parts = Vec::new();
+        if let Some(c) = cpu {
+            parts.push(format!("CPU {}", common::percent(c, ctx.german)));
+        }
+        if let Some(m) = mem {
+            parts.push(format!("RAM {}", common::percent(m, ctx.german)));
+        }
+        let busy =
+            cpu.is_some_and(|c| c >= NODE_LOAD_WARN) || mem.is_some_and(|m| m >= NODE_LOAD_WARN);
+        let c = check(if busy { Health::Degraded } else { Health::Ok });
+        if parts.is_empty() {
+            c
+        } else {
+            c.detail(parts.join(" · "))
+        }
+    }
+}
+
 fn uptime(secs: u64, german: bool) -> String {
     let (d, h, m) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
     match (d, german) {
@@ -438,12 +473,13 @@ impl Provider for ProxmoxProvider {
         }
         let p = &self.0;
         let resources = p.resources().await?;
-        Ok(resources
+        let items = resources
             .iter()
             .filter(|r| matches!(r.kind.as_str(), "qemu" | "lxc" | "node" | "storage"))
             .filter(|r| p.cfg.include_templates || r.template != Some(1))
             .map(|r| p.item(r))
-            .collect())
+            .collect();
+        Ok(common::mark_stale(items, p.cache.stale(), &p.ctx))
     }
 
     async fn execute(
@@ -495,27 +531,14 @@ impl StatusSource for Proxmox {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let resources = self.resources().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let resources = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         let ctx = &self.ctx;
         let mut out = Vec::new();
         for r in resources.iter() {
             let url = self.ui_url(Some(r));
             match r.kind.as_str() {
-                "node" => {
-                    let online = r.status.as_deref() == Some("online");
-                    let mut c = Check::new(
-                        r.id.clone(),
-                        r.label(ctx),
-                        if online { Health::Ok } else { Health::Down },
-                    )
-                    .url(url);
-                    if !online {
-                        c = c.detail(ctx.tr("Knoten offline", "node offline"));
-                    }
-                    out.push(c);
-                }
+                "node" => out.push(self.node_check(r).url(url)),
                 "storage" => {
                     let (Some(used), Some(max)) = (r.disk, r.maxdisk) else {
                         continue;
@@ -548,6 +571,23 @@ impl StatusSource for Proxmox {
                             .url(url),
                     );
                 }
+                // High availability should run the guest, but it does not (yet): a failed start
+                // or a node that is gone. The hub confirms it over two polls.
+                "qemu" | "lxc"
+                    if r.hastate.as_deref() == Some("started")
+                        && r.status.as_deref() != Some("running") =>
+                {
+                    let status = r.status.as_deref().unwrap_or("unknown");
+                    out.push(
+                        Check::new(r.id.clone(), r.label(ctx), Health::Degraded)
+                            .detail(if ctx.german {
+                                format!("HA soll ihn starten, Zustand: {status}")
+                            } else {
+                                format!("HA wants it started, state: {status}")
+                            })
+                            .url(url),
+                    );
+                }
                 _ => {}
             }
         }
@@ -565,9 +605,13 @@ mod tests {
     const RESOURCES: &str = r#"{"data":[
         {"id":"node/pve1","type":"node","node":"pve1","status":"online","cpu":0.12,"maxcpu":8,"mem":4294967296,"maxmem":17179869184,"uptime":90061},
         {"id":"node/pve2","type":"node","node":"pve2","status":"offline"},
+        {"id":"node/pve3","type":"node","node":"pve3","status":"online","cpu":0.97,"maxcpu":4,"mem":1073741824,"maxmem":17179869184},
+        {"id":"node/pve4","type":"node","node":"pve4","status":"online","cpu":0.10,"maxcpu":4,"mem":16000000000,"maxmem":17179869184},
         {"id":"qemu/100","type":"qemu","node":"pve1","vmid":100,"name":"web","status":"running","cpu":0.03,"maxcpu":2,"mem":1073741824,"maxmem":2147483648,"uptime":3600,"tags":"prod;docker"},
         {"id":"qemu/101","type":"qemu","node":"pve1","vmid":101,"name":"db","status":"stopped","maxmem":4294967296},
         {"id":"lxc/200","type":"lxc","node":"pve1","vmid":200,"name":"dns","status":"running","hastate":"error"},
+        {"id":"qemu/102","type":"qemu","node":"pve1","vmid":102,"name":"mail","status":"stopped","hastate":"started"},
+        {"id":"qemu/103","type":"qemu","node":"pve1","vmid":103,"name":"spare","status":"stopped","hastate":"stopped"},
         {"id":"qemu/9000","type":"qemu","node":"pve1","vmid":9000,"name":"tpl","status":"stopped","template":1},
         {"id":"storage/pve1/local-zfs","type":"storage","node":"pve1","storage":"local-zfs","status":"available","disk":950,"maxdisk":1000},
         {"id":"sdn/pve1/localnetwork","type":"sdn","node":"pve1","status":"ok"}
@@ -627,9 +671,13 @@ mod tests {
             [
                 "node/pve1",
                 "node/pve2",
+                "node/pve3",
+                "node/pve4",
                 "qemu/100",
                 "qemu/101",
                 "lxc/200",
+                "qemu/102",
+                "qemu/103",
                 "storage/pve1/local-zfs"
             ],
             "no template, no sdn"
@@ -744,8 +792,87 @@ mod tests {
         assert_eq!(by_id("lxc/200").health, Health::Down);
         assert_eq!(
             checks.len(),
-            4,
+            7,
             "running guests without HA problems are no checks"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_reports_node_load_and_guests_ha_should_run() {
+        let (server, p) = setup(true).await;
+        mock_resources(&server).await;
+        let checks = p.0.poll().await.unwrap();
+        let by_id = |id: &str| checks.iter().find(|c| c.id == id).unwrap();
+        let pve1 = by_id("node/pve1");
+        assert_eq!(pve1.health, Health::Ok);
+        assert_eq!(pve1.detail.as_deref(), Some("CPU 12 % · RAM 25 %"));
+        let cpu = by_id("node/pve3");
+        assert_eq!(cpu.health, Health::Degraded, "CPU at 97 %");
+        assert_eq!(cpu.detail.as_deref(), Some("CPU 97 % · RAM 6 %"));
+        assert_eq!(
+            by_id("node/pve4").health,
+            Health::Degraded,
+            "memory at 93 %"
+        );
+        assert_eq!(by_id("node/pve2").detail.as_deref(), Some("Knoten offline"));
+        let mail = by_id("qemu/102");
+        assert_eq!(mail.health, Health::Degraded);
+        assert_eq!(
+            mail.detail.as_deref(),
+            Some("HA soll ihn starten, Zustand: stopped")
+        );
+        assert!(
+            checks
+                .iter()
+                .all(|c| c.id != "qemu/103" && c.id != "qemu/101"),
+            "stopped on purpose (HA too) is no problem"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_echoed_bare_token_secret_is_removed() {
+        let (server, p) = setup(false).await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(403).set_body_raw(
+                r#"{"data":null,"message":"token abc-123 lacks Sys.Audit"}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(!e.message.contains("abc-123"), "{}", e.message);
+        let e = p.0.poll().await.unwrap_err();
+        assert!(!e.message.contains("abc-123"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn the_status_asks_once_and_the_search_keeps_the_last_list() {
+        let (server, p) = setup(true).await;
+        mock_resources(&server).await;
+        let before = p.search(&q("")).await.unwrap();
+        assert!(
+            before
+                .iter()
+                .all(|i| i.badges.iter().all(|b| b.text != "veraltet"))
+        );
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        assert!(p.0.poll().await.is_err(), "the status sees the outage");
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            1,
+            "a status poll is not retried"
+        );
+        let after = p.search(&q("")).await.unwrap();
+        assert_eq!(after.len(), before.len(), "the last list");
+        assert!(
+            after
+                .iter()
+                .all(|i| i.badges.iter().any(|b| b.text == "veraltet")),
+            "marked as stale"
         );
     }
 

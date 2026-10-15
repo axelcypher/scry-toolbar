@@ -1,9 +1,11 @@
 //! Proxmox Backup Server: datastores and backup groups, with their usage and age.
 //!
 //! The inventory (datastores, their usage and the backup groups of each) is fetched together and
-//! cached briefly, so typing does not ask the server on every key. PBS has no actions that change
-//! something. Status: datastore usage, overdue backup groups and the tasks that failed in the last
-//! 24 hours.
+//! cached briefly, so typing does not ask the server on every key. The groups are asked per
+//! datastore: one that cannot be read (a removable datastore that is not mounted, maintenance
+//! mode, no `Datastore.Audit` on it) is reported with its error, and the others stay usable.
+//! PBS has no actions that change something. Status: datastore usage, overdue backup groups and
+//! the tasks that failed in the last 24 hours.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -22,7 +24,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Ctx, Envelope, Kind};
 
 pub const KIND: Kind = Kind {
     key: "pbs",
@@ -49,11 +51,6 @@ pub fn system_clock() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-}
-
-#[derive(Debug, Deserialize)]
-struct Envelope<T> {
-    data: T,
 }
 
 /// One entry of `/admin/datastore`.
@@ -88,7 +85,7 @@ pub struct Datastore {
     pub total: Option<u64>,
     pub used: Option<u64>,
     pub avail: Option<u64>,
-    /// Why the server could not read the datastore's usage.
+    /// Why the server could not read the datastore's usage or its backup groups.
     pub error: Option<String>,
 }
 
@@ -192,6 +189,8 @@ impl Task {
 pub struct Pbs {
     cfg: PbsConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
     clock: Clock,
@@ -212,10 +211,11 @@ impl Pbs {
 
     /// Like [`Pbs::new`], with the clock that ages of backups are measured against.
     pub fn with_clock(cfg: PbsConfig, ctx: Ctx, clock: Clock) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             clock,
@@ -241,15 +241,16 @@ impl Pbs {
     /// `GET` an API URL and unwrap its `data`.
     async fn get<T: DeserializeOwned>(
         &self,
+        http: &Http,
         url: Url,
         token: &SecretString,
     ) -> Result<T, ProviderError> {
-        let req = self.http.secret_header(
-            self.http.request_url(Method::GET, url),
+        let req = http.secret_header(
+            http.request_url(Method::GET, url),
             "Authorization",
             token.expose(),
         )?;
-        let env: Envelope<T> = self.http.json(req).await?;
+        let env: Envelope<T> = http.json(req).await?;
         Ok(env.data)
     }
 
@@ -260,19 +261,19 @@ impl Pbs {
 
     /// Datastores, usage and groups (cached).
     pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
-        self.cache.get(|| self.fetch_inventory()).await
+        self.cache.get(|| self.fetch_inventory(&self.http)).await
     }
 
-    async fn fetch_inventory(&self) -> Result<Inventory, ProviderError> {
+    async fn fetch_inventory(&self, http: &Http) -> Result<Inventory, ProviderError> {
         let token = self.token().await?;
-        let stores_url = self.http.url("api2/json/admin/datastore")?;
-        let usage_url = self.http.url("api2/json/status/datastore-usage")?;
+        let stores_url = http.url("api2/json/admin/datastore")?;
+        let usage_url = http.url("api2/json/status/datastore-usage")?;
         let (stores, usage) = tokio::join!(
-            self.get::<Vec<DatastoreEntry>>(stores_url, &token),
-            self.get::<Vec<UsageEntry>>(usage_url, &token),
+            self.get::<Vec<DatastoreEntry>>(http, stores_url, &token),
+            self.get::<Vec<UsageEntry>>(http, usage_url, &token),
         );
         let (stores, mut usage) = (stores?, usage?);
-        let datastores: Vec<Datastore> = stores
+        let mut datastores: Vec<Datastore> = stores
             .into_iter()
             .filter(|s| self.wanted(&s.store))
             .map(|s| {
@@ -290,10 +291,23 @@ impl Pbs {
                 }
             })
             .collect();
-        let lists =
-            futures::future::try_join_all(datastores.iter().map(|d| self.groups(&d.store, &token)))
-                .await?;
-        let mut groups: Vec<BackupGroup> = lists.into_iter().flatten().collect();
+        // Each datastore on its own: one that cannot be read keeps its error and has no groups.
+        let lists = futures::future::join_all(
+            datastores
+                .iter()
+                .map(|d| self.groups(http, &d.store, &token)),
+        )
+        .await;
+        let mut groups: Vec<BackupGroup> = Vec::new();
+        for (d, list) in datastores.iter_mut().zip(lists) {
+            match list {
+                Ok(list) => groups.extend(list),
+                Err(e) => {
+                    tracing::debug!(store = %d.store, error = %e, "backup groups not readable");
+                    d.error.get_or_insert(e.message);
+                }
+            }
+        }
         groups.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         Ok(Inventory { datastores, groups })
     }
@@ -301,30 +315,32 @@ impl Pbs {
     /// The backup groups of one datastore.
     async fn groups(
         &self,
+        http: &Http,
         store: &str,
         token: &SecretString,
     ) -> Result<Vec<BackupGroup>, ProviderError> {
-        let mut url = self.http.url("api2/json/admin/datastore")?;
+        let mut url = http.url("api2/json/admin/datastore")?;
         url.path_segments_mut()
             .map_err(|()| ProviderError::config("the PBS address cannot take a path"))?
             .extend([store, "groups"]);
-        let mut groups: Vec<BackupGroup> = self.get(url, token).await?;
+        let mut groups: Vec<BackupGroup> = self.get(http, url, token).await?;
         for g in &mut groups {
             g.store = store.to_owned();
         }
         Ok(groups)
     }
 
-    /// Tasks that failed since `now` minus 24 hours, newest first.
+    /// Tasks that failed since `now` minus 24 hours, newest first (asked once, for the status).
     pub async fn failed_tasks(&self, now: i64) -> Result<Vec<Task>, ProviderError> {
         let token = self.token().await?;
         let since = now.saturating_sub(TASK_WINDOW);
-        let mut url = self.http.url("api2/json/nodes/localhost/tasks")?;
+        let http = &self.check;
+        let mut url = http.url("api2/json/nodes/localhost/tasks")?;
         url.query_pairs_mut()
             .append_pair("errors", "1")
             .append_pair("since", &since.to_string())
             .append_pair("limit", &TASK_LIMIT.to_string());
-        let tasks: Vec<Task> = self.get(url, &token).await?;
+        let tasks: Vec<Task> = self.get(http, url, &token).await?;
         // The server filters already; this also holds for versions that ignore a parameter.
         Ok(tasks
             .into_iter()
@@ -685,7 +701,7 @@ impl Provider for PbsProvider {
             })
             .collect();
         items.extend(inv.groups.iter().map(|g| p.group_item(g, now)));
-        Ok(items)
+        Ok(common::mark_stale(items, p.cache.stale(), &p.ctx))
     }
 }
 
@@ -704,10 +720,12 @@ impl StatusSource for Pbs {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
+        // The status asks now (once, without retries); the search keeps the last answer.
         let now = (self.clock)();
-        let (inv, tasks) = tokio::join!(self.inventory(), self.failed_tasks(now));
+        let (inv, tasks) = tokio::join!(
+            self.cache.get_fresh(|| self.fetch_inventory(&self.check)),
+            self.failed_tasks(now)
+        );
         let inv = inv?;
         let ctx = &self.ctx;
         let mut out: Vec<Check> = inv
@@ -1105,6 +1123,61 @@ mod tests {
             tasks.detail
         );
         assert!(checks.iter().any(|c| c.id == "datastore/offsite"));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_datastore_keeps_its_error_and_the_others_work() {
+        let (server, p) = setup(false, "").await;
+        get(&server, "/api2/json/admin/datastore", DATASTORES.to_owned()).await;
+        // Usage is fine for every datastore, but the groups of "offsite" cannot be read.
+        get(
+            &server,
+            "/api2/json/status/datastore-usage",
+            r#"{"data":[{"store":"main","total":1000,"used":100,"avail":900},{"store":"offsite","total":1000,"used":100},{"store":"scratch","total":1000,"used":100}]}"#.to_owned(),
+        )
+        .await;
+        get(
+            &server,
+            "/api2/json/admin/datastore/main/groups",
+            groups_main(),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/api2/json/admin/datastore/offsite/groups"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"data":null,"message":"datastore 'offsite' is not mounted"}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api2/json/admin/datastore/scratch/groups"))
+            .respond_with(ResponseTemplate::new(403).set_body_string("permission check failed"))
+            .mount(&server)
+            .await;
+        mock_tasks(&server, r#"{"data":[]}"#).await;
+
+        let checks = p.0.poll().await.unwrap();
+        let by_id = |id: &str| checks.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(by_id("datastore/main").health, Health::Ok);
+        let offsite = by_id("datastore/offsite");
+        assert_eq!(offsite.health, Health::Down);
+        assert!(
+            offsite.detail.as_deref().unwrap().contains("not mounted"),
+            "{:?}",
+            offsite.detail
+        );
+        assert_eq!(by_id("datastore/scratch").health, Health::Down);
+        // The groups of "main" are still checked.
+        assert_eq!(
+            by_id("backups").detail.as_deref(),
+            Some("1 of 3 groups overdue")
+        );
+
+        let items = p.search(&q("")).await.unwrap();
+        assert!(items.iter().any(|i| i.id == "group/main/vm/100"));
+        let offsite = items.iter().find(|i| i.id == "datastore/offsite").unwrap();
+        assert_eq!(offsite.badges[0].text, "error");
     }
 
     #[tokio::test]

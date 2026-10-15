@@ -3,7 +3,9 @@
 //! Each module connects one kind of system. An instance (`[[integrations.<type>]]`) becomes a
 //! search provider (results and actions, id `<type>.<name>`) and, where the system reports
 //! health, a status source of the hub. [`build`] turns the configuration into both lists; an
-//! instance that cannot be set up (bad address, unreadable TLS file) is reported and skipped.
+//! instance that cannot be set up (bad address, unreadable TLS file) is reported as a
+//! [`SetupFailure`] and skipped. [`check_connection`] asks one saved instance once, for the
+//! "check connection" button of the settings window.
 //!
 //! | Type | Module | Keyword |
 //! |---|---|---|
@@ -26,21 +28,67 @@ pub mod pbs;
 pub mod proxmox;
 pub mod services;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use scry_config::Integrations;
-use scry_core::Provider;
-use scry_status::{Hub, StatusSource};
+use scry_config::{Diagnostic, Integrations, Severity};
+use scry_core::{Provider, ProviderError};
+use scry_status::{Check, Health, Hub, StatusSource};
+use serde::Serialize;
 
 pub use common::Ctx;
+
+/// An instance that could not be set up (an invalid CA file, an address that cannot take a
+/// path): it has no provider and no status source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    /// Type key in the configuration (`proxmox`).
+    pub kind: &'static str,
+    /// Display name of the type ("Proxmox VE").
+    pub label: &'static str,
+    /// Name of the instance.
+    pub name: String,
+    pub error: ProviderError,
+}
+
+impl SetupFailure {
+    /// The provider id the instance would have had (`proxmox.lab`).
+    pub fn id(&self) -> String {
+        format!("{}.{}", self.kind, self.name)
+    }
+
+    /// The failure as a diagnostic of the configuration (code `integration-setup`), so the
+    /// settings window and the launcher show it with the others. Its arguments name the type
+    /// (`kind`, `system`), the instance (`name`, `entry`) and the reason (`detail`).
+    pub fn diagnostic(&self) -> Diagnostic {
+        let mut args = BTreeMap::new();
+        args.insert("kind", self.kind.to_owned());
+        args.insert("system", self.label.to_owned());
+        args.insert("name", self.name.clone());
+        args.insert("entry", self.name.clone());
+        args.insert("detail", self.error.message.clone());
+        Diagnostic {
+            severity: Severity::Error,
+            path: format!("integrations.{}", self.kind),
+            line: None,
+            message: format!(
+                "{} \"{}\" cannot be set up: {}; the entry \"{}\" is skipped",
+                self.label, self.name, self.error.message, self.name
+            ),
+            code: Some("integration-setup"),
+            effects: vec!["entry-skipped"],
+            args,
+        }
+    }
+}
 
 /// The providers and status sources of a configuration.
 #[derive(Default)]
 pub struct Built {
     pub providers: Vec<Arc<dyn Provider>>,
     pub sources: Vec<Arc<dyn StatusSource>>,
-    /// Instances that could not be set up: (provider id, reason).
-    pub failed: Vec<(String, String)>,
+    /// Instances that could not be set up.
+    pub failed: Vec<SetupFailure>,
 }
 
 impl std::fmt::Debug for Built {
@@ -53,19 +101,42 @@ impl std::fmt::Debug for Built {
     }
 }
 
+/// The names of the integration types as the settings window shows them.
+fn system_label(kind: &str) -> &'static str {
+    match kind {
+        "services" => "Web",
+        "proxmox" => "Proxmox VE",
+        "pbs" => "Proxmox Backup Server",
+        "komodo" => "Komodo",
+        "docker" => "Docker",
+        "glances" => "Glances",
+        "kubernetes" => "Kubernetes",
+        "argocd" => "Argo CD",
+        _ => "Integration",
+    }
+}
+
+fn failure(kind: &'static str, name: &str, error: ProviderError) -> SetupFailure {
+    SetupFailure {
+        kind,
+        label: system_label(kind),
+        name: name.to_owned(),
+        error,
+    }
+}
+
 /// Sets up the enabled instances of one type: `$system::new(cfg, ctx)` gives the status source,
 /// `$provider(system)` the search provider.
 macro_rules! instances {
     ($out:ident, $ctx:ident, $list:expr, $module:ident, $system:ident, $provider:ident) => {
         for cfg in $list.iter().filter(|c| c.enabled) {
-            let id = common::provider_id(&$module::KIND, &cfg.name);
             match $module::$system::new(cfg.clone(), $ctx.clone()) {
                 Ok(system) => {
                     $out.providers
                         .push(Arc::new($module::$provider(system.clone())));
                     $out.sources.push(system);
                 }
-                Err(e) => $out.failed.push((id, e.message)),
+                Err(e) => $out.failed.push(failure($module::KIND.key, &cfg.name, e)),
             }
         }
     };
@@ -85,9 +156,7 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
             match services::ServiceHealth::new(s, ctx.clone()) {
                 Ok(Some(h)) => out.sources.push(Arc::new(h)),
                 Ok(None) => {}
-                Err(e) => out
-                    .failed
-                    .push((common::provider_id(&services::KIND, &s.name), e.message)),
+                Err(e) => out.failed.push(failure(services::KIND.key, &s.name, e)),
             }
         }
     }
@@ -105,10 +174,114 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         KubernetesProvider
     );
     instances!(out, ctx, config.argocd, argocd, ArgoCd, ArgoCdProvider);
-    for (id, reason) in &out.failed {
-        tracing::warn!(%id, %reason, "integration not available");
+    for f in &out.failed {
+        tracing::warn!(id = %f.id(), reason = %f.error, "integration not available");
     }
     out
+}
+
+/// Why a connection check found nothing to report.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConnectionError {
+    /// The saved configuration has no such instance (it is not saved yet, or was renamed).
+    #[error("the saved configuration has no {kind} entry named \"{name}\"")]
+    UnknownInstance { kind: String, name: String },
+    /// The instance cannot be set up (see [`SetupFailure`]).
+    #[error("{0}")]
+    Setup(ProviderError),
+    /// The system did not answer as expected.
+    #[error("{0}")]
+    Query(ProviderError),
+}
+
+/// A check of the system that is not ok.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionProblem {
+    pub title: String,
+    pub health: Health,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// What a connection check found: the system answered, with this many checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionReport {
+    pub checks: usize,
+    /// The worst health of the checks (`ok` without any).
+    pub worst: Health,
+    /// The checks that are not ok, worst first, at most [`MAX_PROBLEMS`].
+    pub problems: Vec<ConnectionProblem>,
+}
+
+/// Most problems a connection check names.
+pub const MAX_PROBLEMS: usize = 5;
+
+impl ConnectionReport {
+    fn from_checks(checks: &[Check]) -> Self {
+        let mut bad: Vec<&Check> = checks.iter().filter(|c| c.health != Health::Ok).collect();
+        bad.sort_by_key(|c| std::cmp::Reverse(c.health));
+        Self {
+            checks: checks.len(),
+            worst: checks.iter().fold(Health::Ok, |w, c| w.worst(c.health)),
+            problems: bad
+                .into_iter()
+                .take(MAX_PROBLEMS)
+                .map(|c| ConnectionProblem {
+                    title: c.title.clone(),
+                    health: c.health,
+                    detail: c.detail.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Sets up the saved instance `name` of type `kind` on its own (disabled ones too) and asks it
+/// once, as its status poll does. A service is asked at its health check address, also when its
+/// check is switched off.
+pub async fn check_connection(
+    config: &Integrations,
+    ctx: &Ctx,
+    kind: &str,
+    name: &str,
+) -> Result<ConnectionReport, ConnectionError> {
+    let unknown = || ConnectionError::UnknownInstance {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+    };
+    macro_rules! poll {
+        ($list:expr, $module:ident, $system:ident) => {{
+            let cfg = $list.iter().find(|c| c.name == name).ok_or_else(unknown)?;
+            let system =
+                $module::$system::new(cfg.clone(), ctx.clone()).map_err(ConnectionError::Setup)?;
+            system.poll().await.map_err(ConnectionError::Query)?
+        }};
+    }
+    let checks = match kind {
+        "services" => {
+            let mut entry = config
+                .services
+                .iter()
+                .find(|c| c.name == name)
+                .ok_or_else(unknown)?
+                .clone();
+            entry.enabled = true;
+            entry.health.enabled = true;
+            let health = services::ServiceHealth::new(&entry, ctx.clone())
+                .map_err(ConnectionError::Setup)?
+                .ok_or_else(unknown)?;
+            health.poll().await.map_err(ConnectionError::Query)?
+        }
+        "proxmox" => poll!(config.proxmox, proxmox, Proxmox),
+        "pbs" => poll!(config.pbs, pbs, Pbs),
+        "komodo" => poll!(config.komodo, komodo, Komodo),
+        "docker" => poll!(config.docker, docker, Docker),
+        "glances" => poll!(config.glances, glances, Glances),
+        "kubernetes" => poll!(config.kubernetes, kubernetes, Kubernetes),
+        "argocd" => poll!(config.argocd, argocd, ArgoCd),
+        _ => return Err(unknown()),
+    };
+    Ok(ConnectionReport::from_checks(&checks))
 }
 
 #[cfg(test)]
@@ -193,5 +366,114 @@ token = "credman:scry/argo"
             ]
         );
         assert!(built.failed.is_empty());
+    }
+
+    fn ctx() -> Ctx {
+        Ctx {
+            secrets: Secrets::new(Arc::new(MemoryStore::default()), None),
+            german: false,
+        }
+    }
+
+    #[test]
+    fn an_instance_that_cannot_be_set_up_is_reported_as_a_diagnostic() {
+        let dir = std::env::temp_dir().join(format!("scry-integrations-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca = dir.join("broken-ca.pem");
+        std::fs::write(&ca, "-----BEGIN CERTIFICATE-----\nnot base64 at all\n").unwrap();
+        let toml = format!(
+            "[[integrations.proxmox]]\nname = \"lab\"\nurl = \"https://pve.example.internal:8006\"\ntoken_id = \"scry@pve!launcher\"\ntoken_secret = \"credman:scry/px\"\ntls = {{ ca_file = '{}' }}\n",
+            ca.display()
+        );
+        let l = scry_config::load_str(&toml);
+        let built = build(&l.config.integrations, &ctx(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(built.providers.is_empty() && built.sources.is_empty());
+        assert_eq!(built.failed.len(), 1, "{:?}", built.failed);
+        let f = &built.failed[0];
+        assert_eq!(f.id(), "proxmox.lab");
+        let d = f.diagnostic();
+        assert_eq!(d.severity, Severity::Error);
+        assert_eq!(d.path, "integrations.proxmox");
+        assert_eq!(d.code, Some("integration-setup"));
+        assert_eq!(d.effects, ["entry-skipped"]);
+        assert_eq!(d.args["kind"], "proxmox");
+        assert_eq!(d.args["name"], "lab");
+        assert_eq!(d.args["system"], "Proxmox VE");
+        assert!(
+            d.message
+                .starts_with("Proxmox VE \"lab\" cannot be set up: "),
+            "{}",
+            d.message
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_check_asks_the_saved_instance_once() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/containers/json"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"[{"Id":"abc","Names":["/web"],"State":"restarting","Status":"Restarting (1)"},{"Id":"def","Names":["/db"],"State":"running","Status":"Up 1 hour"}]"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let toml = format!(
+            "[[integrations.docker]]\nname = \"d1\"\nurl = \"{}\"\nenabled = false\n[[integrations.docker]]\nname = \"gone\"\nurl = \"http://127.0.0.1:9\"\ntimeout = \"1s\"\n",
+            server.uri()
+        );
+        let config = scry_config::load_str(&toml).config.integrations;
+        // A disabled entry can be checked before it is switched on.
+        let report = check_connection(&config, &ctx(), "docker", "d1")
+            .await
+            .unwrap();
+        assert_eq!(report.checks, 2, "{report:?}");
+        assert_eq!(report.worst, Health::Down);
+        assert_eq!(report.problems.len(), 1);
+        assert_eq!(report.problems[0].title, "web");
+        assert_eq!(
+            serde_json::to_value(&report).unwrap()["problems"][0]["health"],
+            "down"
+        );
+        // Nothing answers: the error of the query, with its code.
+        let e = check_connection(&config, &ctx(), "docker", "gone")
+            .await
+            .unwrap_err();
+        let ConnectionError::Query(e) = e else {
+            panic!("{e:?}");
+        };
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable);
+        // Unsaved or unknown entries and types.
+        for (kind, name) in [("docker", "new-1"), ("nope", "d1")] {
+            assert!(matches!(
+                check_connection(&config, &ctx(), kind, name).await,
+                Err(ConnectionError::UnknownInstance { .. })
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_is_checked_even_without_its_health_check() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let toml = format!(
+            "[[integrations.services]]\nname = \"photos\"\nurl = \"{}\"\nhealth = {{ enabled = false }}\n",
+            server.uri()
+        );
+        let config = scry_config::load_str(&toml).config.integrations;
+        let report = check_connection(&config, &ctx(), "services", "photos")
+            .await
+            .unwrap();
+        assert_eq!((report.checks, report.worst), (1, Health::Ok));
+        assert!(report.problems.is_empty());
     }
 }

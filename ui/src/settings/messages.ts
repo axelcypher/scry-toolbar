@@ -57,6 +57,7 @@ export const diagnosticTexts: Record<string, string> = {
   'health-path-slash': 'health.path „{path}“ sollte mit „/“ beginnen',
   'health-status-range': 'health.expect_status enthält einen Wert außerhalb von 100–599',
   'empty-aliases': 'Leere Aliase oder Tags werden ignoriert',
+  'integration-setup': '{system} „{name}“ lässt sich nicht einrichten: {detail}',
 };
 
 /** What Scry does about a problem, appended to the diagnostic. */
@@ -78,6 +79,7 @@ export const commandErrorTexts: Record<string, string> = {
   read: 'Die Konfigurationsdatei kann nicht gelesen werden ({detail}).',
   'unknown-location': 'Unbekannter Ort.',
   'unknown-kind': 'Unbekannte Art der Auswahl.',
+  'integration-unknown': 'Dieser Eintrag ist noch nicht gespeichert; geprüft wird die gespeicherte Konfiguration.',
   failed: '{detail}',
   'secret.not-found': 'Dieses Geheimnis gibt es nicht ({detail}).',
   'secret.vault-not-configured': 'Dafür braucht es Vault, aber es ist kein Abschnitt [vault] eingerichtet.',
@@ -107,6 +109,12 @@ export const commandErrorTexts: Record<string, string> = {
   'platform.timeout': 'Windows hat nicht rechtzeitig reagiert.',
   'platform.unavailable': 'Die Verbindung von Scry zu Windows läuft nicht; bitte Scry neu starten.',
   'platform.failed': 'Windows konnte die Aktion nicht ausführen ({detail}).',
+  'integration.config': 'Die Verbindung ist falsch eingerichtet ({detail}).',
+  'integration.unavailable': 'Das System ist nicht erreichbar ({detail}).',
+  'integration.unauthorized': 'Die Zugangsdaten fehlen, wurden abgelehnt oder haben zu wenig Rechte ({detail}).',
+  'integration.unsupported': 'Das kann diese Integration nicht ({detail}).',
+  'integration.invalid-request': 'Ungültige Anfrage ({detail}).',
+  'integration.failed': '{detail}',
 };
 
 function fill(template: string, args: Record<string, string>): string | null {

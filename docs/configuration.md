@@ -227,7 +227,8 @@ instance. Every entry has these common keys:
 
 ### `services`
 
-Web applications to open from the launcher, with an optional health check.
+Web applications to open from the launcher, with an optional health check. Keyword `web`; the
+health check is polled every 60 s and times out after 8 s (no retries).
 
 | Key | Default | Description |
 |---|---|---|
@@ -238,11 +239,11 @@ Web applications to open from the launcher, with an optional health check.
 | `icon` | | Icon slug (Dashboard Icons / Simple Icons) or image URL. |
 | `health.enabled` | `true` | Check the service in the status hub. |
 | `health.path` | `"/"` | Path of the check, relative to `url`. |
-| `health.expect_status` | 2xx/3xx | Status codes that count as healthy. |
+| `health.expect_status` | 200–399 | Status codes that count as healthy; when set, they replace the range. |
 
 The types below are described with examples and the rights their credentials need in
-[Homelab integrations](integrations.md). Unless noted, the status is polled every 30 s and a
-request times out after 10 s.
+[Homelab integrations](integrations.md). Unless noted (like `services` above), the status is
+polled every 30 s and a request times out after 10 s.
 
 ### `proxmox`
 

@@ -83,7 +83,7 @@ pub fn ui_state(state: &AppState) -> UiState {
         &config,
         &system,
         state.hotkey_error.read().clone(),
-        state.diagnostics.read().clone(),
+        state.active_diagnostics(),
     );
     ui.backdrop = effective_backdrop(
         ui.backdrop,

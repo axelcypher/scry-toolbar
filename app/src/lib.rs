@@ -215,6 +215,7 @@ pub fn run() -> Result<(), StartError> {
             commands::secrets_set,
             commands::secrets_delete,
             commands::vault_health,
+            commands::integration_check,
             commands::certificate_inspect,
             commands::audit_entries,
             commands::history_clear,

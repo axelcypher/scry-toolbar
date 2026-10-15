@@ -2,10 +2,12 @@
 //!
 //! The API takes `POST /read` and `POST /execute` with `{"type": <request>, "params": {…}}` and
 //! answers without an envelope. The four lists are fetched at once and cached briefly, so typing
-//! does not ask Komodo on every key. Actions deploy, start, restart, stop and pull stacks and
-//! deployments and run procedures.
-//! Status: servers that are not ok, stacks and deployments that are unhealthy, restarting or
-//! dead, and failed procedures. Stopped stacks are no problem: they are stopped on purpose.
+//! does not ask Komodo on every key; a list that cannot be read is left out and reported, the
+//! others stay usable. Actions deploy, start, restart, stop and pull stacks and deployments and
+//! run procedures; deploying what runs recreates its containers and asks first like a restart.
+//! Status: servers that are not ok, stacks and deployments that are unhealthy (degraded, as a
+//! Docker container whose health check fails), restarting or dead (down), failed procedures and
+//! lists that could not be read. Stopped stacks are no problem: they are stopped on purpose.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,11 +22,11 @@ use scry_core::{
 use scry_net::{Http, RequestBuilder};
 use scry_secrets::SecretString;
 use scry_status::{Check, Health, StatusSource};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Ctx, Kind, nullable, present};
 
 pub const KIND: Kind = Kind {
     key: "komodo",
@@ -39,15 +41,6 @@ pub const KIND: Kind = Kind {
 /// Longest error text of a server shown in a check.
 const MAX_ERROR_CHARS: usize = 160;
 
-/// Treats `null` like a missing field (Komodo sends both for empty values).
-fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
-}
-
 /// The name of a resource, or its id when it has none.
 fn label<'a>(name: &'a str, id: &'a str) -> &'a str {
     if name.trim().is_empty() { id } else { name }
@@ -60,11 +53,6 @@ fn state_of(state: Option<&str>) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("unknown")
         .to_ascii_lowercase()
-}
-
-/// A text that is set and not blank.
-fn present(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// A server with a Komodo periphery (`ListServers`).
@@ -243,6 +231,8 @@ pub struct Inventory {
     pub stacks: Vec<Stack>,
     pub deployments: Vec<Deployment>,
     pub procedures: Vec<Procedure>,
+    /// Lists that could not be read: the request (`ListStacks`) and why.
+    pub failed: Vec<(&'static str, String)>,
 }
 
 impl Inventory {
@@ -307,6 +297,19 @@ struct Command {
     risk: Risk,
     /// States (in lower case) in which it is offered.
     when: &'static [&'static str],
+    /// States in which it interrupts what runs and is therefore dangerous.
+    dangerous_in: &'static [&'static str],
+}
+
+impl Command {
+    /// The risk in a state: deploying a running stack recreates its containers.
+    fn risk_in(&self, state: &str) -> Risk {
+        if self.dangerous_in.contains(&state) {
+            Risk::Dangerous
+        } else {
+            self.risk
+        }
+    }
 }
 
 const COMMANDS: &[Command] = &[
@@ -327,6 +330,7 @@ const COMMANDS: &[Command] = &[
             "created",
             "dead",
         ],
+        dangerous_in: &["running", "unhealthy", "restarting", "paused"],
     },
     Command {
         id: "stack.start",
@@ -336,6 +340,7 @@ const COMMANDS: &[Command] = &[
         en: "Start",
         risk: Risk::Change,
         when: &["down", "stopped", "created"],
+        dangerous_in: &[],
     },
     Command {
         id: "stack.restart",
@@ -345,6 +350,7 @@ const COMMANDS: &[Command] = &[
         en: "Restart",
         risk: Risk::Dangerous,
         when: &["running", "unhealthy", "restarting"],
+        dangerous_in: &[],
     },
     Command {
         id: "stack.stop",
@@ -354,6 +360,7 @@ const COMMANDS: &[Command] = &[
         en: "Stop",
         risk: Risk::Dangerous,
         when: &["running", "unhealthy", "restarting", "paused"],
+        dangerous_in: &[],
     },
     Command {
         id: "stack.pull",
@@ -363,6 +370,7 @@ const COMMANDS: &[Command] = &[
         en: "Pull images",
         risk: Risk::Change,
         when: &["running", "unhealthy"],
+        dangerous_in: &[],
     },
     Command {
         id: "deployment.deploy",
@@ -380,6 +388,7 @@ const COMMANDS: &[Command] = &[
             "created",
             "dead",
         ],
+        dangerous_in: &["running", "restarting", "paused"],
     },
     Command {
         id: "deployment.start",
@@ -389,6 +398,7 @@ const COMMANDS: &[Command] = &[
         en: "Start",
         risk: Risk::Change,
         when: &["exited", "created"],
+        dangerous_in: &[],
     },
     Command {
         id: "deployment.restart",
@@ -398,6 +408,7 @@ const COMMANDS: &[Command] = &[
         en: "Restart",
         risk: Risk::Dangerous,
         when: &["running", "restarting"],
+        dangerous_in: &[],
     },
     Command {
         id: "deployment.stop",
@@ -407,6 +418,7 @@ const COMMANDS: &[Command] = &[
         en: "Stop",
         risk: Risk::Dangerous,
         when: &["running", "restarting", "paused"],
+        dangerous_in: &[],
     },
     // A procedure may stop or destroy anything; what it does is not known here.
     Command {
@@ -417,6 +429,7 @@ const COMMANDS: &[Command] = &[
         en: "Run",
         risk: Risk::Dangerous,
         when: &["ok", "failed", "unknown"],
+        dangerous_in: &[],
     },
 ];
 
@@ -430,6 +443,8 @@ struct Keys {
 pub struct Komodo {
     cfg: KomodoConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
 }
@@ -444,10 +459,11 @@ impl std::fmt::Debug for Komodo {
 
 impl Komodo {
     pub fn new(cfg: KomodoConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
         }))
@@ -467,57 +483,66 @@ impl Komodo {
     /// `POST <path>` with the API key and the body `{"type": <request>, "params": <params>}`.
     fn request(
         &self,
+        http: &Http,
         keys: &Keys,
         path: &str,
         request: &str,
         params: Value,
     ) -> Result<RequestBuilder, ProviderError> {
-        let builder = self
-            .http
+        let builder = http
             .post(path)?
             .json(&json!({ "type": request, "params": params }));
-        let builder = self
-            .http
-            .secret_header(builder, "X-Api-Key", keys.key.expose())?;
-        Ok(self
-            .http
-            .secret_header(builder, "X-Api-Secret", keys.secret.expose())?)
+        let builder = http.secret_header(builder, "X-Api-Key", keys.key.expose())?;
+        Ok(http.secret_header(builder, "X-Api-Secret", keys.secret.expose())?)
     }
 
     async fn read<T: DeserializeOwned>(
         &self,
+        http: &Http,
         keys: &Keys,
         request: &str,
     ) -> Result<T, ProviderError> {
-        let req = self.request(keys, "read", request, json!({}))?;
-        Ok(self.http.json(req).await?)
+        let req = self.request(http, keys, "read", request, json!({}))?;
+        Ok(http.json(req).await?)
     }
 
     /// Servers, stacks, deployments and procedures (cached).
     pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let keys = self.keys().await?;
-                let (servers, stacks, deployments, procedures) = tokio::join!(
-                    self.read::<Vec<Server>>(&keys, "ListServers"),
-                    self.read::<Vec<Stack>>(&keys, "ListStacks"),
-                    self.read::<Vec<Deployment>>(&keys, "ListDeployments"),
-                    self.read::<Vec<Procedure>>(&keys, "ListProcedures"),
-                );
-                let mut inv = Inventory {
-                    servers: servers?,
-                    stacks: stacks?,
-                    deployments: deployments?,
-                    procedures: procedures?,
-                };
-                // Without an id nothing can be opened or run.
-                inv.servers.retain(|r| !r.id.is_empty());
-                inv.stacks.retain(|r| !r.id.is_empty());
-                inv.deployments.retain(|r| !r.id.is_empty());
-                inv.procedures.retain(|r| !r.id.is_empty());
-                Ok(inv)
-            })
-            .await
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    /// The four lists. One that fails is left out and noted in [`Inventory::failed`]; only when
+    /// all four fail (no answer, rejected keys) is the whole fetch an error.
+    async fn fetch(&self, http: &Http) -> Result<Inventory, ProviderError> {
+        let keys = self.keys().await?;
+        let (servers, stacks, deployments, procedures) = tokio::join!(
+            self.read::<Vec<Server>>(http, &keys, "ListServers"),
+            self.read::<Vec<Stack>>(http, &keys, "ListStacks"),
+            self.read::<Vec<Deployment>>(http, &keys, "ListDeployments"),
+            self.read::<Vec<Procedure>>(http, &keys, "ListProcedures"),
+        );
+        let mut failed: Vec<(&'static str, ProviderError)> = Vec::new();
+        let mut inv = Inventory {
+            servers: part("ListServers", servers, &mut failed),
+            stacks: part("ListStacks", stacks, &mut failed),
+            deployments: part("ListDeployments", deployments, &mut failed),
+            procedures: part("ListProcedures", procedures, &mut failed),
+            failed: Vec::new(),
+        };
+        if failed.len() == 4 {
+            let (_, e) = failed.swap_remove(0);
+            return Err(e);
+        }
+        for (request, e) in &failed {
+            tracing::debug!(request, error = %e, "Komodo list not readable; left out");
+        }
+        inv.failed = failed.into_iter().map(|(r, e)| (r, e.message)).collect();
+        // Without an id nothing can be opened or run.
+        inv.servers.retain(|r| !r.id.is_empty());
+        inv.stacks.retain(|r| !r.id.is_empty());
+        inv.deployments.retain(|r| !r.id.is_empty());
+        inv.procedures.retain(|r| !r.id.is_empty());
+        Ok(inv)
     }
 
     /// The page of a resource in the web interface: `<url>/<section>/<id>`.
@@ -579,7 +604,7 @@ impl Komodo {
             item = item.action(Action::invoke(
                 c.id,
                 self.ctx.tr(c.de, c.en),
-                c.risk,
+                c.risk_in(state),
                 json!({ "id": id }),
             ));
         }
@@ -801,6 +826,18 @@ impl Komodo {
     }
 }
 
+/// The list of one part of the inventory, or nothing when it failed (noted in `failed`).
+fn part<T>(
+    request: &'static str,
+    list: Result<Vec<T>, ProviderError>,
+    failed: &mut Vec<(&'static str, ProviderError)>,
+) -> Vec<T> {
+    list.unwrap_or_else(|e| {
+        failed.push((request, e));
+        Vec::new()
+    })
+}
+
 /// Now as Unix time in milliseconds.
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -849,7 +886,7 @@ impl Provider for KomodoProvider {
         out.extend(inv.stacks.iter().map(|s| k.stack_item(&inv, s)));
         out.extend(inv.deployments.iter().map(|d| k.deployment_item(&inv, d)));
         out.extend(inv.procedures.iter().map(|p| k.procedure_item(p, now)));
-        Ok(out)
+        Ok(common::mark_stale(out, k.cache.stale(), &k.ctx))
     }
 
     async fn execute(
@@ -876,7 +913,7 @@ impl Provider for KomodoProvider {
         let mut params = Map::new();
         params.insert(c.target.key().to_owned(), Value::String(id.to_owned()));
         let keys = k.keys().await?;
-        let req = k.request(&keys, "execute", c.request, Value::Object(params))?;
+        let req = k.request(&k.http, &keys, "execute", c.request, Value::Object(params))?;
         k.http.send(req).await?;
         k.cache.invalidate();
         let msg = if k.ctx.german {
@@ -903,11 +940,24 @@ impl StatusSource for Komodo {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let inv = self.inventory().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let inv = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         let ctx = &self.ctx;
         let mut out = Vec::new();
+        for (request, error) in &inv.failed {
+            let (id, de, en) = match *request {
+                "ListServers" => ("servers", "Server", "Servers"),
+                "ListStacks" => ("stacks", "Stacks", "Stacks"),
+                "ListDeployments" => ("deployments", "Deployments", "Deployments"),
+                _ => ("procedures", "Prozeduren", "Procedures"),
+            };
+            out.push(
+                Check::new(format!("list/{id}"), ctx.tr(de, en), Health::Unknown).detail(format!(
+                    "{}: {error}",
+                    ctx.tr("nicht lesbar", "not readable")
+                )),
+            );
+        }
         for s in &inv.servers {
             let url = self.ui_url("servers", &s.id);
             let check = |h| Check::new(format!("server/{}", s.id), label(&s.name, &s.id), h);
@@ -1168,7 +1218,11 @@ mod tests {
             "https://git.example.internal/example/homelab"
         );
         let risk = |item: &Item, id: &str| item.find_action(id).unwrap().risk;
-        assert_eq!(risk(photos, "stack.deploy"), Risk::Change);
+        assert_eq!(
+            risk(photos, "stack.deploy"),
+            Risk::Dangerous,
+            "deploying what runs recreates its containers"
+        );
         assert_eq!(risk(photos, "stack.pull"), Risk::Change);
         assert_eq!(risk(photos, "stack.restart"), Risk::Dangerous);
         assert_eq!(risk(photos, "stack.stop"), Risk::Dangerous);
@@ -1193,6 +1247,7 @@ mod tests {
             action_ids(wiki),
             ["open", "stack.deploy", "stack.start", "copy-id"]
         );
+        assert_eq!(risk(wiki, "stack.deploy"), Risk::Change, "nothing runs");
         assert_eq!(wiki.badges.len(), 1);
         let stopped = by_id("stack/stk6");
         assert_eq!(
@@ -1232,9 +1287,14 @@ mod tests {
             target(proxy, "open"),
             format!("{}/deployments/dep1", server.uri())
         );
+        assert_eq!(risk(proxy, "deployment.deploy"), Risk::Dangerous);
         assert_eq!(
             action_ids(by_id("deployment/dep2")),
             ["open", "deployment.deploy", "deployment.start", "copy-id"]
+        );
+        assert_eq!(
+            risk(by_id("deployment/dep2"), "deployment.deploy"),
+            Risk::Change
         );
         assert_eq!(
             action_ids(by_id("deployment/dep3")),
@@ -1456,6 +1516,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_list_that_fails_is_reported_and_the_others_stay() {
+        let (server, p) = setup(false).await;
+        mock_read(&server, "ListServers", SERVERS).await;
+        mock_read(&server, "ListStacks", STACKS).await;
+        mock_read(&server, "ListDeployments", DEPLOYMENTS).await;
+        Mock::given(method("POST"))
+            .and(path("/read"))
+            .and(body_json(json!({ "type": "ListProcedures", "params": {} })))
+            .respond_with(ResponseTemplate::new(500).set_body_string("procedures unavailable"))
+            .mount(&server)
+            .await;
+        let checks = p.0.poll().await.unwrap();
+        let list = checks.iter().find(|c| c.id == "list/procedures").unwrap();
+        assert_eq!(list.health, Health::Unknown);
+        assert_eq!(list.title, "Procedures");
+        assert!(
+            list.detail
+                .as_deref()
+                .unwrap()
+                .starts_with("not readable: "),
+            "{:?}",
+            list.detail
+        );
+        assert!(
+            checks.iter().any(|c| c.id == "stack/stk3"),
+            "the stacks stay"
+        );
+        let items = p.search(&q("")).await.unwrap();
+        assert!(items.iter().any(|i| i.id == "stack/stk1"));
+        assert!(items.iter().all(|i| !i.id.starts_with("procedure/")));
+    }
+
+    #[tokio::test]
     async fn rejected_keys_are_reported_without_the_secret() {
         let (server, p) = setup(false).await;
         Mock::given(method("POST"))
@@ -1552,6 +1645,11 @@ mod tests {
             assert!(
                 c.risk != Risk::Safe,
                 "an execution always changes something: {}",
+                c.id
+            );
+            assert!(
+                c.dangerous_in.iter().all(|s| c.when.contains(s)),
+                "dangerous only where offered: {}",
                 c.id
             );
         }

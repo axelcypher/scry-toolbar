@@ -66,6 +66,9 @@ under [`[providers.<id>]`](configuration.md#providersid).
 | System | `sys` | Lock, sleep, restart …, Windows settings pages and tools |
 | Windows | `w` | The open windows |
 | Recently copied | `cb` | What Scry copied in this session |
+| Status | `!` | The checks of the homelab systems: `!` alone what needs attention, `! text` every check |
+| Web applications | `web` | The service catalogue (`[[integrations.services]]`) |
+| Homelab systems | `px`, `pbs`, `ko`, `dk`, `gl`, `k8s`, `argo` | Proxmox VE, Proxmox Backup Server, Komodo, Docker, Glances, Kubernetes, Argo CD; each instance can have its own keyword |
 
 **Applications.** Programs from the Start menu (yours and the machine's) and the Apps folder,
 with their own icons. Enter starts the program; further actions run it as administrator,
@@ -124,6 +127,13 @@ and not written to the audit log.
 **Recently copied (`cb`).** The last 20 texts Scry copied (calculation results, paths, links), to
 copy them again. They are kept in memory only, never on disk, and are gone when Scry quits or the
 history is cleared. Windows' own clipboard history is `Win+V`.
+
+**Status (`!`) and homelab systems.** `!` lists the checks of the homelab systems that need
+attention (or "everything fine"), `! text` searches every check; Enter opens the check in the
+system's web interface. The systems themselves answer under their keywords (`px web`,
+`k8s apps`, …) with their objects and actions; what each one finds, does and checks is described
+in [Homelab integrations](integrations.md). Results that come from a system which stopped
+answering carry the badge *stale*.
 
 Results that describe a moment (a calculation, a web search, an open window) are not remembered
 as recently used.

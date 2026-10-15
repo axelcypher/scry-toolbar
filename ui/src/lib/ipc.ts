@@ -6,6 +6,7 @@ import type {
   ActionOutcome,
   Diagnostic,
   ExecError,
+  Health,
   ProviderSummary,
   SearchUpdate,
   Shown,
@@ -102,6 +103,15 @@ export interface VaultHealth {
   version: string | null;
 }
 
+/** What a connection check of an integration found (`integration_check`). */
+export interface ConnectionReport {
+  /** Checks the system reported. */
+  checks: number;
+  worst: Health;
+  /** The checks that are not ok, worst first (at most five). */
+  problems: { title: string; health: Health; detail?: string }[];
+}
+
 export interface AuditEntry {
   at: number;
   provider: string;
@@ -161,6 +171,8 @@ export const settingsApi = {
   setSecret: (target: string, value: string): Promise<void> => invoke('secrets_set', { target, value }),
   deleteSecret: (target: string): Promise<boolean> => invoke('secrets_delete', { target }),
   vaultHealth: (): Promise<VaultHealth> => invoke('vault_health'),
+  /** Asks the saved integration `name` of type `kind` once. */
+  checkIntegration: (kind: string, name: string): Promise<ConnectionReport> => invoke('integration_check', { kind, name }),
   inspectCertificate: (url: string): Promise<CertificateInfo> => invoke('certificate_inspect', { url }),
   audit: (limit?: number): Promise<AuditEntry[]> => invoke('audit_entries', { limit: limit ?? null }),
   clearHistory: (): Promise<ActionOutcome> => invoke('history_clear'),
