@@ -8,8 +8,15 @@
 //! unary   = ("-" | "+") unary | power           so -2^2 = -(2^2)
 //! power   = postfix ("^" unary)?                right-associative
 //! postfix = primary "%"?
-//! primary = number | constant | function "(" args ")" | "(" sum ")"
+//! primary = number | constant | function "(" args ")" | function unary | "(" sum ")"
 //! ```
+//!
+//! Functions of one argument also work without parentheses: `sqrt 2`, `sin pi`.
+//!
+//! Numbers: in English `1.5` and `1,000`; in German `1,5` and `1.000`, and `1.5` as well. A
+//! separator groups thousands when exactly three digits follow and the digits before it are one
+//! to three without a leading zero (`1.000`, not `0.125`) or a group themselves; any other German
+//! dot is a decimal point.
 
 use super::Locale;
 
@@ -37,10 +44,18 @@ enum Tok {
     Sep,
 }
 
+/// Whether `chars[at]` is a thousands separator: exactly three digits follow, then no digit.
+fn groups_thousands(chars: &[char], at: usize) -> bool {
+    (1..=3).all(|k| chars.get(at + k).is_some_and(char::is_ascii_digit))
+        && chars.get(at + 4).is_none_or(|c| !c.is_ascii_digit())
+}
+
 fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
     let chars: Vec<char> = input.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
+    // Inside parentheses an English comma separates arguments (`max(1,000)` stays two numbers).
+    let mut depth = 0usize;
     while i < chars.len() {
         let c = chars[i];
         if out.len() > MAX_TOKENS {
@@ -76,23 +91,36 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
                 continue;
             }
         }
-        let decimal = match locale {
-            Locale::En => '.',
-            Locale::De => ',',
+        let (decimal, thousands) = match locale {
+            Locale::En => ('.', ','),
+            Locale::De => (',', '.'),
         };
+        // German input often uses the dot as well ("1.5"); a dot that groups thousands is taken
+        // as that first.
+        let is_decimal = |d: char| d == decimal || (locale == Locale::De && d == '.');
         if c.is_ascii_digit()
-            || (c == decimal && chars.get(i + 1).is_some_and(char::is_ascii_digit))
+            || (is_decimal(c) && chars.get(i + 1).is_some_and(char::is_ascii_digit))
         {
             let mut s = String::new();
             let mut j = i;
             let mut seen_decimal = false;
+            // A thousands separator was seen: later groups need no check of what is before them.
+            let mut grouped = false;
             while j < chars.len() {
                 let d = chars[j];
                 if d.is_ascii_digit() {
                     s.push(d);
                 } else if d == '_' && chars.get(j + 1).is_some_and(char::is_ascii_digit) {
                     // digit separator
-                } else if d == decimal
+                } else if d == thousands
+                    && !seen_decimal
+                    && (locale == Locale::De || depth == 0)
+                    && groups_thousands(&chars, j)
+                    && (grouped || ((1..=3).contains(&s.len()) && !s.starts_with('0')))
+                {
+                    // thousands separator
+                    grouped = true;
+                } else if is_decimal(d)
                     && !seen_decimal
                     && chars.get(j + 1).is_some_and(char::is_ascii_digit)
                 {
@@ -146,8 +174,14 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
                 }
             }
             '÷' => Tok::Op('/'),
-            '(' => Tok::LParen,
-            ')' => Tok::RParen,
+            '(' => {
+                depth += 1;
+                Tok::LParen
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                Tok::RParen
+            }
             ';' => Tok::Sep,
             ',' if locale == Locale::En || chars.get(i + 1).is_none_or(|n| !n.is_ascii_digit()) => {
                 Tok::Sep
@@ -331,7 +365,16 @@ impl Parser {
                     });
                 }
                 if !matches!(self.peek(), Some(Tok::LParen)) {
-                    return Err(CalcError::Syntax);
+                    // `sqrt 2`: a function of one argument without parentheses.
+                    if !UNARY_FUNCTIONS.contains(&name.as_str()) || self.peek().is_none() {
+                        return Err(CalcError::Syntax);
+                    }
+                    let arg = self.unary()?;
+                    self.interesting = true;
+                    return Ok(Val {
+                        v: function(&name, &[arg.v])?,
+                        percent: false,
+                    });
                 }
                 self.next();
                 let mut args = Vec::new();
@@ -366,6 +409,12 @@ fn constant(name: &str) -> Option<f64> {
         _ => None,
     }
 }
+
+/// Functions of one argument (they also work without parentheses).
+const UNARY_FUNCTIONS: &[&str] = &[
+    "sqrt", "wurzel", "cbrt", "abs", "sin", "cos", "tan", "asin", "acos", "atan", "ln", "log",
+    "log10", "log2", "exp", "floor", "ceil", "round",
+];
 
 fn function(name: &str, args: &[f64]) -> Result<f64, CalcError> {
     let one = |f: fn(f64) -> f64| match args {
@@ -454,6 +503,45 @@ mod tests {
         );
         assert_eq!(tokenize("3×4÷2", Locale::En).unwrap().len(), 5);
         assert!(tokenize("2 & 3", Locale::En).is_err());
+    }
+
+    #[test]
+    fn decimal_marks_and_thousands() {
+        let num = |s: &str, l| match tokenize(s, l).unwrap().as_slice() {
+            [Tok::Num(n)] => *n,
+            other => panic!("{s}: {other:?}"),
+        };
+        assert_eq!(num("1.000", Locale::De), 1000.0);
+        assert_eq!(num("1.000.000", Locale::De), 1_000_000.0);
+        assert_eq!(num("1.000,5", Locale::De), 1000.5);
+        assert_eq!(num("1.5", Locale::De), 1.5);
+        assert_eq!(num("1.2345", Locale::De), 1.2345);
+        assert_eq!(num("1,000", Locale::En), 1000.0);
+        assert_eq!(num("12,345.5", Locale::En), 12345.5);
+        // No thousands after a leading zero or more than three digits.
+        assert_eq!(num("0.125", Locale::De), 0.125);
+        assert_eq!(num("1234.567", Locale::De), 1234.567);
+        assert_eq!(evaluate("0.125 * 8", Locale::De), Ok(1.0));
+        assert!(
+            evaluate("0,125 * 8", Locale::En).is_err(),
+            "not 125 in English"
+        );
+        // Arguments stay apart inside parentheses.
+        assert_eq!(evaluate("max(1,000)", Locale::En), Ok(1.0));
+        // Dates and addresses are no numbers.
+        assert!(evaluate("15.10.2026", Locale::De).is_err());
+        assert!(evaluate("192.168.1.1", Locale::En).is_err());
+    }
+
+    #[test]
+    fn functions_without_parentheses() {
+        assert!((evaluate("sqrt 2", Locale::En).unwrap() - 2f64.sqrt()).abs() < 1e-12);
+        assert_eq!(evaluate("sqrt 16 + 1", Locale::En), Ok(5.0));
+        assert_eq!(evaluate("abs -3", Locale::En), Ok(3.0));
+        // A function name alone or with words is no calculation.
+        assert!(evaluate("log", Locale::En).is_err());
+        assert!(evaluate("log viewer", Locale::En).is_err());
+        assert!(evaluate("max 2", Locale::En).is_err());
     }
 
     #[test]

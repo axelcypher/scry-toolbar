@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { language, riskLabel } from '../../lib/i18n';
   import { settingsApi, type AuditEntry } from '../../lib/ipc';
+  import { commandErrorText } from '../messages';
   import { tx, type TextKey } from '../texts';
 
   let entries = $state<AuditEntry[]>([]);
@@ -11,7 +12,7 @@
     try {
       entries = await settingsApi.audit(500);
     } catch (e) {
-      error = String(e);
+      error = commandErrorText(e);
     }
   }
 

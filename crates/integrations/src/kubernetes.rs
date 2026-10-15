@@ -1259,6 +1259,8 @@ impl Kubernetes {
                 entry.2 += 1;
             }
         }
+        // Objects without a namespace (a malformed answer) belong to none.
+        counts.remove("");
         counts
             .into_iter()
             .map(|(ns, (workloads, ingresses, bad))| {
@@ -1876,7 +1878,10 @@ mod tests {
             .filter(|i| i.id.starts_with("namespace/"))
             .collect();
         assert_eq!(
-            namespaces.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            namespaces
+                .iter()
+                .map(|i| i.title.as_str())
+                .collect::<Vec<_>>(),
             ["apps", "data", "kube-system"]
         );
         let apps = namespaces[0];

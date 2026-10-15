@@ -117,7 +117,8 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-path": "folder"
         }
       },
       "type": "object"
@@ -322,14 +323,23 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-path": "program"
         },
         "exclude": {
           "description": "Folders whose files are left out (prefix match, e.g. \"C:\\\\Windows\").",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-path": "folder"
+        },
+        "instance": {
+          "description": "Name of the Everything instance (its `-instance` option); unset: the default instance, and\nEverything 1.5's \"1.5a\".",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "preview_text": {
           "default": true,
@@ -787,7 +797,8 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-path": "relative"
         },
         "full_text": {
           "default": true,
@@ -817,7 +828,8 @@
         },
         "path": {
           "description": "Folder of the vault.",
-          "type": "string"
+          "type": "string",
+          "x-path": "folder"
         }
       },
       "required": [
@@ -1051,7 +1063,8 @@
         "fallback": {
           "default": "g",
           "description": "Shortcut of the web search used when nothing matches (see the web search provider);\nempty disables the fallback.",
-          "type": "string"
+          "type": "string",
+          "x-empty-disables": true
         },
         "frecency": {
           "default": true,

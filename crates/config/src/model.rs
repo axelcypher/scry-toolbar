@@ -233,6 +233,7 @@ pub struct Search {
     pub frecency_half_life: Dur,
     /// Shortcut of the web search used when nothing matches (see the web search provider);
     /// empty disables the fallback.
+    #[schemars(extend("x-empty-disables" = true))]
     pub fallback: String,
 }
 

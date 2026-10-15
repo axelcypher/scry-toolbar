@@ -23,7 +23,6 @@ export const api = {
   hide: (): Promise<void> => invoke('launcher_hide'),
   resize: (height: number): Promise<void> => invoke('launcher_resize', { height }),
   openSettings: (section?: string): Promise<void> => invoke('settings_open', { section: section ?? null }),
-  providers: (): Promise<ProviderSummary[]> => invoke('providers'),
 };
 
 /** Returns `true` if `e` is an `ExecError` from the backend. */
@@ -76,7 +75,13 @@ export type SaveResult =
   | { result: 'saved'; diagnostics: Diagnostic[] }
   | { result: 'invalid'; diagnostics: Diagnostic[] }
   | { result: 'conflict' }
-  | { result: 'failed'; code: 'parse' | 'path' | 'io' | 'invalid' | 'conflict'; message: string };
+  /** The changes would leave the file as it is. */
+  | { result: 'unchanged' }
+  | {
+      result: 'failed';
+      code: 'parse' | 'path' | 'io' | 'invalid' | 'conflict' | 'unchanged' | 'skipped-entries';
+      message: string;
+    };
 
 export interface CredentialInfo {
   target: string;
@@ -131,6 +136,17 @@ export interface JsonSchema {
   examples?: unknown[];
   $defs?: Record<string, JsonSchema>;
   additionalProperties?: boolean | JsonSchema;
+  /** Scry's mark for texts where empty switches something off instead of meaning "default". */
+  'x-empty-disables'?: boolean;
+  /** Scry's mark for paths: chosen in a dialog (`folder`, `program`) or typed (`relative`). */
+  'x-path'?: 'folder' | 'program' | 'relative';
+}
+
+/** What the local sources found (the "local sources" page). */
+export interface LocalStatus {
+  everything: { running: boolean; program: string | null };
+  obsidian: { indexing: boolean; vaults: { name: string; path: string; notes: number }[]; unreachable: string[] };
+  apps: { reading: boolean; count: number };
 }
 
 export const settingsApi = {
@@ -138,8 +154,8 @@ export const settingsApi = {
   save: (ops: EditOp[], revision: string | null): Promise<SaveResult> => invoke('settings_save', { ops, revision }),
   /** Tells the backend whether closing the window would lose changes. */
   setDirty: (dirty: boolean): Promise<void> => invoke('settings_dirty', { dirty }),
-  /** Closes the window without asking again. */
-  close: (): Promise<void> => invoke('settings_close'),
+  /** Closes the window without asking again; with `quit`, Scry ends (the user chose "Quit"). */
+  close: (quit = false): Promise<void> => invoke('settings_close', { quit }),
   /** Scry's own credentials (prefix `scry/`). */
   listSecrets: (): Promise<CredentialInfo[]> => invoke('secrets_list'),
   setSecret: (target: string, value: string): Promise<void> => invoke('secrets_set', { target, value }),
@@ -152,13 +168,23 @@ export const settingsApi = {
   open: (which: 'config' | 'config-folder' | 'logs' | 'data'): Promise<void> => invoke('open_location', { which }),
   providers: (): Promise<ProviderSummary[]> => invoke('providers'),
   uiState: (): Promise<UiState> => invoke('ui_state_get'),
+  localStatus: (): Promise<LocalStatus> => invoke('local_status'),
+  /** Windows' own dialog to choose a folder or a program; `null` when cancelled. */
+  pickPath: (kind: 'folder' | 'program', title: string): Promise<string | null> =>
+    invoke('settings_pick_path', { kind, title }),
 };
 
 export function onSection(cb: (section: string) => void): Promise<UnlistenFn> {
   return listen<string>('settings-section', (e) => cb(e.payload));
 }
 
-/** The user tried to close the settings window with unsaved changes. */
-export function onCloseRequested(cb: () => void): Promise<UnlistenFn> {
-  return listen('settings-close-requested', () => cb());
+/** What the backend asks the settings window before it closes. */
+export interface CloseRequest {
+  /** The user chose "Quit": after the answer Scry ends, not only the window. */
+  quit: boolean;
+}
+
+/** The user tried to close the settings window (or to quit Scry) with unsaved changes. */
+export function onCloseRequested(cb: (request: CloseRequest) => void): Promise<UnlistenFn> {
+  return listen<CloseRequest | null>('settings-close-requested', (e) => cb({ quit: e.payload?.quit === true }));
 }

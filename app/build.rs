@@ -24,6 +24,8 @@ const COMMANDS: &[&str] = &[
     "history_clear",
     "config_reload",
     "open_location",
+    "local_status",
+    "settings_pick_path",
 ];
 
 fn main() {

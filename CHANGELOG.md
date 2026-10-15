@@ -38,6 +38,59 @@
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
 
+### Phase 3 – review round 2 (8.7) and phase 2 follow-up (8.9) fixed
+
+- Settings: after a web search engine or a vault the loader skipped, edits land on the shown
+  entry in the file (positions are translated for every list of tables, not only integrations);
+  replacing such a list as a whole is refused while it hides an entry.
+- Obsidian: every vault folder is checked on its own thread and indexed as soon as it answers;
+  retries of unreachable vaults no longer hold up following changes.
+- Calculator: `0.125` is a decimal in German as well (no thousands after a leading zero).
+- Tolerant loading can repair any number of mistakes; it never falls back silently.
+- Applications: only shortcuts, programs and folders in watched folders trigger a new reading,
+  at the latest 10 s after the first change.
+- Everything: reply ids are not guessable; `files.instance` names an Everything instance, and
+  Everything 1.5's "1.5a" is found as well; dropped answers are logged; `SECURITY.md` says what
+  is checked.
+- The local sources status and the folder dialog run off the async workers, status requests do
+  not overlap; the icon thread can be replaced again after ten minutes; `Note` fields are read
+  through getters.
+- The fallback web search has a "Default" button next to it, and its help names the default;
+  inline lists check the form of their entries both ways.
+
+### Phase 3 – review round 1 (7.5) fixed
+
+- Icon requests with multi-byte characters no longer end the process; mapped network drives
+  are refused like UNC paths. The icon thread has a bounded queue, a message loop, remembers
+  failures for a minute and is replaced when a call hangs; folders keep their own icon.
+- Built-in web search engines can be edited, reordered and removed in the settings window even
+  when `scry.toml` has no `[web]` yet.
+- Everything: every query has its own reply id; late or foreign answers are dropped.
+- Obsidian: vaults are found, checked and watched in the background, so a share that is
+  offline does not hold up start or reload; unreachable vaults are tried again every minute and
+  named in the search. Lower-case search text is prepared once; the search runs off the async
+  workers and stops when the user typed on. Excerpts work for characters that grow when
+  lower-cased; a plain `aliases: My Project` is one alias; deleted attachments and folders no
+  longer re-read the whole vault; a hint while the vaults are indexed.
+- A mistake in `[web]`, `[files]`, `[apps]` or `[obsidian]` costs only the key or entry it is
+  in; exclusions and the other engines stay.
+- Recently copied (`cb`) filters by the typed text; the calculator copies `2*(3+4) = 14`, takes
+  `sqrt 2` without parentheses, German input with a dot and thousands separators, and shows
+  conversions with four decimals.
+- Applications: the folder limit ends the walk of that folder; only uninstallers of other
+  programs are hidden; the Start menu is watched; `>reload` reads vaults and programs again.
+- Files: no text previews from mapped network drives; in the global search Everything's own
+  order only with a search function (`ext:`, `path:`).
+- Settings, "Local sources": status of each source, "Browse …" for folders and Everything.exe,
+  moving list entries up and down, commas allowed in path lists.
+- Docs: launcher, configuration, architecture and a "Local sources" section in `SECURITY.md`.
+
+### Phase 2 – follow-up review (8.8) fixed
+
+- Clearing the fallback web search switches it off (`fallback = ""`) instead of bringing back
+  `"g"`; a held `Tab` or `Escape` no longer closes the action panel right away; a save without
+  effect shows the file again and counts as answered when closing or quitting.
+
 ### Phase 2 – Launcher shell
 
 - `scry-win`: shell actions on a COM thread with CRT-correct argument quoting, clipboard (with
@@ -81,8 +134,42 @@
 - Windows: no menu activation by the foreground workaround (mask key), maximised windows are not
   "fullscreen", opaque background without Mica/acrylic support, settings centred on the
   launcher's monitor, start errors in a message box, file I/O commands off the main thread.
-- Tests: app layer (autostart, reload, built-ins, launcher rules, tray, commands), every settings
+- Tests: app layer (autostart, the reload decision `should_apply`, built-ins, launcher rules,
+  tray, commands; the reload path itself needs a running app and is not covered), every settings
   page, action panel, language switch, close guard, conflicts; reviewer tests adopted.
+
+### Phase 2 – review round 2 follow-up
+
+- Settings: clearing a field of an inline entry (`services = [{ … }]`) removes the key; removing
+  works inside inline tables and lists like setting does. A path that does not fit the file is an
+  error instead of being skipped, an entry is never replaced by a plain value, and a save whose
+  changes leave the file as it is reports "unchanged" instead of "Saved" (P2v2-M1). Edits of
+  integration entries land on the right entry even when the loader skipped a broken one before
+  it; replacing or removing a list with such hidden entries is refused, and errors that only move
+  to another index no longer count as new.
+- Launcher: holding a key repeats only moving the selection; `Alt+1…9`, action shortcuts, `Tab`,
+  `Shift+Delete` and the other commands act once per press (P2v2-N1).
+- The settings window shows configuration, diagnostics and revision of one version of the file,
+  so the conflict check also covers a file that is newer than the running configuration (P2v2-N2).
+- Autostart: a failed write of the `Run` entry is shown in the settings; switched off in the
+  configuration, an entry Windows disabled is removed; the Task Manager note appears only while
+  "Start with Windows" is on (P2v2-N3).
+- "Quit" with unsaved settings brings the settings window to the front and asks (save, discard,
+  cancel) before Scry ends (P2v2-N4).
+- German texts for the diagnostics of `scry.toml` (codes with values and effects, English as the
+  fallback), the errors of the settings commands (`CommandError` with codes for credentials,
+  Vault, certificates, files), the reasons of failed sources, and the settings window title,
+  which now follows a language change (P2v2-N5).
+- A configuration file that cannot be read is reported as such ("cannot read …"), not as a write
+  failure (P2v2-N6).
+- The launcher's API no longer offers `providers`, which its window may not call (P2v2-N7).
+- Double-encoded characters fixed; a test keeps the repository's text files free of them
+  (P2v2-N8).
+- Reload from the tray runs off the main thread; a backdrop Windows refuses no longer disables
+  the others, and a working one clears the memory; removing a list item removes only that one;
+  clearer note on which credential names Scry can store (P2v2-N9).
+- Reviewer tests of round 2 adopted (`app/tests/review_phase2_v2.rs`,
+  `ui/src/review/phase-2-attempt-2.test.ts`).
 
 ### Phase 1 – Foundation
 

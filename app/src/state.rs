@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use parking_lot::{Mutex, RwLock};
 use scry_common::Paths;
-use scry_config::{Config, ConfigWatcher, Diagnostic};
+use scry_config::{Backdrop, Config, ConfigWatcher, Diagnostic};
 use scry_core::{Engine, History, ProviderSummary};
 use scry_secrets::{CredentialStore, Secrets};
 use scry_win::hotkey::HotkeyManager;
@@ -49,8 +49,9 @@ pub struct AppState {
     pub appearance_watcher: Mutex<Option<AppearanceWatcher>>,
     /// The settings window has unsaved changes (it asks before closing).
     pub settings_dirty: AtomicBool,
-    /// Windows refused the backdrop effect; the windows draw an opaque background.
-    pub effects_failed: AtomicBool,
+    /// The backdrop Windows refused when it was last tried; while it is configured, the windows
+    /// draw an opaque background (see `appearance::effective_backdrop`).
+    pub refused_backdrop: Mutex<Option<Backdrop>>,
     /// Windows build number, for the backdrops it supports.
     pub windows_build: Option<u32>,
     /// Texts copied through Scry, for "recently copied".

@@ -39,7 +39,8 @@
       const v = visible[selected];
       if (v && !e.repeat) onrun(v.action);
     } else if (e.key === 'Escape' || e.key === 'Tab') {
-      onclose();
+      // The key that opened the panel may still be held; only a new press closes it.
+      if (!e.repeat) onclose();
     } else {
       return;
     }

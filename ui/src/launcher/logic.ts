@@ -85,6 +85,15 @@ export function eventShortcut(e: KeyInput): string {
   return [...mods, key].join('+');
 }
 
+/**
+ * Whether the automatic repetition of a held key repeats the command. Only moving the selection
+ * does; running, toggling, forgetting or closing happens once per press, so a key held a little
+ * too long cannot run an action twice or toggle a light back off.
+ */
+export function repeatsWhileHeld(cmd: Command): boolean {
+  return cmd.type === 'move' || cmd.type === 'page';
+}
+
 /** Maps a key event to a launcher command. */
 export function keyToCommand(e: KeyInput, ctx: KeyContext): Command {
   const plain = !e.ctrlKey && !e.altKey && !e.metaKey;

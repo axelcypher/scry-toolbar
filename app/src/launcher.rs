@@ -165,8 +165,23 @@ pub fn resize(app: &AppHandle, height: f64) {
 }
 
 /// Applies backdrop, theme and corner style to a window. If Windows refuses the backdrop, the
-/// state remembers it and the user interface switches to an opaque background.
+/// state remembers it and the user interface switches to an opaque background; an effect that
+/// works clears that memory again.
 pub fn style(state: &AppState, w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
+    let accepted = apply_style(w, backdrop, dark);
+    remember_backdrop(state, backdrop, accepted);
+}
+
+/// Records whether Windows accepted `backdrop`. For several windows styled together, `accepted`
+/// is true only if every window took it: one refusal is enough for the opaque background.
+pub fn remember_backdrop(state: &AppState, backdrop: Backdrop, accepted: bool) {
+    let mut refused = state.refused_backdrop.lock();
+    *refused = crate::appearance::after_styling(*refused, backdrop, accepted);
+}
+
+/// Applies backdrop, theme and corner style to a window; returns whether Windows accepted the
+/// backdrop.
+pub fn apply_style(w: &WebviewWindow, backdrop: Backdrop, dark: bool) -> bool {
     let effect = match backdrop {
         Backdrop::None => None,
         Backdrop::Mica => Some(Effect::Mica),
@@ -179,13 +194,9 @@ pub fn style(state: &AppState, w: &WebviewWindow, backdrop: Backdrop, dark: bool
             .state(EffectState::Active)
             .build()
     });
-    if let Err(e) = w.set_effects(effects) {
-        tracing::debug!(error = %e, "window effects not available");
-        if backdrop != Backdrop::None {
-            state
-                .effects_failed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-        }
+    let result = w.set_effects(effects);
+    if let Err(e) = &result {
+        tracing::debug!(error = %e, ?backdrop, "window effects not available");
     }
     let _ = w.set_theme(Some(if dark {
         tauri::Theme::Dark
@@ -195,6 +206,7 @@ pub fn style(state: &AppState, w: &WebviewWindow, backdrop: Backdrop, dark: bool
     if let Some(h) = hwnd(w) {
         scry_win::window::round_corners(h);
     }
+    result.is_ok()
 }
 
 #[cfg(test)]

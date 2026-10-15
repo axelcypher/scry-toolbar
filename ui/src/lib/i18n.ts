@@ -1,7 +1,7 @@
 // German and English texts of the user interface.
 
 import { lang, type Lang } from './lang.svelte';
-import type { Action, HotkeyProblem, ProviderState, Risk } from './types';
+import type { Action, HotkeyProblem, ProviderError, ProviderState, Risk } from './types';
 
 export type { Lang };
 
@@ -57,6 +57,12 @@ const de = {
   'risk.safe': 'sicher',
   'risk.change': 'ändert',
   'risk.dangerous': 'gefährlich',
+  'provider.error.config': 'Falsch eingerichtet: {detail}',
+  'provider.error.unavailable': 'Nicht erreichbar: {detail}',
+  'provider.error.unauthorized': 'Zugangsdaten abgelehnt: {detail}',
+  'provider.error.unsupported': 'Nicht unterstützt: {detail}',
+  'provider.error.invalid-request': 'Ungültige Anfrage: {detail}',
+  'provider.error.failed': 'Fehler: {detail}',
 } as const;
 
 type Key = keyof typeof de;
@@ -113,6 +119,13 @@ const en: Record<Key, string> = {
   'risk.safe': 'safe',
   'risk.change': 'changes',
   'risk.dangerous': 'dangerous',
+  // The provider's own English text says it all.
+  'provider.error.config': '{detail}',
+  'provider.error.unavailable': '{detail}',
+  'provider.error.unauthorized': '{detail}',
+  'provider.error.unsupported': '{detail}',
+  'provider.error.invalid-request': '{detail}',
+  'provider.error.failed': '{detail}',
 };
 
 const dictionaries: Record<Lang, Record<Key, string>> = { de, en };
@@ -159,6 +172,12 @@ export function riskLabel(risk: Risk): string {
   return t(`risk.${risk}` as Key);
 }
 
+/** Why a source failed, by its category; the provider's text is the detail. */
+export function providerErrorText(e: ProviderError): string {
+  const key = `provider.error.${e.kind}` as Key;
+  return key in de ? t(key, { detail: e.message }) : e.message;
+}
+
 export function providerStateLabel(state: ProviderState): string {
   switch (state.state) {
     case 'pending':
@@ -166,7 +185,7 @@ export function providerStateLabel(state: ProviderState): string {
     case 'timed-out':
       return t('provider.timeout');
     case 'failed':
-      return state.error.message;
+      return providerErrorText(state.error);
     case 'done':
       return '';
   }

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../lib/i18n';
 import type { Ranked, SearchUpdate, UiState } from '../lib/types';
 import Launcher from './Launcher.svelte';
 
@@ -221,9 +222,62 @@ describe('Launcher details and wording', () => {
     }
   });
 
+  it('words why a source failed by its category', async () => {
+    const german = { ...ui, language: 'de' as const };
+    mockIPC(
+      (cmd, args) => {
+        calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+        return cmd === 'ui_state_get' ? german : null;
+      },
+      { shouldMockEvents: true },
+    );
+    await setup();
+    await emit(
+      'search-update',
+      update(1, [row('px:1', 'web')], {
+        providers: [{ id: 'px', name: 'Proxmox', state: 'failed', ms: 3, error: { kind: 'unavailable', message: 'Proxmox: cannot reach pve' } }],
+      }),
+    );
+    try {
+      expect(await screen.findByTitle('Nicht erreichbar: Proxmox: cannot reach pve')).toHaveTextContent('Proxmox: Fehler');
+    } finally {
+      setLanguage('en');
+    }
+  });
+
   it('labels the settings button in the user language', async () => {
     await setup();
     expect(await screen.findByRole('button', { name: 'Settings' })).toBeTruthy();
+  });
+});
+
+describe('Launcher held keys', () => {
+  it('moves on while an arrow is held, but forgets, toggles and runs once', async () => {
+    executeImpl = () => ({ close: false, refresh: false });
+    await setup();
+    await emit('search-update', update(1, [row('px:1', 'web-01'), row('px:2', 'web-02'), row('px:3', 'web-03')]));
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await fireEvent.keyDown(window, { key: 'ArrowDown', repeat: true });
+    expect(screen.getAllByRole('option')[2]).toHaveAttribute('aria-selected', 'true');
+    // The query is empty, so these are recent results Shift+Delete forgets.
+    await fireEvent.keyDown(window, { key: 'Delete', shiftKey: true });
+    await fireEvent.keyDown(window, { key: 'Delete', shiftKey: true, repeat: true });
+    await fireEvent.keyDown(window, { key: 'Delete', shiftKey: true, repeat: true });
+    await waitFor(() => expect(cmds('forget').length).toBe(1));
+    // Tab held: the panel opens once instead of flickering open and shut (the repetitions arrive
+    // in the panel's filter).
+    await fireEvent.keyDown(window, { key: 'Tab' });
+    expect(await screen.findByRole('dialog', { name: 'Actions' })).toBeTruthy();
+    await fireEvent.keyDown(screen.getByPlaceholderText('Find action…'), { key: 'Tab', repeat: true });
+    expect(screen.queryByRole('dialog', { name: 'Actions' })).not.toBeNull();
+    await fireEvent.keyDown(screen.getByPlaceholderText('Find action…'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await fireEvent.keyDown(window, { key: '2', altKey: true });
+    await fireEvent.keyDown(window, { key: '2', altKey: true, repeat: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cmds('execute').length).toBe(1);
+    expect(cmds('execute')[0]!.args).toMatchObject({ itemId: 'px:2' });
   });
 });
 

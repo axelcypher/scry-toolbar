@@ -1,5 +1,6 @@
-//! Commands the user interface calls (`invoke`). Errors are returned as messages for the user;
-//! secrets never leave the backend except where the user explicitly types them in.
+//! Commands the user interface calls (`invoke`). The settings window's commands fail with a
+//! [`CommandError`] (a code it words in the user's language); secrets never leave the backend
+//! except where the user explicitly types them in.
 //!
 //! Which window may call which command is decided by the capabilities in `app/capabilities`
 //! (the launcher only searches and runs actions). Commands that wait for files, the registry or
@@ -8,15 +9,16 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use scry_config::{Diagnostic, EditError, EditOp};
+use scry_config::{Config, Diagnostic, EditError, EditOp};
 use scry_core::{ActionOutcome, AuditEntry, ExecError, ProviderSummary};
 use scry_secrets::{CredentialInfo, SecretString};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::appearance::{UiState, ui_state};
-use crate::autostart::AutostartStatus;
-use crate::commands_app::{AppCommand, SETTINGS_LABEL, run_app_command};
+use crate::autostart::{self, AutostartStatus};
+use crate::commands_app::{self, AppCommand, SETTINGS_LABEL, run_app_command};
+use crate::errors::CommandError;
 use crate::launcher;
 use crate::reload::{self, Source};
 use crate::state::AppState;
@@ -28,21 +30,25 @@ type S<'a> = State<'a, Arc<AppState>>;
 pub const CREDENTIAL_PREFIX: &str = "scry/";
 
 /// Checks that a credential target belongs to Scry.
-pub fn check_target(target: &str) -> Result<&str, String> {
+pub fn check_target(target: &str) -> Result<&str, CommandError> {
     let t = target.trim();
     match t.strip_prefix(CREDENTIAL_PREFIX) {
         Some(rest) if !rest.trim().is_empty() && !t.contains(['\r', '\n']) => Ok(t),
-        _ => Err(format!(
-            "only entries starting with {CREDENTIAL_PREFIX} can be changed here"
+        _ => Err(CommandError::new(
+            "foreign-credential",
+            format!("only entries starting with {CREDENTIAL_PREFIX} can be changed here"),
         )),
     }
 }
 
 /// Checks the address of a certificate inspection: an `https` URL with a host.
-pub fn check_inspect_url(url: &str) -> Result<url::Url, String> {
-    let u = url::Url::parse(url).map_err(|e| e.to_string())?;
+pub fn check_inspect_url(url: &str) -> Result<url::Url, CommandError> {
+    let u = url::Url::parse(url).map_err(|e| CommandError::new("invalid-url", e.to_string()))?;
     if u.scheme() != "https" || u.host_str().is_none_or(str::is_empty) {
-        return Err("only https:// addresses have a certificate".to_owned());
+        return Err(CommandError::new(
+            "https-only",
+            "only https:// addresses have a certificate",
+        ));
     }
     Ok(u)
 }
@@ -136,19 +142,45 @@ pub struct SettingsSnapshot {
     pub autostart: AutostartStatus,
 }
 
+/// What the settings window edits of one version of `scry.toml`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileView {
+    pub config: Config,
+    pub diagnostics: Vec<Diagnostic>,
+    pub revision: String,
+}
+
+/// The configuration, diagnostics and revision of the file text `text`, all from that one text:
+/// the window shows what the file says (also while a change is still on its way to the running
+/// configuration), and saving checks the revision of exactly what it showed. A file that is not
+/// valid TOML shows the `active` configuration with the parse error; saving refuses such a file
+/// until it is fixed by hand.
+pub fn file_view(text: &str, active: &Config) -> FileView {
+    let loaded = scry_config::load_str(text);
+    FileView {
+        config: if loaded.fatal {
+            active.clone()
+        } else {
+            loaded.config
+        },
+        diagnostics: loaded.diagnostics,
+        revision: scry_config::edit::revision(text),
+    }
+}
+
 #[tauri::command(async)]
-pub fn settings_load(state: S<'_>) -> Result<SettingsSnapshot, String> {
-    let config = state.config();
-    let text = scry_config::edit::read(&state.paths.config_file()).map_err(|e| e.to_string())?;
+pub fn settings_load(state: S<'_>) -> Result<SettingsSnapshot, CommandError> {
+    let text = scry_config::edit::read(&state.paths.config_file())?;
+    let view = file_view(&text, &state.config());
     Ok(SettingsSnapshot {
-        config: serde_json::to_value(config.as_ref()).map_err(|e| e.to_string())?,
+        config: serde_json::to_value(&view.config).map_err(CommandError::failed)?,
         schema: scry_config::json_schema(),
-        diagnostics: state.diagnostics.read().clone(),
-        revision: scry_config::edit::revision(&text),
+        diagnostics: view.diagnostics,
+        revision: view.revision,
         config_file: state.paths.config_file().display().to_string(),
         data_dir: state.paths.data_dir.display().to_string(),
         log_dir: state.paths.log_dir.display().to_string(),
-        autostart: crate::autostart::status(state.autostart.as_ref()),
+        autostart: autostart::current(state.autostart.as_ref(), &state.autostart_status.read()),
     })
 }
 
@@ -162,8 +194,28 @@ pub enum SaveResult {
     Invalid { diagnostics: Vec<Diagnostic> },
     /// Not written: the file changed since the window loaded it.
     Conflict,
+    /// Not written: the changes would leave the file as it is (a cleared field the file does not
+    /// set, values it already has).
+    Unchanged,
     /// Not written for another reason (`code` from `EditError::code`).
     Failed { code: &'static str, message: String },
+}
+
+impl From<Result<scry_config::Loaded, EditError>> for SaveResult {
+    fn from(result: Result<scry_config::Loaded, EditError>) -> Self {
+        match result {
+            Ok(loaded) => Self::Saved {
+                diagnostics: loaded.diagnostics,
+            },
+            Err(EditError::Invalid(diagnostics)) => Self::Invalid { diagnostics },
+            Err(EditError::Conflict) => Self::Conflict,
+            Err(EditError::Unchanged) => Self::Unchanged,
+            Err(e) => Self::Failed {
+                code: e.code(),
+                message: e.to_string(),
+            },
+        }
+    }
 }
 
 /// Applies the changes to `scry.toml` (comments and layout are kept) and activates them, unless
@@ -175,25 +227,13 @@ pub fn settings_save(
     ops: Vec<EditOp>,
     revision: Option<String>,
 ) -> SaveResult {
-    match scry_config::edit::save_if_unchanged(
-        &state.paths.config_file(),
-        &ops,
-        revision.as_deref(),
-    ) {
-        Ok(loaded) => {
-            reload::reload_from_disk(&app, state.inner(), Source::Save);
-            state.settings_dirty.store(false, Ordering::SeqCst);
-            SaveResult::Saved {
-                diagnostics: loaded.diagnostics,
-            }
-        }
-        Err(EditError::Invalid(diagnostics)) => SaveResult::Invalid { diagnostics },
-        Err(EditError::Conflict) => SaveResult::Conflict,
-        Err(e) => SaveResult::Failed {
-            code: e.code(),
-            message: e.to_string(),
-        },
+    let result =
+        scry_config::edit::save_if_unchanged(&state.paths.config_file(), &ops, revision.as_deref());
+    if result.is_ok() {
+        reload::reload_from_disk(&app, state.inner(), Source::Save);
+        state.settings_dirty.store(false, Ordering::SeqCst);
     }
+    SaveResult::from(result)
 }
 
 /// The settings window reports whether it has unsaved changes (it is asked before closing).
@@ -202,35 +242,33 @@ pub fn settings_dirty(state: S<'_>, dirty: bool) {
     state.settings_dirty.store(dirty, Ordering::SeqCst);
 }
 
-/// Closes the settings window, discarding unsaved changes (after the user agreed).
+/// Closes the settings window, discarding unsaved changes (after the user agreed). With `quit`,
+/// the user had chosen "Quit" and Scry ends now.
 #[tauri::command]
-pub fn settings_close(app: AppHandle, state: S<'_>) {
+pub fn settings_close(app: AppHandle, state: S<'_>, quit: Option<bool>) {
     state.settings_dirty.store(false, Ordering::SeqCst);
     let handle = app.clone();
+    let quit = quit.unwrap_or(false);
     let _ = app.run_on_main_thread(move || {
-        if let Some(w) = handle.get_webview_window(SETTINGS_LABEL) {
+        if quit {
+            commands_app::quit(&handle);
+        } else if let Some(w) = handle.get_webview_window(SETTINGS_LABEL) {
             let _ = w.destroy();
         }
     });
 }
 
 #[tauri::command(async)]
-pub fn secrets_list(state: S<'_>) -> Result<Vec<CredentialInfo>, String> {
-    state
-        .store
-        .list(CREDENTIAL_PREFIX)
-        .map_err(|e| e.to_string())
+pub fn secrets_list(state: S<'_>) -> Result<Vec<CredentialInfo>, CommandError> {
+    Ok(state.store.list(CREDENTIAL_PREFIX)?)
 }
 
 /// Stores a secret typed into the settings window. The value is wiped after writing.
 #[tauri::command]
-pub async fn secrets_set(state: S<'_>, target: String, value: String) -> Result<(), String> {
+pub async fn secrets_set(state: S<'_>, target: String, value: String) -> Result<(), CommandError> {
     let secret = SecretString::new(value);
     let target = check_target(&target)?;
-    state
-        .store
-        .write(target, &secret, Some("Scry"))
-        .map_err(|e| e.to_string())?;
+    state.store.write(target, &secret, Some("Scry"))?;
     if let Some(v) = state.secrets().vault() {
         v.clear().await;
     }
@@ -238,75 +276,176 @@ pub async fn secrets_set(state: S<'_>, target: String, value: String) -> Result<
 }
 
 #[tauri::command(async)]
-pub fn secrets_delete(state: S<'_>, target: String) -> Result<bool, String> {
+pub fn secrets_delete(state: S<'_>, target: String) -> Result<bool, CommandError> {
     let target = check_target(&target)?;
-    state.store.delete(target).map_err(|e| e.to_string())
+    Ok(state.store.delete(target)?)
 }
 
 /// Health of the configured (saved) Vault.
 #[tauri::command]
-pub async fn vault_health(state: S<'_>) -> Result<scry_secrets::VaultHealth, String> {
+pub async fn vault_health(state: S<'_>) -> Result<scry_secrets::VaultHealth, CommandError> {
     let secrets = state.secrets();
     let vault = secrets
         .vault()
-        .ok_or_else(|| "Vault is not configured".to_owned())?;
-    vault.health().await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::new("vault-not-configured", "Vault is not configured"))?;
+    Ok(vault.health().await?)
 }
 
 /// Reads the certificate an https server presents (for "trust this certificate").
 #[tauri::command]
-pub async fn certificate_inspect(url: String) -> Result<scry_net::CertificateInfo, String> {
+pub async fn certificate_inspect(url: String) -> Result<scry_net::CertificateInfo, CommandError> {
     let url = check_inspect_url(&url)?;
-    scry_net::inspect(&url, std::time::Duration::from_secs(15))
-        .await
-        .map_err(|e| e.to_string())
+    Ok(scry_net::inspect(&url, std::time::Duration::from_secs(15)).await?)
 }
 
 #[tauri::command(async)]
-pub fn audit_entries(state: S<'_>, limit: Option<usize>) -> Result<Vec<AuditEntry>, String> {
+pub fn audit_entries(state: S<'_>, limit: Option<usize>) -> Result<Vec<AuditEntry>, CommandError> {
     let Some(h) = &state.history else {
         return Ok(Vec::new());
     };
     h.audit_entries(limit.unwrap_or(200).min(5000))
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::failed)
 }
 
 #[tauri::command(async)]
-pub fn history_clear(app: AppHandle) -> Result<ActionOutcome, String> {
-    run_app_command(&app, AppCommand::ClearHistory)
+pub fn history_clear(app: AppHandle) -> Result<ActionOutcome, CommandError> {
+    run_app_command(&app, AppCommand::ClearHistory).map_err(CommandError::failed)
 }
 
 #[tauri::command(async)]
-pub fn config_reload(app: AppHandle) -> Result<ActionOutcome, String> {
-    run_app_command(&app, AppCommand::Reload)
+pub fn config_reload(app: AppHandle) -> Result<ActionOutcome, CommandError> {
+    run_app_command(&app, AppCommand::Reload).map_err(CommandError::failed)
 }
 
 /// Opens a folder or file of Scry (`config`, `config-folder`, `logs`, `data`).
 #[tauri::command(async)]
-pub fn open_location(state: S<'_>, which: String) -> Result<(), String> {
+pub fn open_location(state: S<'_>, which: String) -> Result<(), CommandError> {
     let path = match which.as_str() {
         "config" => state.paths.config_file(),
         "config-folder" => state.paths.config_dir.clone(),
         "logs" => state.paths.log_dir.clone(),
         "data" => state.paths.data_dir.clone(),
-        other => return Err(format!("unknown location {other:?}")),
+        other => {
+            return Err(CommandError::new(
+                "unknown-location",
+                format!("unknown location {other:?}"),
+            ));
+        }
     };
     if which == "config" && !path.exists() {
         // Create an empty file so the editor opens something.
-        std::fs::create_dir_all(&state.paths.config_dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&state.paths.config_dir).map_err(CommandError::failed)?;
         std::fs::write(
             &path,
             "# Scry configuration, see docs/configuration.md\nversion = 1\n",
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(CommandError::failed)?;
     }
-    scry_core::Platform::open(state.platform.as_ref(), &path.display().to_string())
-        .map_err(|e| e.to_string())
+    Ok(scry_core::Platform::open(
+        state.platform.as_ref(),
+        &path.display().to_string(),
+    )?)
+}
+
+/// What the local sources found: Everything, the Obsidian vaults and the applications. Runs on
+/// a blocking thread: finding Everything.exe looks at the disk.
+#[tauri::command]
+pub async fn local_status(state: S<'_>) -> Result<crate::sources::LocalStatus, CommandError> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = state.config();
+        let (obsidian, apps) = state.local_sources.lock().indexes();
+        let program = scry_local::files::find_everything(config.files.everything.as_deref());
+        crate::sources::status(
+            obsidian.as_deref(),
+            apps.as_deref(),
+            scry_win::everything::is_running(),
+            program.as_deref(),
+        )
+    })
+    .await
+    .map_err(CommandError::failed)
+}
+
+/// Lets the user choose a folder or a program (`kind`: `folder` or `program`) in Windows' own
+/// dialog, in front of the settings window. `None` when the dialog was cancelled. The dialog is
+/// waited for on a blocking thread, not on a worker of the async runtime.
+#[tauri::command]
+pub async fn settings_pick_path(
+    app: AppHandle,
+    kind: String,
+    title: String,
+) -> Result<Option<String>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || pick_path(&app, &kind, &title))
+        .await
+        .map_err(CommandError::failed)?
+}
+
+fn pick_path(app: &AppHandle, kind: &str, title: &str) -> Result<Option<String>, CommandError> {
+    let kind = match kind {
+        "folder" => scry_win::dialog::Pick::Folder,
+        "program" => scry_win::dialog::Pick::Program,
+        other => {
+            return Err(CommandError::new(
+                "unknown-kind",
+                format!("unknown kind {other:?}"),
+            ));
+        }
+    };
+    let owner = app
+        .get_webview_window(SETTINGS_LABEL)
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+    scry_win::dialog::pick(kind, owner, title)
+        .map(|p| p.map(|p| p.display().to_string()))
+        .map_err(CommandError::failed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_sees_one_version_of_the_file() {
+        let active = Config::default();
+        let text = "[appearance]\nwidth = 900\n";
+        let view = file_view(text, &active);
+        assert_eq!(
+            view.config.appearance.width, 900,
+            "the file, not the active state"
+        );
+        assert_eq!(view.revision, scry_config::edit::revision(text));
+        assert!(view.diagnostics.is_empty());
+
+        let text = "[appearance]\nwidth = 100\n";
+        let view = file_view(text, &active);
+        assert_eq!(view.diagnostics[0].path, "appearance.width");
+
+        // Not valid TOML: the running configuration with the parse error and the file's revision.
+        let mut running = Config::default();
+        running.appearance.width = 1000;
+        let broken = "[appearance\nwidth = 900\n";
+        let view = file_view(broken, &running);
+        assert_eq!(view.config.appearance.width, 1000);
+        assert_eq!(view.diagnostics[0].code, Some("not-toml"));
+        assert_eq!(view.revision, scry_config::edit::revision(broken));
+    }
+
+    #[test]
+    fn save_results_name_why_nothing_was_written() {
+        let v = |r: SaveResult| serde_json::to_value(r).unwrap();
+        assert_eq!(
+            v(SaveResult::from(Err(EditError::Unchanged))),
+            serde_json::json!({"result": "unchanged"})
+        );
+        assert_eq!(
+            v(SaveResult::from(Err(EditError::Conflict))),
+            serde_json::json!({"result": "conflict"})
+        );
+        let failed = v(SaveResult::from(Err(EditError::Parse("x".into()))));
+        assert_eq!(failed["result"], "failed");
+        assert_eq!(failed["code"], "parse");
+    }
 
     #[test]
     fn only_scry_credentials_can_be_changed() {
@@ -320,7 +459,8 @@ mod tests {
             "xscry/a",
             "scry/a\nb",
         ] {
-            assert!(check_target(bad).is_err(), "{bad:?}");
+            let err = check_target(bad).unwrap_err();
+            assert_eq!(err.code, "foreign-credential", "{bad:?}");
         }
     }
 
@@ -336,5 +476,12 @@ mod tests {
         ] {
             assert!(check_inspect_url(bad).is_err(), "{bad}");
         }
+        assert_eq!(check_inspect_url("nope").unwrap_err().code, "invalid-url");
+        assert_eq!(
+            check_inspect_url("http://pve.example.internal")
+                .unwrap_err()
+                .code,
+            "https-only"
+        );
     }
 }

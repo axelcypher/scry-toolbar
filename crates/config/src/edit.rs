@@ -10,13 +10,22 @@
 //! `scry.toml.bak`, keeps the file's line endings, and refuses to write a result that adds a
 //! configuration error. [`save_if_unchanged`] also refuses when the file changed since the
 //! settings window read it (its [`revision`]), so edits made by hand are not overwritten.
+//!
+//! An operation never does nothing silently: a path that does not fit the file (a key inside a
+//! plain value, an index beyond a list) is an [`EditError::Path`], and a save whose operations
+//! leave the file exactly as it was is an [`EditError::Unchanged`]. Removing a key that is not in
+//! the file is fine on its own (the key is already absent, its default applies).
+//!
+//! The settings window numbers integration entries as the loaded configuration has them; the
+//! loader skips broken entries, so [`save_if_unchanged`] translates those indices to positions
+//! in the file and never edits an entry the window did not show.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::load::{Diagnostic, Loaded, Severity, load_str};
+use crate::load::{Diagnostic, EntryPositions, Loaded, load_str};
 
 /// One segment of a path: a table key or an array index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,22 +77,41 @@ pub enum EditError {
     Invalid(Vec<Diagnostic>),
     #[error("the file was changed by someone else in the meantime")]
     Conflict,
+    /// There were operations, but the file would stay exactly as it is: the values are already
+    /// there, or a cleared field was not set in the file in the first place.
+    #[error("the changes do not alter the file")]
+    Unchanged,
+    /// The change replaces or removes a whole list whose file has entries Scry could not load
+    /// (and the settings window therefore did not show); they would be lost.
+    #[error(
+        "{path}: the file has entries here that could not be loaded; fix them in scry.toml first"
+    )]
+    SkippedEntries { path: String },
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
     #[error("cannot write {path}: {source}")]
-    Io {
+    Write {
         path: String,
         source: std::io::Error,
     },
 }
 
 impl EditError {
-    /// Stable code for the user interface (`parse`, `path`, `invalid`, `conflict`, `io`).
+    /// Stable code for the user interface: `parse`, `path`, `invalid`, `conflict`, `unchanged`,
+    /// `skipped-entries`, or `io` for a file that cannot be read or written (the message says
+    /// which).
     pub fn code(&self) -> &'static str {
         match self {
             Self::Parse(_) => "parse",
             Self::Path { .. } => "path",
             Self::Invalid(_) => "invalid",
             Self::Conflict => "conflict",
-            Self::Io { .. } => "io",
+            Self::Unchanged => "unchanged",
+            Self::SkippedEntries { .. } => "skipped-entries",
+            Self::Read { .. } | Self::Write { .. } => "io",
         }
     }
 }
@@ -104,7 +132,7 @@ pub fn read(path: &Path) -> Result<String, EditError> {
     match std::fs::read_to_string(path) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(source) => Err(EditError::Io {
+        Err(source) => Err(EditError::Read {
             path: path.display().to_string(),
             source,
         }),
@@ -129,11 +157,18 @@ fn render(path: &[PathSegment]) -> String {
 
 /// Applies the operations to TOML text and returns the new text.
 pub fn apply(text: &str, ops: &[EditOp]) -> Result<String, EditError> {
+    apply_tracked(text, ops).map(|(out, _)| out)
+}
+
+/// [`apply`], and whether the operations changed the document at all (line endings and a byte
+/// order mark, which only the writing normalises, do not count).
+fn apply_tracked(text: &str, ops: &[EditOp]) -> Result<(String, bool), EditError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| EditError::Parse(e.message().to_owned()))?;
     let crlf = text.contains("\r\n");
+    let before = doc.to_string();
     for op in ops {
         if op.path.is_empty() {
             return Err(EditError::Path {
@@ -145,30 +180,87 @@ pub fn apply(text: &str, ops: &[EditOp]) -> Result<String, EditError> {
             path: render(&op.path),
             message: message.to_owned(),
         };
+        materialize_default_list(&mut doc, &op.path).map_err(|m| err(&m))?;
         match op.value.as_ref().filter(|v| !v.is_null()) {
             Some(value) => set(doc.as_item_mut(), &op.path, value, 0).map_err(|m| err(&m))?,
             None => remove(doc.as_item_mut(), &op.path).map_err(|m| err(&m))?,
         }
     }
     let out = doc.to_string();
+    let changed = out != before;
     // New lines come out with LF; a file written with CRLF (Notepad) keeps CRLF throughout.
-    Ok(if crlf {
+    let out = if crlf {
         out.replace("\r\n", "\n").replace('\n', "\r\n")
     } else {
         out
-    })
+    };
+    Ok((out, changed))
+}
+
+/// A list the file does not contain is in effect with its default (the built-in web search
+/// engines). The settings window shows that list and addresses its entries by index; before such
+/// an operation the default list is written into the file, so the index means what the window
+/// showed.
+fn materialize_default_list(doc: &mut DocumentMut, path: &[PathSegment]) -> Result<(), String> {
+    let Some(at) = path.iter().position(|s| matches!(s, PathSegment::Index(_))) else {
+        return Ok(());
+    };
+    let prefix = &path[..at];
+    if prefix.is_empty() || present(doc.as_item(), prefix) {
+        return Ok(());
+    }
+    match default_list(prefix) {
+        Some(list) => set(doc.as_item_mut(), prefix, &list, 0),
+        None => Ok(()),
+    }
+}
+
+/// The default of a list with entries of its own (the serialised configuration leaves defaults
+/// out, so they are named here). Lists that default to empty need nothing.
+fn default_list(path: &[PathSegment]) -> Option<serde_json::Value> {
+    let keys: Vec<&str> = path
+        .iter()
+        .map(|s| match s {
+            PathSegment::Key(k) => Some(k.as_str()),
+            PathSegment::Index(_) => None,
+        })
+        .collect::<Option<_>>()?;
+    match keys.as_slice() {
+        ["web", "engines"] => serde_json::to_value(crate::local::default_engines()).ok(),
+        _ => None,
+    }
+}
+
+/// Whether the document has a value at `path` (keys only).
+fn present(item: &Item, path: &[PathSegment]) -> bool {
+    let mut current = item;
+    for seg in path {
+        let PathSegment::Key(k) = seg else {
+            return true;
+        };
+        match current.as_table_like().and_then(|t| t.get(k)) {
+            Some(next) => current = next,
+            None => return false,
+        }
+    }
+    !current.is_none()
 }
 
 /// Applies the operations to the file at `path`, validates the result and writes it.
 ///
 /// The write is refused with [`EditError::Invalid`] if the result is not valid TOML or has an
 /// error the current file does not have (a pre-existing mistake elsewhere does not block saving,
-/// but fixing one mistake does not excuse a new one).
+/// but fixing one mistake does not excuse a new one), and with [`EditError::Unchanged`] if the
+/// operations do not change the file (so nobody is told "saved" for a change that did nothing).
 pub fn save(path: &Path, ops: &[EditOp]) -> Result<Loaded, EditError> {
     save_if_unchanged(path, ops, None)
 }
 
 /// [`save`], but only if the file still has the `expected` [`revision`].
+///
+/// Indices of entries of lists of tables (`["integrations", <kind>, <index>, …]`,
+/// `["web", "engines", <index>, …]`) are positions in the loaded configuration, as the settings
+/// window shows it; they are translated to positions in the file (see [`file_positions`]).
 pub fn save_if_unchanged(
     path: &Path,
     ops: &[EditOp],
@@ -179,23 +271,13 @@ pub fn save_if_unchanged(
         return Err(EditError::Conflict);
     }
     let before = load_str(&current);
-    let text = apply(&current, ops)?;
+    let ops = file_positions(ops, &before.positions)?;
+    let (text, changed) = apply_tracked(&current, &ops)?;
+    if !ops.is_empty() && !changed {
+        return Err(EditError::Unchanged);
+    }
     let after = load_str(&text);
-    let errors = |l: &Loaded| -> Vec<Diagnostic> {
-        l.diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .cloned()
-            .collect()
-    };
-    let old = errors(&before);
-    let added: Vec<Diagnostic> = errors(&after)
-        .into_iter()
-        .filter(|d| {
-            !old.iter()
-                .any(|o| o.path == d.path && o.message == d.message)
-        })
-        .collect();
+    let added = added_errors(&before, &after);
     if after.fatal {
         return Err(EditError::Invalid(after.diagnostics));
     }
@@ -206,8 +288,78 @@ pub fn save_if_unchanged(
     Ok(after)
 }
 
+/// Translates indices of entries of lists of tables (integrations, web search engines, vaults)
+/// from positions in the loaded configuration to positions in the file, which also holds the
+/// entries the loader skipped. Replacing or removing a whole list (or the section or table it is
+/// in) would drop such hidden entries, so that is refused while there are any.
+pub fn file_positions(
+    ops: &[EditOp],
+    positions: &EntryPositions,
+) -> Result<Vec<EditOp>, EditError> {
+    ops.iter()
+        .map(|op| {
+            let mut op = op.clone();
+            let keys: Vec<&str> = op
+                .path
+                .iter()
+                .map_while(|s| match s {
+                    PathSegment::Key(k) => Some(k.as_str()),
+                    PathSegment::Index(_) => None,
+                })
+                .collect();
+            let (depth, list) = (keys.len(), keys.join("."));
+            if depth == op.path.len() {
+                if positions.skipped_below(&keys) {
+                    return Err(EditError::SkippedEntries {
+                        path: render(&op.path),
+                    });
+                }
+                return Ok(op);
+            }
+            if let Some(PathSegment::Index(i)) = op.path.get_mut(depth) {
+                *i = positions.file_index(&list, *i);
+            }
+            Ok(op)
+        })
+        .collect()
+}
+
+/// The errors of `after` that `before` does not have. Entry indices do not count: removing an
+/// entry moves the errors of the entries after it to other indices, which makes them no new ones.
+fn added_errors(before: &Loaded, after: &Loaded) -> Vec<Diagnostic> {
+    let key = |d: &Diagnostic| {
+        let mut path = String::with_capacity(d.path.len());
+        let mut in_index = false;
+        for c in d.path.chars() {
+            match c {
+                '[' => in_index = true,
+                ']' => in_index = false,
+                _ if !in_index => path.push(c),
+                _ => {}
+            }
+        }
+        (path, d.message.clone())
+    };
+    let mut old: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    for d in before.errors() {
+        *old.entry(key(d)).or_default() += 1;
+    }
+    after
+        .errors()
+        .filter(|d| match old.get_mut(&key(d)) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
 fn write_atomic(path: &Path, previous: &str, text: &str) -> Result<(), EditError> {
-    let io = |source| EditError::Io {
+    let io = |source| EditError::Write {
         path: path.display().to_string(),
         source,
     };
@@ -287,6 +439,10 @@ fn set(
                 if *i > array.len() {
                     return Err(format!("index {i} is beyond the {} entries", array.len()));
                 }
+                if rest.is_empty() && !value.is_object() {
+                    // Merging it would replace the entry's table, which cannot be written back.
+                    return Err(format!("entry {i} must be a table"));
+                }
                 if *i == array.len() {
                     array.push(Table::new());
                 }
@@ -303,6 +459,17 @@ fn set(
                     return Err(format!("index {i} is beyond the {} elements", array.len()));
                 }
                 if rest.is_empty() {
+                    // As in `[[…]]` lists: an entry of a list of tables stays a table, and a list of
+                    // plain values takes no table (an empty list takes either).
+                    if !array.is_empty() {
+                        let tables = array.iter().any(Value::is_inline_table);
+                        if tables && !value.is_object() {
+                            return Err(format!("entry {i} must be a table"));
+                        }
+                        if !tables && value.is_object() {
+                            return Err(format!("entry {i} must be a plain value, not a table"));
+                        }
+                    }
                     let v = to_value(value);
                     if *i == array.len() {
                         array.push(v);
@@ -311,7 +478,7 @@ fn set(
                     }
                     return Ok(());
                 }
-                // A key inside an element: `services = [{ name = "a", â€¦ }]`.
+                // A key inside an element: `services = [{ name = "a", … }]`.
                 if *i == array.len() {
                     array.push(Value::InlineTable(InlineTable::new()));
                 }
@@ -434,36 +601,39 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
 
 fn new_item(value: &serde_json::Value, depth: usize) -> Item {
     match value {
-        serde_json::Value::Object(map) if depth <= 2 => {
-            let mut t = Table::new();
-            for (k, v) in map {
-                if !v.is_null() {
-                    // Nested objects of a section become inline tables (`tls = { â€¦ }`).
-                    let item = if v.is_object() {
-                        Item::Value(to_value(v))
-                    } else {
-                        new_item(v, depth + 1)
-                    };
-                    t.insert(k, item);
-                }
-            }
-            Item::Table(t)
-        }
+        serde_json::Value::Object(map) if depth <= 2 => Item::Table(table_of(map, depth)),
         serde_json::Value::Array(values)
             if !values.is_empty()
                 && values.iter().all(serde_json::Value::is_object)
                 && depth <= 2 =>
         {
+            // Every entry is a `[[…]]` table, however deep the list itself is.
             let mut array = ArrayOfTables::new();
             for v in values {
-                if let Item::Table(t) = new_item(v, depth + 1) {
-                    array.push(t);
+                if let serde_json::Value::Object(map) = v {
+                    array.push(table_of(map, depth + 1));
                 }
             }
             Item::ArrayOfTables(array)
         }
         other => Item::Value(to_value(other)),
     }
+}
+
+/// A table of an object's values; nested objects become inline tables (`tls = { … }`).
+fn table_of(map: &serde_json::Map<String, serde_json::Value>, depth: usize) -> Table {
+    let mut t = Table::new();
+    for (k, v) in map {
+        if !v.is_null() {
+            let item = if v.is_object() {
+                Item::Value(to_value(v))
+            } else {
+                new_item(v, depth + 1)
+            };
+            t.insert(k, item);
+        }
+    }
+    t
 }
 
 fn to_value(value: &serde_json::Value) -> Value {
@@ -495,54 +665,73 @@ fn to_value(value: &serde_json::Value) -> Value {
     }
 }
 
+/// Removes the value at `path` below `item`. A key that is not there is already removed; a path
+/// that does not fit the document (a key inside a plain value, an index beyond a list or on
+/// something that is no list) is an error, so the removal is never skipped silently.
 fn remove(item: &mut Item, path: &[PathSegment]) -> Result<(), String> {
     let Some((first, rest)) = path.split_first() else {
-        return Ok(());
+        return Err("empty path".to_owned());
     };
-    if rest.is_empty() {
-        match first {
-            PathSegment::Key(k) => {
-                if let Some(t) = item.as_table_like_mut() {
-                    t.remove(k);
-                }
-            }
-            PathSegment::Index(i) => match item {
-                Item::ArrayOfTables(a) if *i < a.len() => {
-                    a.remove(*i);
-                }
-                Item::Value(Value::Array(a)) if *i < a.len() => {
-                    a.remove(*i);
-                }
-                _ => {}
-            },
-        }
-        return Ok(());
-    }
     match first {
-        PathSegment::Key(k) => match item.as_table_like_mut().and_then(|t| t.get_mut(k)) {
-            Some(child) => remove(child, rest),
-            // Already absent.
-            None => Ok(()),
-        },
-        PathSegment::Index(i) => match item {
-            Item::ArrayOfTables(a) => match a.get_mut(*i) {
-                Some(table) => {
-                    let mut wrapped = Item::Table(std::mem::take(table));
-                    let result = remove(&mut wrapped, rest);
-                    if let Item::Table(back) = wrapped {
-                        *table = back;
-                    }
-                    result
-                }
+        PathSegment::Key(k) => {
+            let table = item
+                .as_table_like_mut()
+                .ok_or_else(|| format!("`{k}` is inside a value that is not a table"))?;
+            if rest.is_empty() {
+                table.remove(k);
+                return Ok(());
+            }
+            match table.get_mut(k) {
+                Some(child) => remove(child, rest),
+                // Already absent, and so is everything below it.
                 None => Ok(()),
-            },
-            _ => Ok(()),
+            }
+        }
+        PathSegment::Index(i) => match item {
+            Item::ArrayOfTables(array) => {
+                let len = array.len();
+                if *i >= len {
+                    return Err(format!("index {i} is beyond the {len} entries"));
+                }
+                if rest.is_empty() {
+                    array.remove(*i);
+                    return Ok(());
+                }
+                let table = array.get_mut(*i).ok_or_else(|| format!("no entry {i}"))?;
+                let mut wrapped = Item::Table(std::mem::take(table));
+                let result = remove(&mut wrapped, rest);
+                if let Item::Table(back) = wrapped {
+                    *table = back;
+                }
+                result
+            }
+            Item::Value(Value::Array(array)) => {
+                let len = array.len();
+                if *i >= len {
+                    return Err(format!("index {i} is beyond the {len} elements"));
+                }
+                if rest.is_empty() {
+                    array.remove(*i);
+                    return Ok(());
+                }
+                // A key inside an element: `services = [{ name = "a", description = "…" }]`.
+                let slot = array.get_mut(*i).ok_or_else(|| format!("no element {i}"))?;
+                let mut wrapped = Item::Value(std::mem::replace(slot, Value::from(false)));
+                let result = remove(&mut wrapped, rest);
+                if let Item::Value(back) = wrapped {
+                    *slot = back;
+                }
+                result
+            }
+            _ => Err(format!("index {i} used on a value that is not a list")),
         },
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load::Severity;
     use serde_json::json;
 
     const BASE: &str = "# my launcher\nversion = 1\n\n[general]\n# keep this comment\nhotkey = \"Alt+Space\" # trailing\nautostart = true\n\n[[integrations.services]]\n# photos\nname = \"photos\"\nurl = \"https://photos.example.internal\"\n";
@@ -780,6 +969,50 @@ mod tests {
     }
 
     #[test]
+    fn built_in_lists_can_be_edited_by_index() {
+        let keywords = |text: &str| -> Vec<String> {
+            load_str(text)
+                .config
+                .web
+                .engines
+                .iter()
+                .map(|e| e.keyword.clone())
+                .collect()
+        };
+        // Add a seventh to the six built-in engines of an empty file.
+        let out = apply(
+            "# mine\n",
+            &ops(json!([{"path": ["web", "engines", 6], "value": {"keyword": "sp", "name": "Startpage", "url": "https://www.startpage.com/do/search?q={query}"}}])),
+        )
+        .unwrap();
+        assert_eq!(
+            keywords(&out),
+            ["g", "ddg", "gh", "yt", "wiki", "maps", "sp"],
+            "{out}"
+        );
+        assert!(out.contains("# mine"), "the comment stays: {out}");
+        // Edit one in place.
+        let out = apply("", &ops(json!([{"path": ["web", "engines", 4, "url"], "value": "https://en.wikipedia.org/w/index.php?search={query}"}]))).unwrap();
+        let l = load_str(&out);
+        assert!(l.diagnostics.is_empty(), "{out}\n{:?}", l.diagnostics);
+        assert_eq!(l.config.web.engines.len(), 6);
+        assert!(l.config.web.engines[4].url.starts_with("https://en."));
+        // Remove one.
+        let out = apply("", &ops(json!([{"path": ["web", "engines", 5]}]))).unwrap();
+        assert_eq!(keywords(&out), ["g", "ddg", "gh", "yt", "wiki"]);
+        // A list that is in the file is used as it is.
+        let own = "[[web.engines]]\nkeyword = \"ddg\"\nname = \"DuckDuckGo\"\nurl = \"https://duckduckgo.com/?q={query}\"\n";
+        let out = apply(
+            own,
+            &ops(json!([{"path": ["web", "engines", 0, "global"], "value": true}])),
+        )
+        .unwrap();
+        assert_eq!(keywords(&out), ["ddg"]);
+        // Lists without defaults (integrations) are not filled in.
+        assert!(apply("", &ops(json!([{"path": ["integrations", "services", 3, "url"], "value": "https://x.example.internal"}]))).is_err());
+    }
+
+    #[test]
     fn emptied_lists_stay_empty() {
         let text = "[[web.engines]]\nkeyword = \"g\"\nname = \"Google\"\nurl = \"https://www.google.com/search?q={query}\"\n";
         assert_eq!(load_str(text).config.web.engines.len(), 1);
@@ -799,5 +1032,254 @@ mod tests {
     #[test]
     fn invalid_current_file_is_reported() {
         assert!(matches!(apply("[general", &[]), Err(EditError::Parse(_))));
+    }
+
+    #[test]
+    fn keys_inside_inline_entries_are_removed() {
+        let text = "[integrations]\nservices = [{ name = \"a\", url = \"https://a.example.internal\", description = \"old\", health = { path = \"/x\" }, tls = { fingerprint_sha256 = \"AA\" } }, { name = \"b\", url = \"https://b.example.internal\", icon = \"b\" }] # mine\n";
+        let out = apply(
+            text,
+            &ops(json!([
+                {"path": ["integrations", "services", 0, "description"]},
+                {"path": ["integrations", "services", 0, "health", "path"]},
+                {"path": ["integrations", "services", 0, "tls"]},
+                {"path": ["integrations", "services", 1, "icon"]}
+            ])),
+        )
+        .unwrap();
+        let services = load_str(&out).config.integrations.services;
+        assert_eq!(services.len(), 2, "{out}");
+        assert_eq!(services[0].description, None, "{out}");
+        assert_eq!(services[0].health.path, None, "{out}");
+        assert!(services[0].tls.fingerprint_sha256.is_none(), "{out}");
+        assert_eq!(services[1].icon, None, "{out}");
+        assert!(out.contains("services = [{"), "stays inline: {out}");
+        assert!(out.contains("# mine"), "{out}");
+        assert!(out.contains("name = \"b\""), "{out}");
+    }
+
+    #[test]
+    fn removals_that_do_not_fit_the_file_are_errors() {
+        let text = "[general]\nhotkey = \"Alt+Space\"\n\n[integrations]\nservices = [{ name = \"a\", url = \"https://a.example.internal\" }]\n";
+        for (path, why) in [
+            (json!(["general", "hotkey", "key"]), "inside a value"),
+            (json!(["general", 0]), "not a list"),
+            (
+                json!(["integrations", "services", 3, "description"]),
+                "beyond",
+            ),
+            (json!(["integrations", "services", 1]), "beyond"),
+        ] {
+            let err = apply(text, &ops(json!([{ "path": path.clone() }]))).unwrap_err();
+            assert!(
+                matches!(&err, EditError::Path { message, .. } if message.contains(why)),
+                "{path}: {err:?}"
+            );
+            assert_eq!(err.code(), "path");
+        }
+        let toml =
+            "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\n";
+        let err = apply(
+            toml,
+            &ops(json!([{"path": ["integrations", "services", 2]}])),
+        )
+        .unwrap_err();
+        assert!(matches!(err, EditError::Path { .. }), "{err:?}");
+        // A key that is not there is already removed.
+        apply(
+            text,
+            &ops(json!([{"path": ["integrations", "services", 0, "description"]}])),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_entry_is_never_replaced_by_a_plain_value() {
+        let text =
+            "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\n";
+        let err = apply(
+            text,
+            &ops(json!([{"path": ["integrations", "services", 0], "value": "x"}])),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, EditError::Path { message, .. } if message.contains("must be a table")),
+            "{err:?}"
+        );
+        // The same for entries written inline; lists of texts still take texts.
+        let text =
+            "[integrations]\nservices = [{ name = \"a\", url = \"https://a.example.internal\" }]\n";
+        let err = apply(
+            text,
+            &ops(json!([{"path": ["integrations", "services", 0], "value": "x"}])),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, EditError::Path { message, .. } if message.contains("must be a table")),
+            "{err:?}"
+        );
+        let out = apply(
+            "[files]\nexclude = [\"a\", \"b\"]\n",
+            &ops(json!([{"path": ["files", "exclude", 1], "value": "c"}])),
+        )
+        .unwrap();
+        assert!(out.contains(r#"exclude = ["a", "c"]"#), "{out}");
+        let err = apply(
+            "[files]\nexclude = [\"a\"]\n",
+            &ops(json!([{"path": ["files", "exclude", 0], "value": {"x": 1}}])),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, EditError::Path { message, .. } if message.contains("plain value")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_save_without_effect_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scry.toml");
+        let text = "\u{feff}[appearance]\r\nwidth = 900\r\n";
+        std::fs::write(&path, text).unwrap();
+        for op in [
+            // Clearing a field the file does not set: its default stays in effect.
+            json!([{"path": ["search", "fallback"]}]),
+            json!([{"path": ["integrations", "services", 0, "description"]}]),
+            // The file has this value already.
+            json!([{"path": ["appearance", "width"], "value": 900}]),
+        ] {
+            let err = save(&path, &ops(op.clone())).unwrap_err();
+            assert!(matches!(err, EditError::Unchanged), "{op}: {err:?}");
+            assert_eq!(err.code(), "unchanged");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert!(
+            !dir.path().join("scry.toml.bak").exists(),
+            "nothing written"
+        );
+        // An effective change next to an ineffective one is saved.
+        let loaded = save(
+            &path,
+            &ops(json!([
+                {"path": ["search", "fallback"]},
+                {"path": ["appearance", "width"], "value": 1000}
+            ])),
+        )
+        .unwrap();
+        assert_eq!(loaded.config.appearance.width, 1000);
+    }
+
+    /// A file with a broken entry between two good ones: the window shows `a` and `c` as entries
+    /// 0 and 1.
+    const SKIPPED: &str = "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\n\n[[integrations.services]]\nname = \"b\"\nurl = \"ftp://b.example.internal\"\n\n[[integrations.services]]\nname = \"c\"\nurl = \"https://c.example.internal\"\n";
+
+    fn saved_with(text: &str, op: serde_json::Value) -> (Result<Loaded, EditError>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scry.toml");
+        std::fs::write(&path, text).unwrap();
+        let result = save(&path, &ops(op));
+        (result, std::fs::read_to_string(&path).unwrap())
+    }
+
+    #[test]
+    fn entries_are_edited_where_they_are_in_the_file() {
+        let loaded = load_str(SKIPPED);
+        let names: Vec<_> = loaded
+            .config
+            .integrations
+            .services
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "c"]);
+        assert_eq!(loaded.positions.file_index("integrations.services", 1), 2);
+        assert_eq!(
+            loaded.positions.file_index("integrations.services", 2),
+            3,
+            "appended after the file's last"
+        );
+        assert!(loaded.positions.has_skipped("integrations.services"));
+
+        // Entry 1 of the window is "c", the third entry of the file.
+        let (result, out) = saved_with(
+            SKIPPED,
+            json!([{"path": ["integrations", "services", 1, "description"], "value": "mine"}]),
+        );
+        result.unwrap();
+        let c = out.find("name = \"c\"").unwrap();
+        assert!(out[c..].contains("description = \"mine\""), "{out}");
+        assert!(!out[..c].contains("description"), "{out}");
+
+        // Removing it removes "c", not the broken "b" the window does not show.
+        let (result, out) = saved_with(SKIPPED, json!([{"path": ["integrations", "services", 1]}]));
+        result.unwrap();
+        assert!(
+            out.contains("name = \"b\"") && !out.contains("name = \"c\""),
+            "{out}"
+        );
+
+        // A new entry goes after the broken one.
+        let (result, out) = saved_with(
+            SKIPPED,
+            json!([{"path": ["integrations", "services", 2], "value": {"name": "d", "url": "https://d.example.internal"}}]),
+        );
+        result.unwrap();
+        assert!(
+            out.ends_with("name = \"d\"\nurl = \"https://d.example.internal\"\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn hidden_entries_are_never_dropped_with_their_list() {
+        for op in [
+            json!([{"path": ["integrations", "services"]}]),
+            json!([{"path": ["integrations", "services"], "value": [{"name": "x", "url": "https://x.example.internal"}]}]),
+            json!([{"path": ["integrations"]}]),
+        ] {
+            let (result, out) = saved_with(SKIPPED, op.clone());
+            let err = result.unwrap_err();
+            assert!(
+                matches!(err, EditError::SkippedEntries { .. }),
+                "{op}: {err:?}"
+            );
+            assert_eq!(err.code(), "skipped-entries");
+            assert_eq!(out, SKIPPED, "nothing written");
+        }
+        // Without hidden entries the whole list may go.
+        let text =
+            "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\n";
+        let (result, out) = saved_with(text, json!([{"path": ["integrations", "services"]}]));
+        result.unwrap();
+        assert!(!out.contains("services"), "{out}");
+    }
+
+    #[test]
+    fn errors_that_only_move_to_another_index_are_not_new() {
+        // Removing "a" moves the error of the broken "b" from index 1 to index 0.
+        let (result, out) = saved_with(SKIPPED, json!([{"path": ["integrations", "services", 0]}]));
+        result.unwrap();
+        assert!(!out.contains("name = \"a\""), "{out}");
+        // A second broken entry with the same problem is new, though.
+        let (result, _) = saved_with(
+            SKIPPED,
+            json!([{"path": ["integrations", "services", 2], "value": {"name": "d", "url": "ftp://d.example.internal"}}]),
+        );
+        assert!(matches!(result, Err(EditError::Invalid(_))), "{result:?}");
+    }
+
+    #[test]
+    fn read_and_write_failures_say_which() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be: reading fails (not with "not found"), writing too.
+        let path = dir.path().join("scry.toml");
+        std::fs::create_dir_all(&path).unwrap();
+        let err = read(&path).unwrap_err();
+        assert!(matches!(err, EditError::Read { .. }), "{err:?}");
+        assert_eq!(err.code(), "io");
+        assert!(err.to_string().starts_with("cannot read "), "{err}");
+        let err = write_atomic(&path, "", "version = 1\n").unwrap_err();
+        assert!(matches!(err, EditError::Write { .. }), "{err:?}");
+        assert!(err.to_string().starts_with("cannot write "), "{err}");
     }
 }

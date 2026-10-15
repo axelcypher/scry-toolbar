@@ -3,9 +3,10 @@
 //!
 //! Sources with a background index (Obsidian notes, the application list) are expensive to
 //! start, so they are kept across reloads and only rebuilt when their own settings or the
-//! language change; a theme change does not re-index a vault.
+//! language change; a theme change does not re-index a vault. Reloading on request (`>reload`,
+//! the tray) rebuilds them as well: new vaults and programs are found then.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -39,6 +40,16 @@ impl<K: PartialEq, V: Clone> Cached<K, V> {
             }
         }
     }
+
+    /// Forgets the value: the next [`Cached::get`] builds it again.
+    pub fn clear(&mut self) {
+        self.slot = None;
+    }
+
+    /// The value built last, if any.
+    pub fn current(&self) -> Option<&V> {
+        self.slot.as_ref().map(|(_, v)| v)
+    }
 }
 
 impl<K: PartialEq, V: Clone> Default for Cached<K, V> {
@@ -54,6 +65,100 @@ pub struct LocalSources {
     apps: Cached<(scry_config::Apps, bool), Arc<AppsProvider>>,
     /// The connection to Everything (its reply thread) outlives reloads.
     everything: Option<Arc<EverythingIndex>>,
+}
+
+impl LocalSources {
+    /// Drops the indexes, so the next reload reads vaults and programs again (the connection to
+    /// Everything stays).
+    pub fn forget(&mut self) {
+        self.obsidian.clear();
+        self.apps.clear();
+    }
+
+    /// The running indexes (for [`status`], which then works without the lock).
+    pub fn indexes(&self) -> (Option<Arc<ObsidianProvider>>, Option<Arc<AppsProvider>>) {
+        (
+            self.obsidian.current().cloned(),
+            self.apps.current().cloned(),
+        )
+    }
+}
+
+/// What the local sources found, for the "local sources" page of the settings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LocalStatus {
+    pub everything: EverythingStatus,
+    pub obsidian: ObsidianStatus,
+    pub apps: AppsStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct EverythingStatus {
+    pub running: bool,
+    /// The Everything.exe Scry would start, if one was found.
+    pub program: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ObsidianStatus {
+    /// The vaults are still being read for the first time.
+    pub indexing: bool,
+    pub vaults: Vec<VaultStatus>,
+    /// Vault folders that cannot be reached (tried again every minute).
+    pub unreachable: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct VaultStatus {
+    pub name: String,
+    pub path: String,
+    pub notes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AppsStatus {
+    /// The list is still being read for the first time.
+    pub reading: bool,
+    pub count: usize,
+}
+
+/// The status of the local sources; `running` says whether Everything answers.
+pub fn status(
+    obsidian: Option<&ObsidianProvider>,
+    apps: Option<&AppsProvider>,
+    running: bool,
+    everything: Option<&Path>,
+) -> LocalStatus {
+    let apps_count = apps.and_then(AppsProvider::count);
+    LocalStatus {
+        everything: EverythingStatus {
+            running,
+            program: everything.map(|p| p.display().to_string()),
+        },
+        obsidian: ObsidianStatus {
+            indexing: obsidian.is_some_and(|o| !o.is_ready()),
+            vaults: obsidian
+                .map(ObsidianProvider::vaults)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, path, notes)| VaultStatus {
+                    name,
+                    path: path.display().to_string(),
+                    notes,
+                })
+                .collect(),
+            unreachable: obsidian
+                .map(ObsidianProvider::missing)
+                .unwrap_or_default()
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect(),
+        },
+        apps: AppsStatus {
+            reading: apps.is_some() && apps_count.is_none(),
+            count: apps_count.unwrap_or(0),
+        },
+    }
 }
 
 impl std::fmt::Debug for LocalSources {
@@ -89,6 +194,7 @@ pub fn local_providers(
         AppsProvider::start(Arc::new(scry_local::WinApps), &config.apps, german)
     });
     out.push(apps);
+    scry_win::everything::set_instance(config.files.instance.as_deref());
     let everything = cache
         .everything
         .get_or_insert_with(|| Arc::new(EverythingIndex::new()))
@@ -115,6 +221,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_of_the_local_sources() {
+        let vault = scry_local::obsidian::VaultIndex {
+            name: "Notes".into(),
+            path: PathBuf::from(r"C:\Notes"),
+            notes: vec![],
+        };
+        let obsidian = ObsidianProvider::from_index(vec![vault], true, true);
+        let apps = AppsProvider::with_apps(vec![], &scry_config::Apps::default(), true);
+        let s = status(
+            Some(&obsidian),
+            Some(&apps),
+            false,
+            Some(Path::new(r"C:\Everything\Everything.exe")),
+        );
+        assert!(!s.everything.running);
+        assert_eq!(
+            s.everything.program.as_deref(),
+            Some(r"C:\Everything\Everything.exe")
+        );
+        assert!(!s.obsidian.indexing);
+        assert_eq!(s.obsidian.vaults[0].name, "Notes");
+        assert_eq!(s.obsidian.vaults[0].notes, 0);
+        assert!(s.obsidian.unreachable.is_empty());
+        assert_eq!((s.apps.reading, s.apps.count), (false, 0));
+        let none = status(None, None, true, None);
+        assert!(none.everything.running && none.obsidian.vaults.is_empty() && !none.apps.reading);
+    }
+
+    #[test]
     fn cached_values_survive_unrelated_changes() {
         let mut c: Cached<u32, Arc<String>> = Cached::new();
         let mut built = 0;
@@ -133,5 +268,13 @@ mod tests {
         });
         assert_eq!(*fresh, "c");
         assert_eq!(built, 2);
+        // Forgotten values are built again, even for the same key.
+        c.clear();
+        let again = c.get(2, || {
+            built += 1;
+            Arc::new("d".into())
+        });
+        assert_eq!(*again, "d");
+        assert_eq!(built, 3);
     }
 }

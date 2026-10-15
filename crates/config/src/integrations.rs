@@ -19,7 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::duration::Dur;
-use crate::load::{LoadContext, Seg, Severity};
+use crate::load::{Effect, LoadContext, Seg, Severity, Text};
 use crate::types::Tls;
 use crate::validate;
 
@@ -93,15 +93,25 @@ impl<'c, 'a> EntryCheck<'c, 'a> {
 
     /// The entry cannot work as written; it is skipped.
     pub fn error(&mut self, key: &'static str, message: impl Into<String>) {
-        let p = self.path(key);
-        self.ctx.push(Severity::Error, &p, message);
-        self.failed = true;
+        self.error_text(key, Text::from(message.into()));
     }
 
     /// Something is odd but the entry still works.
     pub fn warn(&mut self, key: &'static str, message: impl Into<String>) {
+        self.warn_text(key, Text::from(message.into()));
+    }
+
+    /// [`EntryCheck::error`] with a coded message.
+    pub(crate) fn error_text(&mut self, key: &'static str, text: Text) {
         let p = self.path(key);
-        self.ctx.push(Severity::Warning, &p, message);
+        self.ctx.push(Severity::Error, &p, text);
+        self.failed = true;
+    }
+
+    /// [`EntryCheck::warn`] with a coded message.
+    pub(crate) fn warn_text(&mut self, key: &'static str, text: Text) {
+        let p = self.path(key);
+        self.ctx.push(Severity::Warning, &p, text);
     }
 }
 
@@ -131,11 +141,7 @@ pub(crate) fn check_entry<T: Integration + Validate>(
     if check.failed {
         let name = entry.common().name.to_owned();
         let (kind, i) = (check.kind, check.owned_kind_index);
-        let last = check.ctx.diagnostics.len().saturating_sub(1);
-        if let Some(d) = check.ctx.diagnostics.get_mut(last) {
-            d.message
-                .push_str(&format!("; the entry \"{name}\" is skipped"));
-        }
+        check.ctx.effect_on_last(Effect::EntrySkipped(&name));
         tracing::debug!(kind, index = i, "integration entry skipped");
         return false;
     }

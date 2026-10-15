@@ -20,6 +20,26 @@ pub const ENTRIES: [(&str, &str, &str); 4] = [
     ("quit", "Beenden", "Quit"),
 ];
 
+/// What a menu entry does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuAction {
+    Show,
+    /// A command that only hands work to the main thread (opening a window, quitting).
+    Run(AppCommand),
+    /// A command that waits for files, the registry or the hotkey thread.
+    RunInBackground(AppCommand),
+}
+
+pub fn menu_action(id: &str) -> Option<MenuAction> {
+    Some(match id {
+        "open" => MenuAction::Show,
+        "settings" => MenuAction::Run(AppCommand::Settings(None)),
+        "reload" => MenuAction::RunInBackground(AppCommand::Reload),
+        "quit" => MenuAction::Run(AppCommand::Quit),
+        _ => return None,
+    })
+}
+
 /// The label of a menu entry in `language`.
 pub fn label(id: &str, language: &str) -> Option<&'static str> {
     ENTRIES
@@ -59,20 +79,24 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Scry")
         .menu(&menu(app, language)?)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            let cmd = match event.id().as_ref() {
-                "open" => {
-                    show(app);
-                    return;
+        .on_menu_event(|app, event| match menu_action(event.id().as_ref()) {
+            Some(MenuAction::Show) => show(app),
+            Some(MenuAction::Run(cmd)) => {
+                if let Err(e) = run_app_command(app, cmd) {
+                    tracing::error!(error = %e, "tray command failed");
                 }
-                "settings" => AppCommand::Settings(None),
-                "reload" => AppCommand::Reload,
-                "quit" => AppCommand::Quit,
-                _ => return,
-            };
-            if let Err(e) = run_app_command(app, cmd) {
-                tracing::error!(error = %e, "tray command failed");
             }
+            Some(MenuAction::RunInBackground(cmd)) => {
+                // Menu events arrive on the main thread; files, registry and hotkey registration
+                // must not freeze the windows meanwhile.
+                let handle = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(e) = run_app_command(&handle, cmd) {
+                        tracing::error!(error = %e, "tray command failed");
+                    }
+                });
+            }
+            None => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -128,5 +152,17 @@ mod tests {
         for (id, de, en) in ENTRIES {
             assert!(!de.is_empty() && !en.is_empty(), "{id}");
         }
+    }
+
+    #[test]
+    fn every_entry_has_an_action_and_reloading_leaves_the_main_thread() {
+        for (id, _, _) in ENTRIES {
+            assert!(menu_action(id).is_some(), "{id}");
+        }
+        assert_eq!(
+            menu_action("reload"),
+            Some(MenuAction::RunInBackground(AppCommand::Reload))
+        );
+        assert_eq!(menu_action("nope"), None);
     }
 }

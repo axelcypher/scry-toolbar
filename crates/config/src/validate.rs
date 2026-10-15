@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::duration::Dur;
 use crate::integrations::CommonFieldsMut;
-use crate::load::{LoadContext, Seg, Severity};
+use crate::load::{Effect, LoadContext, Seg, Severity, Text};
 use crate::model::{Config, ConfirmPolicy, VaultAuthMethod};
 use crate::secret_ref::SecretRef;
 use crate::types::Tls;
@@ -39,7 +39,8 @@ fn general(config: &mut Config, ctx: &mut LoadContext<'_>) {
     if let Err(msg) = check_log_filter(&config.general.log_level) {
         ctx.warn(
             &["general", "log_level"],
-            format!("{msg}; \"info\" is used"),
+            Text::coded("invalid-log-level", format!("{msg}; \"info\" is used"))
+                .arg("value", &config.general.log_level),
         );
         config.general.log_level = "info".to_owned();
     }
@@ -82,7 +83,10 @@ fn appearance(config: &mut Config, ctx: &mut LoadContext<'_>) {
         20,
     );
     if !a.font_scale.is_finite() {
-        ctx.warn(&["appearance", "font_scale"], "not a number; 1.0 is used");
+        ctx.warn(
+            &["appearance", "font_scale"],
+            Text::coded("not-a-number", "not a number; 1.0 is used").arg("used", "1.0"),
+        );
         a.font_scale = 1.0;
     }
     clamp_f32(
@@ -123,7 +127,11 @@ fn search(config: &mut Config, ctx: &mut LoadContext<'_>) {
     {
         ctx.warn(
             &["search", "fallback"],
-            format!("{msg}; the fallback is disabled"),
+            Text::coded(
+                "invalid-fallback",
+                format!("{msg}; the fallback is disabled"),
+            )
+            .arg("keyword", &s.fallback),
         );
         s.fallback.clear();
     }
@@ -134,7 +142,10 @@ fn actions(config: &mut Config, ctx: &mut LoadContext<'_>) {
     if a.confirm == ConfirmPolicy::Never {
         ctx.warn(
             &["actions", "confirm"],
-            "\"never\" runs stop, reboot and delete actions without asking",
+            Text::coded(
+                "confirm-never",
+                "\"never\" runs stop, reboot and delete actions without asking",
+            ),
         );
     }
     clamp_dur(
@@ -150,14 +161,21 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
     let Some(v) = config.vault.as_mut() else {
         return;
     };
-    let mut disable = false;
+    // The first error that switches Vault off; the effect is named there.
+    let mut disabled_by: Option<usize> = None;
+    let mut disable = |ctx: &mut LoadContext<'_>| {
+        disabled_by.get_or_insert(ctx.diagnostics.len().saturating_sub(1));
+    };
     let host = v.url.as_url().host_str().unwrap_or_default().to_owned();
     if v.url.as_url().scheme() == "http"
         && !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
     {
         ctx.warn(
             &["vault", "url"],
-            "http:// sends the Vault token unencrypted over the network; use https://",
+            Text::coded(
+                "vault-plain-http",
+                "http:// sends the Vault token unencrypted over the network; use https://",
+            ),
         );
     }
     match v.auth {
@@ -165,38 +183,56 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
             None => {
                 ctx.error(
                     &["vault", "token"],
-                    "auth = \"token\" needs `token`, e.g. \"credman:scry/vault\"",
+                    Text::coded(
+                        "vault-token-missing",
+                        "auth = \"token\" needs `token`, e.g. \"credman:scry/vault\"",
+                    ),
                 );
-                disable = true;
+                disable(ctx);
             }
             Some(SecretRef::Vault { .. }) => {
                 ctx.error(
                     &["vault", "token"],
-                    "the Vault token cannot itself come from Vault",
+                    Text::coded(
+                        "vault-token-from-vault",
+                        "the Vault token cannot itself come from Vault",
+                    ),
                 );
-                disable = true;
+                disable(ctx);
             }
             Some(_) => {}
         },
         VaultAuthMethod::Approle => {
             if v.role_id.as_deref().is_none_or(|r| r.trim().is_empty()) {
-                ctx.error(&["vault", "role_id"], "auth = \"approle\" needs `role_id`");
-                disable = true;
+                ctx.error(
+                    &["vault", "role_id"],
+                    Text::coded(
+                        "approle-role-id-missing",
+                        "auth = \"approle\" needs `role_id`",
+                    ),
+                );
+                disable(ctx);
             }
             match &v.secret_id {
                 None => {
                     ctx.error(
                         &["vault", "secret_id"],
-                        "auth = \"approle\" needs `secret_id`",
+                        Text::coded(
+                            "approle-secret-id-missing",
+                            "auth = \"approle\" needs `secret_id`",
+                        ),
                     );
-                    disable = true;
+                    disable(ctx);
                 }
                 Some(SecretRef::Vault { .. }) => {
                     ctx.error(
                         &["vault", "secret_id"],
-                        "the AppRole secret id cannot itself come from Vault",
+                        Text::coded(
+                            "approle-secret-id-from-vault",
+                            "the AppRole secret id cannot itself come from Vault",
+                        ),
                     );
-                    disable = true;
+                    disable(ctx);
                 }
                 Some(_) => {}
             }
@@ -216,13 +252,14 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
         Dur::secs(1),
         Dur::secs(60),
     );
+    let errors_before_tls = ctx.diagnostics.len();
     if !tls(ctx, &[Seg::Key("vault"), Seg::Key("tls")], &v.tls) {
-        disable = true;
+        // `tls` reports the unusable value first.
+        disabled_by.get_or_insert(errors_before_tls);
     }
-    if disable {
-        let last = ctx.diagnostics.len().saturating_sub(1);
-        if let Some(d) = ctx.diagnostics.get_mut(last) {
-            d.message.push_str("; Vault is disabled");
+    if let Some(index) = disabled_by {
+        if let Some(d) = ctx.diagnostics.get_mut(index) {
+            d.add_effect(Effect::VaultDisabled);
         }
         config.vault = None;
     }
@@ -230,51 +267,48 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
 
 /// Web search engines and Obsidian vaults.
 fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    const ENGINES: &str = "web.engines";
     let mut seen: Vec<String> = Vec::new();
-    let mut keep = Vec::with_capacity(config.web.engines.len());
-    for (i, e) in std::mem::take(&mut config.web.engines)
-        .into_iter()
-        .enumerate()
-    {
+    let loaded = config.web.engines.len();
+    let mut keep = Vec::with_capacity(loaded);
+    for e in std::mem::take(&mut config.web.engines) {
+        // The engine's place in the file: entries left out while loading come before it. A
+        // skipped engine is recorded as well, so the settings window keeps editing the right
+        // entry of the file (see `EntryPositions`).
+        let at = ctx.positions.file_index(ENGINES, keep.len());
         let path = |key: &'static str| {
             vec![
                 Seg::Key("web"),
                 Seg::Key("engines"),
-                Seg::Index(i),
+                Seg::Index(at),
                 Seg::Key(key),
             ]
         };
         let keyword = e.keyword.trim().to_lowercase();
-        if let Err(msg) = check_keyword(&keyword) {
-            ctx.push(
-                Severity::Error,
-                &path("keyword"),
-                format!("{msg}; the engine is skipped"),
-            );
-            continue;
-        }
-        if seen.contains(&keyword) {
-            ctx.push(
-                Severity::Error,
-                &path("keyword"),
+        let problem = match check_keyword(&keyword) {
+            Err(msg) => Some(("keyword", format!("{msg}; the engine is skipped"))),
+            Ok(()) if seen.contains(&keyword) => Some((
+                "keyword",
                 format!("another engine already uses \"{keyword}\"; this one is skipped"),
-            );
-            continue;
-        }
-        if let Err(msg) = crate::local::check_engine_url(&e.url) {
-            ctx.push(
-                Severity::Error,
-                &path("url"),
-                format!("{msg}; the engine is skipped"),
-            );
+            )),
+            Ok(()) => crate::local::check_engine_url(&e.url)
+                .err()
+                .map(|msg| ("url", format!("{msg}; the engine is skipped"))),
+        };
+        if let Some((key, message)) = problem {
+            ctx.push(Severity::Error, &path(key), message);
+            ctx.positions.skip(ENGINES, keep.len(), loaded);
             continue;
         }
         seen.push(keyword.clone());
         keep.push(crate::local::WebEngine { keyword, ..e });
     }
     config.web.engines = keep;
+    // Only the form of the path is checked: looking at the folder can take about 20 seconds for a
+    // share that is offline, and loading runs at start-up. The indexer checks the folder in the
+    // background, tries it again later and tells in the search when it cannot be reached.
     for (i, vault) in config.obsidian.vaults.iter().enumerate() {
-        if !vault.path.is_dir() {
+        if !vault.path.is_absolute() {
             ctx.push(
                 Severity::Warning,
                 &[
@@ -283,10 +317,14 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
                     Seg::Index(i),
                     Seg::Key("path"),
                 ],
-                format!(
-                    "{} is not a folder; the vault is ignored",
-                    vault.path.display()
-                ),
+                Text::coded(
+                    "vault-path-relative",
+                    format!(
+                        "{} is not a full path (like C:\\Notes or \\\\server\\share\\Notes); the vault is not found",
+                        vault.path.display()
+                    ),
+                )
+                .arg("path", vault.path.display()),
             );
         }
     }
@@ -300,7 +338,11 @@ fn providers(config: &mut Config, ctx: &mut LoadContext<'_>) {
             ctx.push(
                 Severity::Error,
                 &[Seg::Key("providers"), Seg::Key(id), Seg::Key("keyword")],
-                format!("{msg}; the provider keeps its default keyword"),
+                Text::coded(
+                    "invalid-provider-keyword",
+                    format!("{msg}; the provider keeps its default keyword"),
+                )
+                .arg("keyword", k),
             );
             p.keyword = None;
         }
@@ -320,14 +362,19 @@ fn providers(config: &mut Config, ctx: &mut LoadContext<'_>) {
 
 /// Reports keywords used by more than one provider or integration instance.
 fn keywords(config: &Config, ctx: &mut LoadContext<'_>) {
-    let mut seen: HashMap<String, String> = HashMap::new();
-    let mut entries: Vec<(String, Vec<Seg<'_>>, String)> = Vec::new();
+    /// Who uses a keyword first: a provider (by id) or an integration entry (type and name).
+    enum Owner {
+        Provider(String),
+        Entry(&'static str, String),
+    }
+    let mut seen: HashMap<String, Owner> = HashMap::new();
+    let mut entries: Vec<(String, Vec<Seg<'_>>, Owner)> = Vec::new();
     for (id, p) in &config.providers {
         if let Some(k) = &p.keyword {
             entries.push((
                 k.to_lowercase(),
                 vec![Seg::Key("providers"), Seg::Key(id), Seg::Key("keyword")],
-                format!("provider `{id}`"),
+                Owner::Provider(id.clone()),
             ));
         }
     }
@@ -341,19 +388,32 @@ fn keywords(config: &Config, ctx: &mut LoadContext<'_>) {
                     Seg::Index(i),
                     Seg::Key("keyword"),
                 ],
-                format!("{kind} \"{}\"", c.name),
+                Owner::Entry(kind, c.name.to_owned()),
             ));
         }
     }
     for (keyword, path, owner) in entries {
         if let Some(first) = seen.get(&keyword) {
-            ctx.push(
-                Severity::Warning,
-                &path,
-                format!(
-                    "keyword \"{keyword}\" is also used by {first}; both take part in its searches"
-                ),
-            );
+            let text = match first {
+                Owner::Provider(id) => Text::coded(
+                    "keyword-shared-provider",
+                    format!(
+                        "keyword \"{keyword}\" is also used by provider `{id}`; both take part \
+                         in its searches"
+                    ),
+                )
+                .arg("id", id),
+                Owner::Entry(kind, name) => Text::coded(
+                    "keyword-shared-entry",
+                    format!(
+                        "keyword \"{keyword}\" is also used by {kind} \"{name}\"; both take part \
+                         in its searches"
+                    ),
+                )
+                .arg("kind", kind)
+                .arg("name", name),
+            };
+            ctx.push(Severity::Warning, &path, text.arg("keyword", &keyword));
         } else {
             seen.insert(keyword, owner);
         }
@@ -385,7 +445,7 @@ pub(crate) fn integration_common(
         ctx.push(
             Severity::Error,
             &with("name"),
-            format!("{msg}; the entry is skipped"),
+            Text::coded("invalid-name", format!("{msg}; the entry is skipped")).arg("name", name),
         );
         return false;
     }
@@ -394,7 +454,12 @@ pub(crate) fn integration_common(
         ctx.push(
             Severity::Error,
             &with("name"),
-            format!("another {kind} entry is already called \"{name}\"; this one is skipped"),
+            Text::coded(
+                "duplicate-name",
+                format!("another {kind} entry is already called \"{name}\"; this one is skipped"),
+            )
+            .arg("kind", kind)
+            .arg("name", name),
         );
         return false;
     }
@@ -406,7 +471,11 @@ pub(crate) fn integration_common(
         ctx.push(
             Severity::Warning,
             &with("keyword"),
-            format!("{msg}; the type's keyword is used"),
+            Text::coded(
+                "invalid-entry-keyword",
+                format!("{msg}; the type's keyword is used"),
+            )
+            .arg("keyword", k),
         );
         *common.keyword = None;
     }
@@ -416,7 +485,10 @@ pub(crate) fn integration_common(
         ctx.push(
             Severity::Warning,
             &with("poll_interval"),
-            "must be between 10s and 1d; the type's default is used",
+            Text::coded(
+                "poll-interval-range",
+                "must be between 10s and 1d; the type's default is used",
+            ),
         );
         *common.poll_interval = None;
     }
@@ -426,7 +498,10 @@ pub(crate) fn integration_common(
         ctx.push(
             Severity::Warning,
             &with("timeout"),
-            "must be between 1s and 120s; the type's default is used",
+            Text::coded(
+                "entry-timeout-range",
+                "must be between 1s and 120s; the type's default is used",
+            ),
         );
         *common.timeout = None;
     }
@@ -434,11 +509,11 @@ pub(crate) fn integration_common(
 
     let mut tls_path = base.to_vec();
     tls_path.push(Seg::Key("tls"));
+    let reported = ctx.diagnostics.len();
     if !tls(ctx, &tls_path, common.tls) {
-        let last = ctx.diagnostics.len().saturating_sub(1);
-        if let Some(d) = ctx.diagnostics.get_mut(last) {
-            d.message
-                .push_str(&format!("; the entry \"{name}\" is skipped"));
+        // `tls` reports the unusable value first.
+        if let Some(d) = ctx.diagnostics.get_mut(reported) {
+            d.add_effect(Effect::EntrySkipped(&name));
         }
         return false;
     }
@@ -454,7 +529,11 @@ fn tls(ctx: &mut LoadContext<'_>, path: &[Seg<'_>], tls: &Tls) -> bool {
     };
     let mut ok = true;
     if let Some(Err(msg)) = tls.fingerprint_bytes() {
-        ctx.push(Severity::Error, &with("fingerprint_sha256"), msg);
+        ctx.push(
+            Severity::Error,
+            &with("fingerprint_sha256"),
+            Text::coded("invalid-fingerprint", msg),
+        );
         ok = false;
     }
     if let Some(ca) = &tls.ca_file
@@ -463,17 +542,25 @@ fn tls(ctx: &mut LoadContext<'_>, path: &[Seg<'_>], tls: &Tls) -> bool {
         ctx.push(
             Severity::Warning,
             &with("ca_file"),
-            format!(
-                "{} does not exist; only the Windows certificate store is trusted",
-                ca.display()
-            ),
+            Text::coded(
+                "ca-file-missing",
+                format!(
+                    "{} does not exist; only the Windows certificate store is trusted",
+                    ca.display()
+                ),
+            )
+            .arg("file", ca.display()),
         );
     }
     if tls.insecure_skip_verify {
         ctx.push(
             Severity::Warning,
             &with("insecure_skip_verify"),
-            "certificate checks are off: anyone in the network path can read the credentials; prefer fingerprint_sha256",
+            Text::coded(
+                "tls-insecure",
+                "certificate checks are off: anyone in the network path can read the \
+                 credentials; prefer fingerprint_sha256",
+            ),
         );
     }
     ok
@@ -547,7 +634,14 @@ fn clamp_path<T: PartialOrd + Copy + std::fmt::Display>(
     ctx.push(
         Severity::Warning,
         path,
-        format!("{} is outside {lo}–{hi}; {fixed} is used", *v),
+        Text::coded(
+            "out-of-range",
+            format!("{} is outside {lo}–{hi}; {fixed} is used", *v),
+        )
+        .arg("value", *v)
+        .arg("min", lo)
+        .arg("max", hi)
+        .arg("used", fixed),
     );
     *v = fixed;
 }
@@ -630,20 +724,63 @@ mod tests {
     }
 
     #[test]
-    fn missing_vault_folders_are_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let text = format!(
-            "[[obsidian.vaults]]\npath = '{}'\n[[obsidian.vaults]]\npath = 'C:/does/not/exist'\nname = \"Gone\"\n",
-            dir.path().display()
+    fn a_mistake_costs_only_its_key_or_entry() {
+        // An engine without a name is skipped; the user's other engine stays (not the defaults).
+        let l = load_str(
+            "[[web.engines]]\nkeyword = \"ddg\"\nname = \"DuckDuckGo\"\nurl = \"https://duckduckgo.com/?q={query}\"\n\
+             [[web.engines]]\nkeyword = \"x\"\nurl = \"https://example.internal/?q={query}\"\n",
         );
-        let l = load_str(&text);
+        let kept: Vec<_> = l
+            .config
+            .web
+            .engines
+            .iter()
+            .map(|e| e.keyword.as_str())
+            .collect();
+        assert_eq!(kept, ["ddg"], "{:#?}", l.diagnostics);
+        assert_eq!(l.diagnostics[0].path, "web.engines[1]");
+        assert_eq!(l.diagnostics[0].severity, Severity::Error);
+        // A typo keeps the exclusions and the other keys.
+        let l =
+            load_str("[files]\nexclude = ['C:\\Privat']\npreview = false\npreview_text = false\n");
         assert_eq!(
-            l.config.obsidian.vaults.len(),
-            2,
-            "kept; the provider skips it"
+            l.config.files.exclude,
+            [r"C:\Privat"],
+            "{:#?}",
+            l.diagnostics
         );
+        assert!(!l.config.files.preview_text);
+        assert_eq!(l.diagnostics[0].path, "files.preview");
+        assert_eq!(l.diagnostics[0].severity, Severity::Warning);
+        // A wrong type drops only that key.
+        let l = load_str("[obsidian]\nfull_text = \"yes\"\nexclude_folders = [\"Privat\"]\n");
+        assert_eq!(l.config.obsidian.exclude_folders, ["Privat"]);
+        assert!(
+            l.config.obsidian.full_text,
+            "the default for the broken key"
+        );
+        assert_eq!(l.diagnostics[0].path, "obsidian.full_text");
+        // A section that is no table at all falls back to its defaults.
+        let l = load_str("files = 3\n");
+        assert!(l.config.files.preview_text);
+        assert!(
+            l.diagnostics[0].message.contains("defaults"),
+            "{:?}",
+            l.diagnostics
+        );
+    }
+
+    #[test]
+    fn vault_paths_are_checked_without_touching_the_disk() {
+        // A missing folder is no mistake of the file (a share may be offline); the indexer looks
+        // for it in the background. A relative path is.
+        let text = "[[obsidian.vaults]]\npath = 'C:/does/not/exist'\nname = \"Gone\"\n\
+                    [[obsidian.vaults]]\npath = '\\\\192.0.2.1\\vault'\n\
+                    [[obsidian.vaults]]\npath = 'Notes'\n";
+        let l = load_str(text);
+        assert_eq!(l.config.obsidian.vaults.len(), 3, "kept");
         assert_eq!(l.diagnostics.len(), 1, "{:#?}", l.diagnostics);
-        assert_eq!(l.diagnostics[0].path, "obsidian.vaults[1].path");
+        assert_eq!(l.diagnostics[0].path, "obsidian.vaults[2].path");
         assert_eq!(l.diagnostics[0].severity, Severity::Warning);
     }
 
@@ -775,6 +912,58 @@ mod tests {
     fn never_confirm_warns() {
         let l = load_str("[actions]\nconfirm = \"never\"\n");
         assert_eq!(l.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn repairs_have_codes_and_values() {
+        let l = load_str("[appearance]\nwidth = 100\n");
+        let d = &l.diagnostics[0];
+        assert_eq!(d.code, Some("out-of-range"));
+        let args: Vec<_> = d.args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        assert_eq!(
+            args,
+            [
+                ("max", "1600"),
+                ("min", "480"),
+                ("used", "480"),
+                ("value", "100")
+            ]
+        );
+
+        // The error that switches Vault off names it, not a warning reported after it.
+        let l = load_str(
+            "[vault]\nurl = \"https://v.example.internal\"\ntimeout = \"5m\"\n[vault.tls]\ninsecure_skip_verify = true\n",
+        );
+        let codes: Vec<_> = l.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(
+            codes,
+            [
+                Some("vault-token-missing"),
+                Some("out-of-range"),
+                Some("tls-insecure")
+            ]
+        );
+        assert_eq!(l.diagnostics[0].effects, ["vault-disabled"]);
+        assert!(l.diagnostics[1].effects.is_empty());
+
+        let l = load_str(
+            "[providers.files]\nkeyword = \"x\"\n[providers.calc]\nkeyword = \"X\"\n[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\nkeyword = \"x\"\n",
+        );
+        let shared: Vec<_> = l
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == Some("keyword-shared-provider"))
+            .collect();
+        assert_eq!(shared.len(), 2, "{:#?}", l.diagnostics);
+        assert_eq!(shared[0].args["id"], "files");
+        assert_eq!(shared[0].args["keyword"], "x");
+
+        let l = load_str(
+            "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\ntls = { fingerprint_sha256 = \"abc\", insecure_skip_verify = true }\n",
+        );
+        assert_eq!(l.diagnostics[0].code, Some("invalid-fingerprint"));
+        assert_eq!(l.diagnostics[0].effects, ["entry-skipped"]);
+        assert_eq!(l.diagnostics[0].args["entry"], "a");
     }
 
     #[test]

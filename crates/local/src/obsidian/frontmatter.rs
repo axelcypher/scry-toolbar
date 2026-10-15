@@ -49,7 +49,10 @@ fn unquote(s: &str) -> String {
         .to_owned()
 }
 
-fn inline_list(value: &str) -> Vec<String> {
+/// A list written on the key's line: `[a, b]`, or a plain value. A plain value is one entry for
+/// aliases (`aliases: Mein Projekt`, as YAML and Obsidian read it); tags are also split at commas
+/// and spaces, since tags cannot contain spaces and `tags: a b` is common.
+fn inline_list(value: &str, split_plain: bool) -> Vec<String> {
     let v = value.trim();
     let inner = v.strip_prefix('[').and_then(|x| x.strip_suffix(']'));
     match inner {
@@ -59,12 +62,12 @@ fn inline_list(value: &str) -> Vec<String> {
             .filter(|s| !s.is_empty())
             .collect(),
         None if v.is_empty() => Vec::new(),
-        // `tags: a b` and `tags: a, b` are both seen in the wild.
-        None => v
+        None if split_plain => v
             .split([',', ' '])
             .map(unquote)
             .filter(|s| !s.is_empty())
             .collect(),
+        None => vec![unquote(v)],
     }
 }
 
@@ -96,11 +99,11 @@ fn parse_yaml(yaml: &str) -> Frontmatter {
         let key = key.trim().to_lowercase();
         current = match key.as_str() {
             "aliases" | "alias" => {
-                fm.aliases.extend(inline_list(value));
+                fm.aliases.extend(inline_list(value, false));
                 Some("aliases")
             }
             "tags" | "tag" => {
-                fm.tags.extend(inline_list(value));
+                fm.tags.extend(inline_list(value, true));
                 Some("tags")
             }
             "title" => {
@@ -122,6 +125,15 @@ fn parse_yaml(yaml: &str) -> Frontmatter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_alias_is_one_alias_but_plain_tags_are_split() {
+        let (fm, _) = parse_frontmatter("---\naliases: Mein Projekt\ntags: a b, c\n---\n");
+        assert_eq!(fm.aliases, ["Mein Projekt"]);
+        assert_eq!(fm.tags, ["a", "b", "c"]);
+        let (fm, _) = parse_frontmatter("---\naliases: \"Ein, Zwei\"\n---\n");
+        assert_eq!(fm.aliases, ["Ein, Zwei"]);
+    }
 
     #[test]
     fn inline_and_block_lists() {

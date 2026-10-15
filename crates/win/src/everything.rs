@@ -20,12 +20,52 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, TranslateMessage, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_COPYDATA, WNDCLASSEXW,
 };
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
-const EVERYTHING_CLASS: windows::core::PCWSTR = w!("EVERYTHING_TASKBAR_NOTIFICATION");
+/// Window class of Everything's IPC window; a named instance (`-instance <name>`) appends
+/// `_(<name>)`. Everything 1.5 runs as the instance "1.5a" unless told otherwise.
+const EVERYTHING_CLASS: &str = "EVERYTHING_TASKBAR_NOTIFICATION";
+const EVERYTHING_15_INSTANCE: &str = "1.5a";
+
+/// The instance configured in `files.instance` (`None`: the default instance).
+static INSTANCE: parking_lot::RwLock<Option<String>> = parking_lot::RwLock::new(None);
+
+/// Sets the Everything instance to talk to (`files.instance`); empty means the default one.
+pub fn set_instance(name: Option<&str>) {
+    *INSTANCE.write() = name
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned);
+}
+
+/// The window classes to look for, in order: the configured instance, the default one,
+/// Everything 1.5's.
+fn window_classes() -> Vec<String> {
+    let mut out = Vec::with_capacity(3);
+    if let Some(name) = INSTANCE.read().as_deref() {
+        out.push(format!("{EVERYTHING_CLASS}_({name})"));
+    }
+    out.push(EVERYTHING_CLASS.to_owned());
+    out.push(format!("{EVERYTHING_CLASS}_({EVERYTHING_15_INSTANCE})"));
+    out
+}
+
+/// Everything's IPC window, if one of the known instances runs.
+fn find_window() -> Option<HWND> {
+    window_classes().into_iter().find_map(|class| {
+        let class = HSTRING::from(class);
+        // SAFETY: plain window lookup by a NUL-terminated class name.
+        unsafe { FindWindowW(&class, None) }
+            .ok()
+            .filter(|h| !h.is_invalid())
+    })
+}
 const COPYDATA_QUERY2W: usize = 18;
-/// `dwData` of the replies; any value Everything echoes back.
-const REPLY_ID: u32 = 0x5C27_0001;
+/// `dwData` of the replies (Everything echoes the value of the query): this tag in the upper
+/// half, a number per query in the lower half, so a late answer to an earlier query is never
+/// taken for the current one.
+const REPLY_TAG: u32 = 0x5C27_0000;
+const REPLY_MASK: u32 = 0xFFFF_0000;
 
 const REQUEST_FULL_PATH: u32 = 0x0000_0004;
 const REQUEST_SIZE: u32 = 0x0000_0010;
@@ -56,12 +96,12 @@ pub enum EverythingError {
     Unavailable(String),
 }
 
-/// Builds the `EVERYTHING_IPC_QUERY2` buffer.
-fn query_buffer(reply_hwnd: u32, search: &str, max_results: u32) -> Vec<u8> {
+/// Builds the `EVERYTHING_IPC_QUERY2` buffer; `reply_id` comes back as `dwData` of the answer.
+fn query_buffer(reply_hwnd: u32, reply_id: u32, search: &str, max_results: u32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(28 + search.len() * 2 + 2);
     for v in [
         reply_hwnd,
-        REPLY_ID,
+        reply_id,
         0,
         0,
         max_results,
@@ -152,8 +192,7 @@ pub fn parse_reply(buf: &[u8]) -> Result<Vec<Found>, EverythingError> {
 
 /// Whether Everything's IPC window exists.
 pub fn is_running() -> bool {
-    // SAFETY: plain window lookup by class name.
-    unsafe { FindWindowW(EVERYTHING_CLASS, None) }.is_ok_and(|h| !h.is_invalid())
+    find_window().is_some()
 }
 
 /// A query: search, maximum, time limit, when it was asked, where the answer goes.
@@ -171,20 +210,46 @@ pub struct Everything {
     jobs: mpsc::Sender<Job>,
 }
 
+/// What the reply window waits for: the id of the current query and the window that may send
+/// its answer (Everything's).
+#[derive(Debug, Clone, Copy, Default)]
+struct Expected {
+    id: u32,
+    sender: isize,
+}
+
 thread_local! {
     static REPLY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+    static EXPECTED: std::cell::Cell<Expected> = const { std::cell::Cell::new(Expected { id: 0, sender: 0 }) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA && lparam.0 != 0 {
         // SAFETY: for WM_COPYDATA, lparam points to a COPYDATASTRUCT valid during this call.
         let cds = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
-        if cds.dwData == REPLY_ID as usize && !cds.lpData.is_null() {
-            // SAFETY: lpData points to cbData readable bytes for the duration of the message.
-            let data =
-                unsafe { std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize) }
-                    .to_vec();
-            REPLY.with(|r| *r.borrow_mut() = Some(data));
+        #[allow(clippy::cast_possible_truncation)]
+        let id = cds.dwData as u32;
+        if id & REPLY_MASK == REPLY_TAG {
+            let expected = EXPECTED.with(std::cell::Cell::get);
+            // `wParam` names the sending window; 0 means it did not say (accepted: whether every
+            // Everything version names itself is not known).
+            let sender_ok = wparam.0 == 0 || wparam.0 as isize == expected.sender;
+            if id == expected.id && sender_ok && !cds.lpData.is_null() {
+                // SAFETY: lpData points to cbData readable bytes for the duration of the message.
+                let data = unsafe {
+                    std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize)
+                }
+                .to_vec();
+                REPLY.with(|r| *r.borrow_mut() = Some(data));
+            } else {
+                tracing::debug!(
+                    id,
+                    expected = expected.id,
+                    sender_ok,
+                    "Everything: an answer that is not for the current query was dropped"
+                );
+            }
+            // A late answer to an earlier query (or a foreign one) is taken and dropped.
             return LRESULT(1);
         }
     }
@@ -210,6 +275,10 @@ impl Everything {
                         return;
                     }
                 };
+                // Reply ids are not guessable from the outside: a hash of a counter with a key
+                // chosen at random per process.
+                let key = std::collections::hash_map::RandomState::new();
+                let (mut counter, mut last) = (0u64, 0u32);
                 while let Ok((search, max, timeout, asked, reply)) = rx.recv() {
                     // A query its caller already gave up on (Everything was slow) is not run:
                     // queued, it would only make the following queries late as well.
@@ -217,7 +286,15 @@ impl Everything {
                         let _ = reply.send(Err(EverythingError::Timeout));
                         continue;
                     }
-                    let _ = reply.send(run_query(hwnd, &search, max, timeout));
+                    counter += 1;
+                    #[allow(clippy::cast_possible_truncation)]
+                    let mut low =
+                        (std::hash::BuildHasher::hash_one(&key, counter) as u32 & 0xFFFF).max(1);
+                    if low == last {
+                        low = low % 0xFFFF + 1;
+                    }
+                    last = low;
+                    let _ = reply.send(run_query(hwnd, REPLY_TAG | low, &search, max, timeout));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -278,25 +355,27 @@ fn create_reply_window() -> Result<HWND, String> {
 
 fn run_query(
     reply: HWND,
+    id: u32,
     search: &str,
     max: u32,
     timeout: Duration,
 ) -> Result<Vec<Found>, EverythingError> {
-    // SAFETY: lookup only.
-    let target =
-        unsafe { FindWindowW(EVERYTHING_CLASS, None) }.map_err(|_| EverythingError::NotRunning)?;
-    if target.is_invalid() {
-        return Err(EverythingError::NotRunning);
-    }
+    let target = find_window().ok_or(EverythingError::NotRunning)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let reply_id = reply.0 as usize as u32;
-    let buf = query_buffer(reply_id, search, max);
+    let reply_hwnd = reply.0 as usize as u32;
+    let buf = query_buffer(reply_hwnd, id, search, max);
     let cds = COPYDATASTRUCT {
         dwData: COPYDATA_QUERY2W,
         cbData: u32::try_from(buf.len()).map_err(|_| EverythingError::BadReply)?,
         lpData: buf.as_ptr().cast_mut().cast::<c_void>(),
     };
     REPLY.with(|r| *r.borrow_mut() = None);
+    EXPECTED.with(|e| {
+        e.set(Expected {
+            id,
+            sender: target.0 as isize,
+        });
+    });
     let mut result = 0usize;
     let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
     // SAFETY: `cds` and `buf` stay alive for the synchronous call; Everything copies the data.
@@ -422,9 +501,9 @@ mod tests {
 
     #[test]
     fn query_layout() {
-        let q = query_buffer(0x1234, "ab", 50);
+        let q = query_buffer(0x1234, REPLY_TAG | 7, "ab", 50);
         assert_eq!(read_u32(&q, 0), Some(0x1234));
-        assert_eq!(read_u32(&q, 4), Some(REPLY_ID));
+        assert_eq!(read_u32(&q, 4), Some(REPLY_TAG | 7));
         assert_eq!(read_u32(&q, 16), Some(50));
         assert_eq!(&q[28..], &[b'a', 0, b'b', 0, 0, 0]);
     }

@@ -14,6 +14,10 @@ function isEmpty(v: unknown): boolean {
   return v === undefined || v === null || v === '';
 }
 
+function isUnset(v: unknown): boolean {
+  return v === undefined || v === null;
+}
+
 /** Deep equality for JSON values. */
 export function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -47,13 +51,17 @@ export function prune(v: unknown): unknown {
  * Edit operations that turn `before` into `after`.
  *
  * * Scalars and arrays of scalars are set as a whole when they differ.
- * * Objects are compared key by key; a key that became empty is removed.
+ * * Objects are compared key by key; a key that became unset (`null`) is removed, so its default
+ *   applies again. An empty text is a value: the form sends it only where empty switches
+ *   something off (`search.fallback`).
  * * Arrays of objects (integration entries) are compared entry by entry; extra entries are
  *   appended, missing ones removed from the end backwards (so indices stay valid).
  */
 export function diffOps(before: unknown, after: unknown, path: PathSegment[] = []): EditOp[] {
   if (equal(before, after)) return [];
-  if (isEmpty(after)) return path.length ? [{ path }] : [];
+  if (isUnset(after)) return path.length ? [{ path }] : [];
+  // An empty text where nothing was set changes nothing.
+  if (after === '' && isUnset(before)) return [];
   if (isObject(before) && isObject(after)) {
     const ops: EditOp[] = [];
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);

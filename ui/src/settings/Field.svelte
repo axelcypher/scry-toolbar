@@ -2,6 +2,7 @@
   import { language } from '../lib/i18n';
   import { settingsApi, type JsonSchema } from '../lib/ipc';
   import { recordHotkey } from './hotkey';
+  import { commandErrorText } from './messages';
   import { fieldHelp, fieldLabel, optionLabel } from './labels';
   import ObjectList from './ObjectList.svelte';
   import SchemaForm from './SchemaForm.svelte';
@@ -20,16 +21,22 @@
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
   const placeholder = $derived(
-    info.default !== undefined && typeof info.default !== 'object' ? String(info.default) : tx('optional.unset'),
+    info.emptyDisables
+      ? tx('empty.off')
+      : info.default !== undefined && typeof info.default !== 'object'
+        ? String(info.default)
+        : tx('optional.unset'),
   );
 
-  // Text-like fields edit a string; empty means "not set" (the file keeps the default).
+  // Text-like fields edit a string; empty means "not set" (the file keeps the default), except
+  // where an empty text switches something off.
   function text(v: unknown): string {
     return v === undefined || v === null ? '' : String(v);
   }
 
   function setText(s: string): void {
-    value = s.trim() === '' ? null : s.trim();
+    const v = s.trim();
+    value = v === '' ? (info.emptyDisables ? '' : null) : v;
   }
 
   // Hotkey recording.
@@ -73,7 +80,7 @@
       await settingsApi.setSecret(rest, secretValue);
       secretMessage = { text: tx('secret.stored'), tone: 'ok' };
     } catch (e) {
-      secretMessage = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      secretMessage = { text: tx('action.failed', { error: commandErrorText(e) }), tone: 'error' };
     } finally {
       secretValue = '';
       storing = false;
@@ -88,6 +95,27 @@
     const v = listInput.trim();
     if (v && !list.includes(v)) value = [...list, v];
     listInput = '';
+  }
+
+  // Paths: a comma can be part of a name, so only Enter ends an entry; folders and programs can
+  // be chosen in Windows' own dialog.
+  const browsable = $derived(info.path === 'folder' || info.path === 'program');
+  let pickError = $state('');
+
+  async function browse(): Promise<void> {
+    if (info.path !== 'folder' && info.path !== 'program') return;
+    pickError = '';
+    try {
+      const chosen = await settingsApi.pickPath(info.path, label);
+      if (!chosen) return;
+      if (info.field.kind === 'list') {
+        if (!list.includes(chosen)) value = [...list, chosen];
+      } else {
+        setText(chosen);
+      }
+    } catch (e) {
+      pickError = tx('action.failed', { error: commandErrorText(e) });
+    }
   }
 
   const durationOk = $derived(text(value) === '' || /^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)));
@@ -127,7 +155,7 @@
         />
       {:else if info.field.kind === 'enum'}
         {@const enumType = info.field.type ?? type}
-        <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value)}>
+        <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value || null)}>
           {#if info.optional && info.default === undefined}<option value="">{tx('optional.unset')}</option>{/if}
           {#each info.field.options as o (o.value)}
             <option value={o.value} title={o.description}>{optionLabel(enumType, o.value, lang)}</option>
@@ -190,22 +218,23 @@
       {:else if info.field.kind === 'list'}
         <div class="chips">
           {#each list as item, i (i)}
-            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((x) => x !== item))}>✕</button></span>
+            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((_, j) => j !== i))}>✕</button></span>
           {/each}
           <input
             {id}
             class="chip-input"
             bind:value={listInput}
             onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ',') {
+              if (e.key === 'Enter' || (e.key === ',' && !info.path)) {
                 e.preventDefault();
                 addToList();
               }
             }}
             onblur={addToList}
-            placeholder={tx('list.add')}
+            placeholder={tx(info.path ? 'list.add.path' : 'list.add')}
           />
         </div>
+        {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
       {:else}
         <input
           {id}
@@ -216,8 +245,14 @@
           value={text(value)}
           onchange={(e) => setText(e.currentTarget.value)}
         />
+        {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
+        {#if info.emptyDisables && typeof info.default === 'string' && value !== info.default}
+          <!-- Empty switches it off, so the default needs its own way back. -->
+          <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.default', { value: info.default })}</button>
+        {/if}
       {/if}
     </div>
+    {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}
     {#if help}<p class="help">{help}</p>{/if}
     {#if storing}
       <div class="store">

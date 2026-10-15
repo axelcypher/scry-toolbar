@@ -153,18 +153,19 @@ impl Provider for ClipboardProvider {
             .unaudited()
     }
 
-    async fn search(&self, _query: &Query) -> Result<Vec<Item>, ProviderError> {
+    async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
         let de = self.german;
         let now = SystemTime::now();
+        // Without text the newest come first; with text the engine matches and ranks (a fixed
+        // relevance would keep every entry).
+        let filtering = !query.text.trim().is_empty();
         Ok(self
             .log
             .entries()
             .into_iter()
             .enumerate()
             .map(|(i, (text, at))| {
-                #[allow(clippy::cast_precision_loss)]
-                let order = 1.0 - i as f32 / 100.0;
-                Item::new(format!("{i}"), headline(&text))
+                let item = Item::new(format!("{i}"), headline(&text))
                     .subtitle(ago(at, now, de))
                     .icon(Icon::Builtin("clipboard".to_owned()))
                     .keyword(text.clone())
@@ -173,8 +174,13 @@ impl Provider for ClipboardProvider {
                         "copy",
                         if de { "Erneut kopieren" } else { "Copy again" },
                         text,
-                    ))
-                    .relevance(order)
+                    ));
+                if filtering {
+                    item
+                } else {
+                    #[allow(clippy::cast_precision_loss)]
+                    item.relevance(1.0 - i as f32 / 100.0)
+                }
             })
             .collect())
     }

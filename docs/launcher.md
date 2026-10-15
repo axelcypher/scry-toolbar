@@ -29,6 +29,10 @@ right after it appeared, when Windows may briefly hand the focus elsewhere.
 | `Ctrl+,` | Open the settings |
 | `Esc` | Close the action panel or a confirmation, then clear the search, then hide |
 
+Holding a key down repeats only moving the selection (arrows, `PageDown`/`PageUp`). Everything
+else happens once per press: a held `Alt+1` or action shortcut runs the action once, a held `Tab`
+opens the panel once, a held `Shift+Delete` forgets one result.
+
 The mouse works too: hovering selects, a click runs the default action.
 
 ## Keywords
@@ -44,7 +48,7 @@ commands:
 | Open configuration file / folder, Open logs | |
 | Show audit log | Settings, section audit log |
 | Clear history | Forgets recently used results and the learned ranking |
-| Quit Scry | Ends the program (the tray icon menu offers the same) |
+| Quit Scry | Ends the program (the tray icon menu offers the same); with unsaved settings, the settings window asks first |
 
 ## Sources
 
@@ -65,16 +69,22 @@ under [`[providers.<id>]`](configuration.md#providersid).
 
 **Applications.** Programs from the Start menu (yours and the machine's) and the Apps folder,
 with their own icons. Enter starts the program; further actions run it as administrator,
-open its file location and copy its path. Uninstallers are left out; more folders and
+open its file location and copy its path. Uninstallers of other programs ("Uninstall …",
+`unins000.exe`) and read-me files are left out, uninstaller tools are not; more folders and
 exclusions are set under [`[apps]`](configuration.md#apps). The list is read in the background
-at start-up and refreshed every ten minutes.
+at start-up, again a few seconds after something changed in the Start menu folders (a program
+was installed or removed), on `>reload`, and at the next search once it is older than ten
+minutes.
 
 **Files (`f`).** File and folder search uses [Everything](https://www.voidtools.com/) by
 voidtools, which must be installed and running. Searches without a keyword ask Everything from
 three characters on and show up to 8 results; `f <text>` shows up to 50 and accepts Everything's
-search syntax (`ext:pdf`, `*.log`, `"exact phrase"`). Enter opens the file or folder; further
-actions show it in Explorer and copy its path or name. The preview shows path, size and
-modification date, or the beginning of small text files (`files.preview_text`). Folders listed
+search syntax (`ext:pdf`, `*.log`, `"exact phrase"`) in Everything's order. Without the keyword
+that order is kept only with a search function (`ext:`, `path:`, `size:`); otherwise the file
+names must match the text, so `2*3` or `10:30` do not fill the list with files. Enter opens the
+file or folder; further actions show it in Explorer and copy its path or name. The preview shows
+path, size and modification date, or the beginning of small text files (`files.preview_text`;
+not for files on network shares or mapped network drives, which could block). Folders listed
 under `files.exclude` are left out (prefix match, case-insensitive). If Everything is not
 running, `f` offers to start it in the background (the path comes from `files.everything` or
 the default install folder) or opens the download page.
@@ -83,11 +93,17 @@ the default install folder) or opens the download page.
 [`[obsidian]`](configuration.md#obsidian)), by title, alias, tag (`#idee`) and path, and with
 `obsidian.full_text` by their text, with an excerpt. `o` alone lists the notes changed last.
 Enter opens the note in Obsidian; further actions copy a `[[link]]`, show the file in Explorer
-and copy its path. The index follows changes in the vault within a few seconds.
+and copy its path. The index follows changes in the vault within a few seconds. Vaults are
+looked for and read in the background, so a vault on a share that is offline does not hold up
+the start: it is tried again every minute, and `o …` names it while it cannot be reached. While
+the vaults are read for the first time, `o` says so.
 
 **Calculator (`=`).** `=2*(3+4)`, `=sqrt 2`, `=15% of 80`, `=0x1F`, `=5 km in mi`,
-`=100 °F in °C`, `=2 GB in MiB`. Decimal commas follow the interface language (`1,5` in
-German). Obvious results also appear without `=`. Enter copies the result.
+`=100 °F in °C`, `=2 GB in MiB`. Functions of one argument work without parentheses
+(`sqrt 2`, `sin pi`). Decimal marks follow the interface language: in English `1.5` and
+`1,000`; in German `1,5` and `1.000`, and `1.5` as well (a dot followed by exactly three digits
+groups thousands). Unit conversions show four decimals. Obvious results also appear without
+`=`. Enter copies the result; "Copy calculation" copies `2*(3+4) = 14`.
 
 **Web search.** `g weather berlin` searches Google. The engines and their keywords are set under
 [`[web]`](configuration.md#web); an engine with `global = true` is offered at the end of every
@@ -98,8 +114,8 @@ restart, shut down and empty the recycle bin, plus about 35 Windows settings pag
 sound, volume mixer, Bluetooth, Wi-Fi, Windows Update, installed apps, …) and classic tools such
 as Task Manager, Device Manager, Services, Event Viewer and Disk Management. German and English
 names as well as common synonyms ("reboot", "logoff", "standby") find an entry. Sign out,
-restart, shut down and emptying the recycle bin always ask for confirmation; lock and sleep do
-so only under `actions.confirm = "changes"`.
+restart, shut down and emptying the recycle bin ask for confirmation (unless
+`actions.confirm = "never"`); lock and sleep do so only under `actions.confirm = "changes"`.
 
 **Windows (`w`).** The open application windows, front to back; Enter switches to a window, the
 action panel closes it (the program may ask to save first). Window results are not remembered

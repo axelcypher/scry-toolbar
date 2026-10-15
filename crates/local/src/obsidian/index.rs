@@ -12,26 +12,101 @@ const MAX_BODY_CHARS: usize = 32 * 1024;
 /// Notes per vault (protects memory against a misconfigured folder like a whole drive).
 const MAX_NOTES: usize = 50_000;
 
-/// One note.
+/// One note. Built with [`Note::new`], which also prepares the lower-case search text; the
+/// fields can only be read from outside, so they never drift from that text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
     /// Path inside the vault with forward slashes, including `.md`.
-    pub rel: String,
+    pub(crate) rel: String,
     /// Title: frontmatter `title`, else the file name.
-    pub title: String,
-    pub aliases: Vec<String>,
+    pub(crate) title: String,
+    pub(crate) aliases: Vec<String>,
     /// Frontmatter and inline `#tags`, without `#`.
-    pub tags: Vec<String>,
-    pub headings: Vec<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) headings: Vec<String>,
     /// The body (without frontmatter), shortened; empty when full text is off.
+    pub(crate) body: String,
+    pub(crate) modified: SystemTime,
+    /// Lower-case search text, prepared once instead of on every keystroke.
+    lower: Lower,
+}
+
+/// The lower-case text a note is searched in.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Lower {
+    /// Title, aliases, tags and path.
+    pub meta: String,
+    /// The body (empty when full text is off).
     pub body: String,
-    pub modified: SystemTime,
 }
 
 impl Note {
+    pub fn new(
+        rel: String,
+        title: String,
+        aliases: Vec<String>,
+        tags: Vec<String>,
+        headings: Vec<String>,
+        body: String,
+        modified: SystemTime,
+    ) -> Self {
+        let lower = Lower {
+            meta: format!(
+                "{} {} {} {}",
+                title.to_lowercase(),
+                aliases.join(" ").to_lowercase(),
+                tags.join(" ").to_lowercase(),
+                rel.to_lowercase()
+            ),
+            body: body.to_lowercase(),
+        };
+        Self {
+            rel,
+            title,
+            aliases,
+            tags,
+            headings,
+            body,
+            modified,
+            lower,
+        }
+    }
+
+    pub fn rel(&self) -> &str {
+        &self.rel
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn aliases(&self) -> &[String] {
+        &self.aliases
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    pub fn headings(&self) -> &[String] {
+        &self.headings
+    }
+
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+
+    pub fn modified(&self) -> SystemTime {
+        self.modified
+    }
+
     /// The folder part of `rel` ("" for the vault root).
     pub fn folder(&self) -> &str {
         self.rel.rsplit_once('/').map_or("", |(f, _)| f)
+    }
+
+    pub(crate) fn lower(&self) -> &Lower {
+        &self.lower
     }
 }
 
@@ -44,7 +119,8 @@ pub struct VaultIndex {
     pub notes: Vec<Note>,
 }
 
-/// Vaults Obsidian knows, from `<appdata>/obsidian/obsidian.json`: `(name, path)`.
+/// Vaults Obsidian knows, from `<appdata>/obsidian/obsidian.json`: `(name, path)`. Whether
+/// their folders can be reached is not checked here (that can take long for a share).
 pub fn detect_vaults(appdata: &Path) -> Vec<(String, PathBuf)> {
     let file = appdata.join("obsidian").join("obsidian.json");
     let Ok(text) = std::fs::read_to_string(&file) else {
@@ -62,7 +138,6 @@ pub fn detect_vaults(appdata: &Path) -> Vec<(String, PathBuf)> {
                 .values()
                 .filter_map(|v| v.get("path").and_then(serde_json::Value::as_str))
                 .map(PathBuf::from)
-                .filter(|p| p.is_dir())
                 .map(|p| (vault_name(&p), p))
                 .collect()
         })
@@ -156,12 +231,13 @@ pub fn index_vault(name: &str, path: &Path, exclude: &[String], full_text: bool)
     }
 }
 
-/// Notes changed on disk: the relative path and the note as it is now (`None`: gone).
+/// Changes on disk: the relative path and the note as it is now. `None` means the path is gone,
+/// and with it every note below it (a deleted folder).
 pub type Changes = Vec<(String, Option<Note>)>;
 
 /// Reads the notes behind changed paths (from the file watcher), without touching the index.
-/// `None` when the change cannot be applied note by note (a folder appeared, moved or vanished),
-/// so the vault has to be read again.
+/// `None` when the change cannot be applied note by note (a folder appeared or was renamed into
+/// the vault: its notes are not listed in the event), so the vault has to be read again.
 pub fn read_changes(
     root: &Path,
     changed: &[PathBuf],
@@ -178,12 +254,14 @@ pub fn read_changes(
             continue;
         }
         let is_note = rel.to_lowercase().ends_with(".md");
-        if p.is_dir() || (!is_note && !p.exists()) {
-            // A folder: its notes are not listed in the event.
-            return None;
-        }
         if is_note {
             out.push((rel, read_note(root, p, full_text)));
+        } else if p.is_dir() {
+            // A new folder: its notes are not listed in the event.
+            return None;
+        } else if !p.exists() {
+            // A deleted attachment or folder: the notes below it (if any) go.
+            out.push((rel, None));
         }
     }
     Some(out)
@@ -192,7 +270,10 @@ pub fn read_changes(
 /// Puts read changes into the index (quick; the reading happened before).
 pub fn apply(vault: &mut VaultIndex, changes: Changes) {
     for (rel, note) in changes {
-        vault.notes.retain(|n| n.rel != rel);
+        let below = format!("{rel}/");
+        vault
+            .notes
+            .retain(|n| n.rel != rel && !n.rel.starts_with(&below));
         if let Some(note) = note {
             let at = vault.notes.partition_point(|n| n.rel < note.rel);
             vault.notes.insert(at, note);
@@ -252,19 +333,19 @@ pub(super) fn read_note(root: &Path, file: &Path, full_text: bool) -> Option<Not
         .filter(|h| !h.is_empty())
         .take(64)
         .collect();
-    Some(Note {
+    Some(Note::new(
         rel,
-        title: fm.title.unwrap_or(stem),
-        aliases: fm.aliases,
+        fm.title.unwrap_or(stem),
+        fm.aliases,
         tags,
         headings,
-        body: if full_text {
+        if full_text {
             body.chars().take(MAX_BODY_CHARS).collect()
         } else {
             String::new()
         },
-        modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-    })
+        meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+    ))
 }
 
 /// `#tag` and `#nested/tag` in the text, outside code spans and headings.
@@ -357,9 +438,13 @@ mod tests {
         std::fs::create_dir_all(&vault).unwrap();
         let json = serde_json::json!({"vaults": {"abc": {"path": vault, "ts": 1, "open": true}, "gone": {"path": "C:/does/not/exist"}}});
         write(dir.path(), "obsidian/obsidian.json", &json.to_string());
+        // Missing folders are kept: the indexer checks them in the background and tries again.
         assert_eq!(
             detect_vaults(dir.path()),
-            vec![("My Vault".to_owned(), vault)]
+            vec![
+                ("My Vault".to_owned(), vault),
+                ("exist".to_owned(), PathBuf::from("C:/does/not/exist"))
+            ]
         );
         assert!(detect_vaults(&dir.path().join("none")).is_empty());
     }
@@ -386,9 +471,23 @@ mod tests {
         let rels: Vec<_> = v.notes.iter().map(|n| n.rel.as_str()).collect();
         assert_eq!(rels, ["Ideen/c.md", "a.md"]);
         assert_eq!(v.notes[1].title, "Neu");
-        // A vanished folder needs a full pass.
+        // A deleted attachment changes nothing; a deleted folder takes its notes along.
+        write(root, "Ideen/bild.png", "png");
+        std::fs::remove_file(root.join("Ideen/bild.png")).unwrap();
+        assert!(apply_changes(
+            &mut v,
+            &[root.join("Ideen/bild.png")],
+            &[],
+            true
+        ));
+        assert_eq!(v.notes.len(), 2);
         std::fs::remove_dir_all(root.join("Ideen")).unwrap();
-        assert!(!apply_changes(&mut v, &[root.join("Ideen")], &[], true));
+        assert!(apply_changes(&mut v, &[root.join("Ideen")], &[], true));
+        let rels: Vec<_> = v.notes.iter().map(|n| n.rel.as_str()).collect();
+        assert_eq!(rels, ["a.md"]);
+        // A new folder (created or moved in) needs a full pass.
+        write(root, "Neu/d.md", "# D");
+        assert!(!apply_changes(&mut v, &[root.join("Neu")], &[], true));
         // Paths outside the vault and excluded folders are ignored.
         assert!(apply_changes(
             &mut v,

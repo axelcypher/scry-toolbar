@@ -93,7 +93,7 @@ pub fn with_com<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 pub fn shortcuts(folders: &[PathBuf]) -> Vec<ShortcutApp> {
     let resolver = ShortcutResolver::new();
     let mut out = Vec::new();
-    for root in folders {
+    'folders: for root in folders {
         let mut count = 0;
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
@@ -120,8 +120,9 @@ pub fn shortcuts(folders: &[PathBuf]) -> Vec<ShortcutApp> {
                 };
                 count += 1;
                 if count > MAX_ENTRIES {
-                    tracing::warn!(folder = %root.display(), "too many programs; the rest is skipped");
-                    break;
+                    // Most likely a whole drive was added by mistake: stop walking it.
+                    tracing::warn!(folder = %root.display(), "too many programs; the rest of the folder is skipped");
+                    continue 'folders;
                 }
                 let name = path
                     .file_stem()
