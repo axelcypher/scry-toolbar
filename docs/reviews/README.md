@@ -34,6 +34,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
+| 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 
 ## Offene Punkte
 
@@ -80,29 +81,25 @@ weiterer Nachtrags-Review nötig):
   `review-tests/phase-3-attempt-3.test.ts` (nach `ui/src/review/`). Die `befund_`-Tests belegen
   N1, N2 und N3.
 
-**Phase 4 (Stand nach Versuch 1, Note 8.0):** nicht bestanden. Geprüft wurde `9e27d16`. Hub,
-alle sieben Systeme, Statuszeile, Tray und Einstellungsseite sind vorhanden. Nur-lesen-Modus,
-Rückfragen, http(s)-only-Links und das Schwärzen von Secrets halten. Offen:
+**Phase 4 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `601bb35`. Alle Befunde
+aus Versuch 1 sind behoben (`3ca8d9b`, `4a9a6e0`, `63dd73e`, `bcdf967`): H1, M1–M3 und N1–N9
+vollständig, N10 weitgehend. Die Reviewer-Tests aus Versuch 1 laufen als
+`crates/integrations/tests/review_phase4_v1.rs` und `ui/src/review/phase-4-attempt-1.test.ts`.
+Offen (für einen Nachtrags-Review):
 
-- Hoch: `Hub::refresh` und `Hub::set_sources` nehmen ihre Sperren in umgekehrter Reihenfolge;
-  Öffnen des Launchers während eines Neuladens friert Scry dauerhaft ein (P4-H1).
-- Mittel:
-  - Prüfungen, die erst bei einem Problem erscheinen (Container „restarting“, Pods,
-    HA-Fehler, überfällige Backups), werden ohne Bestätigung gemeldet (P4-M1).
-  - Ein nicht lesbarer PBS-Datastore lässt Suche und Status des ganzen Servers scheitern;
-    ähnlich bei Kubernetes-Namespaces und Komodo-Listen (P4-M2).
-  - Instanzen, die sich nicht einrichten lassen, bleiben unsichtbar (`integration_failures`
-    ungenutzt); es gibt keine Verbindungsprüfung je Integration (P4-M3).
+- Mittel: Ein einzelner fehlgeschlagener Listenabruf (Kubernetes-Pods, Komodo-Stacks,
+  PBS-Gruppen eines Datastores) lässt bestätigte Störungen dieser Liste sofort verschwinden,
+  samt Historie; danach brauchen sie wieder zwei Abfragen (P4v2-M1).
 - Niedrig:
-  - Wechselnd schlechte Zustände werden nie bestätigt (N1).
-  - Eine Quelle ohne Antwort gilt als „ok“ (N2).
-  - Der Status-Poll leert den Such-Cache (N3).
-  - „Alle zeigen“ ist wirkungslos (N4).
-  - Proxmox schwärzt das nackte Token-Secret nicht (N5).
-  - Last: Ereignis bei jeder Abfrage, volle Listen (N6).
-  - Risiko „Deploy“ und `unhealthy` uneinheitlich, Status-URLs ungeprüft (N7).
-  - Proxmox-Status ohne Last (N8).
-  - Kleinigkeiten im Code (N9) und Doku-Abweichungen (N10).
-- Reviewer-Tests: `review-tests/phase-4-attempt-1.rs` (nach
-  `crates/integrations/tests/review_phase4_v1.rs`) und `review-tests/phase-4-attempt-1.test.ts`
-  (nach `ui/src/review/`). Die `befund_`-Tests belegen H1, M1, M2 und N1–N5.
+  - Prüfungen „unbekannt“ zählen in Statuszeile und Tray als „noch ohne Antwort“; `!` meldet
+    dabei „Alles in Ordnung“ (N1).
+  - „Verbindung prüfen“ zeigt nach Ändern und Speichern wieder das alte Ergebnis (N2).
+  - Ein ausgehängter PBS-Wechseldatenträger ist dauerhaft „gestört“ (N3).
+  - Wiremock-Tests scheitern unter paralleler Last (Zeitlimits gegen 127.0.0.1, genaue
+    Anfragezählung) (N4).
+  - Kleinigkeiten (N5): Fehler- und Warteeinträge erscheinen bei jedem `! text`; die Rückfrage
+    vor „Deploy“ folgt dem angezeigten Zustand; `refresh` während einer Abfrage löst eine
+    zweite aus; `! *` fehlt in der Doku.
+- Reviewer-Tests: `review-tests/phase-4-attempt-2.rs` (nach
+  `crates/integrations/tests/review_phase4_v2.rs`) und `review-tests/phase-4-attempt-2.test.ts`
+  (nach `ui/src/review/`). Die `befund_`-Tests belegen M1, N1 und N2.
