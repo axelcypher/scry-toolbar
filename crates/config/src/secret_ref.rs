@@ -100,7 +100,12 @@ impl FromStr for SecretRef {
             other if other.is_empty() || other.contains(['/', ' ', '@']) => {
                 Err(SecretRefError::Plaintext)
             }
-            other => Err(SecretRefError::UnknownScheme(other.to_owned())),
+            // Only something that looks like a scheme name is quoted back; anything else may be
+            // the beginning of a pasted credential.
+            other if other.len() <= 12 && other.chars().all(|c| c.is_ascii_alphabetic()) => {
+                Err(SecretRefError::UnknownScheme(other.to_owned()))
+            }
+            _ => Err(SecretRefError::Plaintext),
         }
     }
 }
@@ -163,8 +168,50 @@ impl Serialize for SecretRef {
 
 impl<'de> Deserialize<'de> for SecretRef {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        s.parse().map_err(serde::de::Error::custom)
+        d.deserialize_any(RefVisitor)
+    }
+}
+
+/// Accepts only strings and never quotes a rejected value: a number or flag in a secret field
+/// is most likely the secret itself.
+struct RefVisitor;
+
+const NOT_A_REFERENCE: &str =
+    "expected a secret reference such as \"credman:<name>\"; the value is not repeated here";
+
+impl<'de> serde::de::Visitor<'de> for RefVisitor {
+    type Value = SecretRef;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a secret reference string")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<SecretRef, E> {
+        v.parse().map_err(E::custom)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<SecretRef, E> {
+        Err(E::custom(NOT_A_REFERENCE))
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<SecretRef, E> {
+        Err(E::custom(NOT_A_REFERENCE))
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<SecretRef, E> {
+        Err(E::custom(NOT_A_REFERENCE))
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<SecretRef, E> {
+        Err(E::custom(NOT_A_REFERENCE))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, _: A) -> Result<SecretRef, A::Error> {
+        Err(serde::de::Error::custom(NOT_A_REFERENCE))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, _: A) -> Result<SecretRef, A::Error> {
+        Err(serde::de::Error::custom(NOT_A_REFERENCE))
     }
 }
 
@@ -266,6 +313,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rejected_values_are_not_echoed() {
+        assert_eq!(
+            "ghp_abcdef123:x".parse::<SecretRef>(),
+            Err(SecretRefError::Plaintext)
+        );
+        assert_eq!(
+            "averyverylongprefix:x".parse::<SecretRef>(),
+            Err(SecretRefError::Plaintext)
+        );
+        let l =
+            crate::load_str("[vault]\nurl = \"https://v.example.internal\"\ntoken = 98765432\n");
+        let msg = &l.diagnostics[0].message;
+        assert!(!msg.contains("98765432"), "{msg}");
+        assert!(msg.contains("not repeated"), "{msg}");
+    }
     #[test]
     fn display_round_trips() {
         for s in ["credman:scry/x", "vault:kv/a/b#c", "env:X_1"] {

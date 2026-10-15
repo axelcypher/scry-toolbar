@@ -313,6 +313,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nested_approle_mount_and_sensitive_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/auth/team/approle/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "auth": {"client_token": "hvs.nested", "lease_duration": 60}
+            })))
+            // The 403 below makes the client sign in once more.
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/kv/data/app"))
+            .and(header("x-vault-token", "hvs.nested"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"errors": ["token hvs.nested denied"]})),
+            )
+            .mount(&server)
+            .await;
+        let cfg = vault_config(
+            &server,
+            "auth = \"approle\"\napprole_mount = \"team/approle\"\nrole_id = \"r\"\nsecret_id = \"env:SID\"\n",
+        );
+        let s = Secrets::with_env(
+            Arc::new(MemoryStore::new()),
+            Some(&cfg),
+            env(&[("SID", "secret-id-123")]),
+        );
+        let e = s.resolve(&r("vault:kv/app#k")).await.unwrap_err();
+        assert!(!format!("{e} {e:?}").contains("hvs.nested"));
+    }
+    #[tokio::test]
     async fn approle_rejected() {
         let server = MockServer::start().await;
         Mock::given(path("/v1/auth/approle/login"))

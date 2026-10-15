@@ -180,7 +180,9 @@ impl VaultClient {
                 segments.push(seg);
             }
         }
-        let request = self.authorize(self.http.request_url(Method::GET, url), &token);
+        let request = self
+            .authorize(self.http.request_url(Method::GET, url), &token)
+            .map_err(SecretError::Vault)?;
         let response: KvResponse = match self.http.json(request).await {
             Ok(r) => r,
             Err(e) => return Err(self.map_error(e, mount, path, reference)),
@@ -222,12 +224,14 @@ impl VaultClient {
         &self,
         request: scry_net::RequestBuilder,
         token: &SecretString,
-    ) -> scry_net::RequestBuilder {
-        let request = request.header("X-Vault-Token", token.expose());
-        match &self.config.namespace {
+    ) -> Result<scry_net::RequestBuilder, NetError> {
+        let request = self
+            .http
+            .secret_header(request, "X-Vault-Token", token.expose())?;
+        Ok(match &self.config.namespace {
             Some(ns) => request.header("X-Vault-Namespace", ns),
             None => request,
-        }
+        })
     }
 
     /// The current token, signing in when needed.
@@ -270,15 +274,35 @@ impl VaultClient {
             .ok_or_else(|| SecretError::VaultLogin("no secret_id configured".to_owned()))?;
         let secret_id = self.local(secret_ref)?;
         let mut url = self.http.url("v1/auth/").map_err(SecretError::Vault)?;
-        url.path_segments_mut()
-            .map_err(|()| {
+        {
+            let mut segments = url.path_segments_mut().map_err(|()| {
                 SecretError::Vault(NetError::Config("Vault URL cannot have a path".to_owned()))
-            })?
-            .pop_if_empty()
-            .push(&self.config.approle_mount)
-            .push("login");
-        let body = serde_json::json!({ "role_id": role_id, "secret_id": secret_id.expose() });
-        let mut request = self.http.request_url(Method::POST, url).json(&body);
+            })?;
+            segments.pop_if_empty();
+            // Nested mounts ("team/approle") are separate path segments.
+            for seg in self
+                .config
+                .approle_mount
+                .split('/')
+                .filter(|s| !s.is_empty())
+            {
+                segments.push(seg);
+            }
+            segments.push("login");
+        }
+        self.http.register_secret(secret_id.expose());
+        // The body holds the secret id: build it in a buffer that is wiped afterwards.
+        let body = zeroize::Zeroizing::new(
+            serde_json::to_vec(
+                &serde_json::json!({ "role_id": role_id, "secret_id": secret_id.expose() }),
+            )
+            .map_err(|e| SecretError::VaultLogin(e.to_string()))?,
+        );
+        let mut request = self
+            .http
+            .request_url(Method::POST, url)
+            .header(scry_net::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec());
         if let Some(ns) = &self.config.namespace {
             request = request.header("X-Vault-Namespace", ns);
         }

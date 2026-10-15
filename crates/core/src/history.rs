@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -44,6 +46,9 @@ struct Use {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AuditOutcome {
+    /// The action was started; replaced by the result when it finishes. An entry that stays
+    /// `started` means the process ended during the action.
+    Started,
     Ok,
     Failed,
     Refused,
@@ -70,7 +75,8 @@ pub struct AuditEntry {
 pub struct History {
     conn: Mutex<Connection>,
     uses: RwLock<HashMap<String, Vec<Use>>>,
-    half_life_secs: f64,
+    /// Frecency half-life in seconds, stored as `f64` bits so it can change at run time.
+    half_life_secs: AtomicU64,
 }
 
 pub(crate) fn now_unix() -> i64 {
@@ -140,7 +146,7 @@ impl History {
         Ok(Self {
             conn: Mutex::new(conn),
             uses: RwLock::new(uses),
-            half_life_secs: half_life.as_secs_f64().max(3600.0),
+            half_life_secs: AtomicU64::new(half_life.as_secs_f64().max(3600.0).to_bits()),
         })
     }
 
@@ -211,12 +217,13 @@ impl History {
             return 0.0;
         };
         let query = normalise_query(query);
+        let half_life = self.half_life();
         let mut overall = 0.0f64;
         let mut for_query = 0.0f64;
         for u in list {
             #[allow(clippy::cast_precision_loss)]
             let age = (now - u.at).max(0) as f64;
-            let decay = 0.5f64.powf(age / self.half_life_secs);
+            let decay = 0.5f64.powf(age / half_life);
             overall += decay;
             let related = !query.is_empty()
                 && !u.query.is_empty()
@@ -269,7 +276,7 @@ impl History {
     pub fn prune(&self, audit_retention: Duration) -> Result<(), HistoryError> {
         let now = now_unix();
         #[allow(clippy::cast_possible_truncation)]
-        let horizon = now - (self.half_life_secs * 10.0) as i64;
+        let horizon = now - (self.half_life() * 10.0) as i64;
         let audit_horizon = now - i64::try_from(audit_retention.as_secs()).unwrap_or(i64::MAX / 2);
         {
             let mut uses = self.uses.write();
@@ -284,8 +291,8 @@ impl History {
         Ok(())
     }
 
-    /// Appends an entry to the audit log.
-    pub fn audit(&self, e: &AuditEntry) -> Result<(), HistoryError> {
+    /// Appends an entry to the audit log and returns its id (for [`History::audit_finish`]).
+    pub fn audit(&self, e: &AuditEntry) -> Result<i64, HistoryError> {
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO audit (at, provider, item_id, item_title, action_id, action_title, risk, outcome, message) \
@@ -302,7 +309,34 @@ impl History {
                 e.message
             ],
         )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Records the result of an action whose start was logged with [`History::audit`].
+    pub fn audit_finish(
+        &self,
+        id: i64,
+        outcome: AuditOutcome,
+        message: Option<&str>,
+    ) -> Result<(), HistoryError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE audit SET outcome = ?2, message = ?3 WHERE id = ?1",
+            params![id, enum_text(&outcome)?, message],
+        )?;
         Ok(())
+    }
+
+    /// Changes the frecency half-life (live reload of `search.frecency_half_life`).
+    pub fn set_half_life(&self, half_life: Duration) {
+        self.half_life_secs.store(
+            half_life.as_secs_f64().max(3600.0).to_bits(),
+            Ordering::Relaxed,
+        );
+    }
+
+    fn half_life(&self) -> f64 {
+        f64::from_bits(self.half_life_secs.load(Ordering::Relaxed))
     }
 
     /// The newest audit entries.

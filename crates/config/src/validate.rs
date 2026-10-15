@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::duration::Dur;
-use crate::integrations::CommonFields;
+use crate::integrations::CommonFieldsMut;
 use crate::load::{LoadContext, Seg, Severity};
 use crate::model::{Config, ConfirmPolicy, VaultAuthMethod};
 use crate::secret_ref::SecretRef;
@@ -35,13 +35,39 @@ pub(crate) fn validate(config: &mut Config, ctx: &mut LoadContext<'_>, integrati
 }
 
 fn general(config: &mut Config, ctx: &mut LoadContext<'_>) {
-    if config.general.log_level.trim().is_empty() {
+    if let Err(msg) = check_log_filter(&config.general.log_level) {
         ctx.warn(
             &["general", "log_level"],
-            "empty log level; \"info\" is used",
+            format!("{msg}; \"info\" is used"),
         );
         config.general.log_level = "info".to_owned();
     }
+}
+
+/// Checks a log filter: comma-separated directives `level` or `target=level`.
+pub fn check_log_filter(filter: &str) -> Result<(), String> {
+    const LEVELS: &[&str] = &["trace", "debug", "info", "warn", "error", "off"];
+    if filter.trim().is_empty() {
+        return Err("empty log level".to_owned());
+    }
+    for directive in filter.split(',').map(str::trim).filter(|d| !d.is_empty()) {
+        let (target, level) = match directive.rsplit_once('=') {
+            Some((t, l)) => (Some(t.trim()), l.trim()),
+            None => (None, directive),
+        };
+        let level_ok = LEVELS.contains(&level.to_ascii_lowercase().as_str());
+        let target_ok = target.is_none_or(|t| {
+            !t.is_empty()
+                && t.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '-'))
+        });
+        if !level_ok || !target_ok {
+            return Err(format!(
+                "{directive:?} is not a log directive (examples: \"info\", \"scry_core=debug,info\")"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn appearance(config: &mut Config, ctx: &mut LoadContext<'_>) {
@@ -124,6 +150,15 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
         return;
     };
     let mut disable = false;
+    let host = v.url.as_url().host_str().unwrap_or_default().to_owned();
+    if v.url.as_url().scheme() == "http"
+        && !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
+    {
+        ctx.warn(
+            &["vault", "url"],
+            "http:// sends the Vault token unencrypted over the network; use https://",
+        );
+    }
     match v.auth {
         VaultAuthMethod::Token => match &v.token {
             None => {
@@ -266,7 +301,7 @@ pub(crate) fn integration_common(
     ctx: &mut LoadContext<'_>,
     kind: &str,
     index: usize,
-    common: &CommonFields<'_>,
+    common: CommonFieldsMut<'_>,
     names: &mut Vec<String>,
 ) -> bool {
     let base = [Seg::Key("integrations"), Seg::Key(kind), Seg::Index(index)];
@@ -275,7 +310,12 @@ pub(crate) fn integration_common(
         p.push(Seg::Key(key));
         p
     };
-    let name = common.name.trim();
+    // Surrounding spaces are not part of the name (it becomes part of result ids).
+    let trimmed = common.name.trim().to_owned();
+    if trimmed != *common.name {
+        *common.name = trimmed;
+    }
+    let name = common.name.as_str();
     if let Err(msg) = check_name(name) {
         ctx.push(
             Severity::Error,
@@ -294,7 +334,8 @@ pub(crate) fn integration_common(
         return false;
     }
     names.push(lower);
-    if let Some(k) = common.keyword
+    // Invalid optional values are reset, so the integration falls back to its type's default.
+    if let Some(k) = common.keyword.as_deref()
         && let Err(msg) = check_keyword(k)
     {
         ctx.push(
@@ -302,8 +343,9 @@ pub(crate) fn integration_common(
             &with("keyword"),
             format!("{msg}; the type's keyword is used"),
         );
+        *common.keyword = None;
     }
-    if let Some(p) = common.poll_interval
+    if let Some(p) = *common.poll_interval
         && (p.get() < Duration::from_secs(10) || p.get() > Duration::from_secs(86_400))
     {
         ctx.push(
@@ -311,8 +353,9 @@ pub(crate) fn integration_common(
             &with("poll_interval"),
             "must be between 10s and 1d; the type's default is used",
         );
+        *common.poll_interval = None;
     }
-    if let Some(t) = common.timeout
+    if let Some(t) = *common.timeout
         && (t.get() < Duration::from_secs(1) || t.get() > Duration::from_secs(120))
     {
         ctx.push(
@@ -320,7 +363,9 @@ pub(crate) fn integration_common(
             &with("timeout"),
             "must be between 1s and 120s; the type's default is used",
         );
+        *common.timeout = None;
     }
+    let name = common.name.clone();
 
     let mut tls_path = base.to_vec();
     tls_path.push(Seg::Key("tls"));
@@ -538,6 +583,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn log_filters() {
+        for ok in ["info", "scry_core=debug,info", "WARN", " off "] {
+            assert!(super::check_log_filter(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "verbose", "scry=loud", "=info", "a b=info"] {
+            assert!(super::check_log_filter(bad).is_err(), "{bad}");
+        }
+        let l = load_str("[general]\nlog_level = \"verbose\"\n");
+        assert_eq!(l.config.general.log_level, "info");
+        assert_eq!(l.diagnostics[0].line, Some(2));
+    }
+
+    #[test]
+    fn plain_http_vault_warns() {
+        let l = load_str(
+            "[vault]\nurl = \"http://vault.example.internal:8200\"\ntoken = \"credman:t\"\n",
+        );
+        assert!(l.config.vault.is_some());
+        assert!(
+            l.diagnostics[0].message.contains("unencrypted"),
+            "{:?}",
+            l.diagnostics
+        );
+        let l = load_str("[vault]\nurl = \"http://127.0.0.1:8200\"\ntoken = \"credman:t\"\n");
+        assert!(l.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn unknown_keys_in_sections_get_suggestions() {
+        let l = load_str("[general]\nautostrat = true\n");
+        assert!(
+            l.diagnostics[0]
+                .message
+                .contains("did you mean `autostart`"),
+            "{}",
+            l.diagnostics[0].message
+        );
+        let l = load_str("[general]\nzzzzzz = 1\n");
+        assert!(
+            l.diagnostics[0].message.contains("known keys:"),
+            "{}",
+            l.diagnostics[0].message
+        );
+    }
     #[test]
     fn never_confirm_warns() {
         let l = load_str("[actions]\nconfirm = \"never\"\n");

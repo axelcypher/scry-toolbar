@@ -85,6 +85,56 @@ impl NetError {
         }
     }
 
+    /// Replaces every occurrence of the given secret values in the error's texts.
+    pub fn redact(self, secrets: &[&str]) -> Self {
+        let r = |s: String| redact::text(&s, secrets);
+        match self {
+            Self::Config(m) => Self::Config(r(m)),
+            Self::Unreachable {
+                service,
+                host,
+                detail,
+            } => Self::Unreachable {
+                service,
+                host,
+                detail: r(detail),
+            },
+            Self::Timeout { .. } | Self::Unauthorized { .. } | Self::RateLimited { .. } => self,
+            Self::Tls {
+                service,
+                host,
+                detail,
+                presented_fingerprint,
+            } => Self::Tls {
+                service,
+                host,
+                detail: r(detail),
+                presented_fingerprint,
+            },
+            Self::Forbidden { service, detail } => Self::Forbidden {
+                service,
+                detail: r(detail),
+            },
+            Self::NotFound { service, path } => Self::NotFound {
+                service,
+                path: r(path),
+            },
+            Self::Status {
+                service,
+                status,
+                detail,
+            } => Self::Status {
+                service,
+                status,
+                detail: r(detail),
+            },
+            Self::Decode { service, detail } => Self::Decode {
+                service,
+                detail: r(detail),
+            },
+        }
+    }
+
     /// Whether repeating the same request later may succeed.
     pub fn is_transient(&self) -> bool {
         matches!(
@@ -107,6 +157,9 @@ fn host_of(url: &Url) -> String {
 
 /// Classifies a transport error of reqwest.
 pub(crate) fn classify(service: &str, url: &Url, err: reqwest::Error) -> NetError {
+    // reqwest's messages include the full URL, query parameters (API keys) and all; the host
+    // is reported separately and redacted.
+    let err = err.without_url();
     let service = service.to_owned();
     let host = host_of(url);
     if err.is_timeout() {

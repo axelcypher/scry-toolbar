@@ -323,6 +323,17 @@
             "null"
           ]
         },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "\"read-only\" hides and refuses every action that changes something, whatever the\nprovider itself declares. \"full\" cannot lift a read-only mode set elsewhere."
+        },
         "weight": {
           "description": "Ranking weight (0.1–3.0); 1.0 is neutral.",
           "format": "float",

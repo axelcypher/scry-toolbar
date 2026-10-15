@@ -125,6 +125,8 @@ timeout = "500ms"
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(names, ["photos", "git"], "{:#?}", l.diagnostics);
+        // The warning says "the type's default is used": the invalid value is really gone.
+        assert_eq!(l.config.integrations.services[1].timeout, None);
 
         let d: Vec<_> = l
             .diagnostics

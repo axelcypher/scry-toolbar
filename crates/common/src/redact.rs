@@ -46,6 +46,9 @@ pub fn is_sensitive_param(name: &str) -> bool {
         || lower.ends_with("_token")
         || lower.ends_with("_secret")
         || lower.ends_with("password")
+        // Session ids: Synology `_sid`, `sessionid`, `session_key`, …
+        || lower.ends_with("_sid")
+        || lower.contains("session")
 }
 
 /// Returns `true` if a header of this name carries a credential.

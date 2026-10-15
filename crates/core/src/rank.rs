@@ -2,7 +2,7 @@
 //!
 //! The score of a result combines
 //!
-//! * **match quality** `m` (0–1.35): fuzzy match of the query words against the title, the
+//! * **match quality** `m` (0–1.25): case-insensitive fuzzy match of the query words against the title, the
 //!   item's keywords and the subtitle (weighted 1.0 / 0.9 / 0.7), normalised by the best possible
 //!   score for the query length, plus a bonus for exact (+0.25) and prefix (+0.1) title matches.
 //!   Providers that decide relevance themselves set [`Item::relevance`] instead;
@@ -43,7 +43,7 @@ impl QueryMatcher {
         // Plain fuzzy atoms per word: no fzf syntax, so "!" or "^" in a query are literal.
         let pattern = Pattern::new(
             text,
-            CaseMatching::Smart,
+            CaseMatching::Ignore,
             Normalization::Smart,
             AtomKind::Fuzzy,
         );
@@ -76,7 +76,8 @@ impl QueryMatcher {
     /// Match quality of an item (see the module documentation), `None` if nothing matches.
     pub fn match_quality(&mut self, item: &Item) -> Option<f32> {
         if let Some(r) = item.relevance {
-            return Some(r);
+            // `relevance` is a public field: a provider may have set it directly.
+            return r.is_finite().then(|| r.clamp(0.0, 1.0));
         }
         if self.needle_chars == 0 {
             return Some(1.0);

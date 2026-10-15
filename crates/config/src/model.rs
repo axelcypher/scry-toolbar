@@ -341,4 +341,8 @@ pub struct ProviderSettings {
     /// Maximum number of results of this provider per query (1–200).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_results: Option<u16>,
+    /// "read-only" hides and refuses every action that changes something, whatever the
+    /// provider itself declares. "full" cannot lift a read-only mode set elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::integrations::AccessMode>,
 }

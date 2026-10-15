@@ -1,7 +1,10 @@
 //! HTTP client bound to one homelab system.
 
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use parking_lot::RwLock;
+use reqwest::header::HeaderValue;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use scry_common::redact;
 use scry_config::{HttpUrl, Tls};
@@ -46,8 +49,11 @@ impl RetryPolicy {
         }
         let exp = self.base_delay.saturating_mul(1u32 << (retry - 1).min(16));
         let capped = exp.min(self.max_delay);
-        // Cheap jitter without a random number generator: the clock's sub-millisecond noise.
-        let noise = Instant::now().elapsed().subsec_nanos() ^ std::process::id().rotate_left(retry);
+        // Cheap jitter without a random number generator: the wall clock's nanoseconds.
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let noise = nanos ^ std::process::id().rotate_left(retry);
         let factor = 0.8 + f64::from(noise % 400) / 1000.0;
         capped.mul_f64(factor)
     }
@@ -78,15 +84,34 @@ impl Default for HttpOptions {
     }
 }
 
+/// Largest response body read for a successful request.
+pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Largest error body read (only a short message is extracted from it).
+pub const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
 /// HTTP client for one system: base URL, TLS trust, timeouts, retries and error classification.
 ///
-/// Cloning is cheap; clones share the connection pool.
-#[derive(Debug, Clone)]
+/// The client knows the secrets of its connection ([`Http::register_secret`],
+/// [`Http::secret_header`]) and removes them from every error it returns, including error
+/// messages of the remote system that echo a token.
+///
+/// Cloning is cheap; clones share the connection pool and the registered secrets.
+#[derive(Clone)]
 pub struct Http {
     client: reqwest::Client,
     base: HttpUrl,
     retry: RetryPolicy,
     service: String,
+    secrets: Arc<RwLock<Vec<zeroize::Zeroizing<String>>>>,
+}
+
+impl std::fmt::Debug for Http {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Http")
+            .field("service", &self.service)
+            .field("base", &self.base.to_string())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Http {
@@ -116,7 +141,48 @@ impl Http {
             base,
             retry: options.retry,
             service: service.into(),
+            secrets: Arc::new(RwLock::new(Vec::new())),
         })
+    }
+
+    /// Remembers a credential of this connection so it never appears in an error message.
+    /// Values shorter than four characters are ignored (see [`redact::text`]).
+    pub fn register_secret(&self, value: &str) {
+        if value.len() < 4 {
+            return;
+        }
+        let mut secrets = self.secrets.write();
+        if !secrets.iter().any(|s| s.as_str() == value) {
+            secrets.push(zeroize::Zeroizing::new(value.to_owned()));
+        }
+    }
+
+    /// Adds a header that carries a credential: marked sensitive (hidden in `Debug` output of
+    /// requests) and registered for redaction.
+    pub fn secret_header(
+        &self,
+        builder: RequestBuilder,
+        name: &'static str,
+        value: &str,
+    ) -> Result<RequestBuilder, NetError> {
+        self.register_secret(value);
+        let mut header = HeaderValue::from_str(value).map_err(|_| {
+            NetError::Config(format!(
+                "the credential for {name} contains characters not allowed in a header"
+            ))
+        })?;
+        header.set_sensitive(true);
+        Ok(builder.header(name, header))
+    }
+
+    /// Removes registered secrets from an error.
+    fn scrub(&self, error: NetError) -> NetError {
+        let secrets = self.secrets.read();
+        if secrets.is_empty() {
+            return error;
+        }
+        let values: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+        error.redact(&values)
     }
 
     pub fn service(&self) -> &str {
@@ -196,7 +262,10 @@ impl Http {
                 Ok(response) => {
                     let status = response.status();
                     let retry_after = retry_after(&response);
-                    let body = response.text().await.unwrap_or_default();
+                    let body = read_limited(response, MAX_ERROR_BODY_BYTES)
+                        .await
+                        .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        .unwrap_or_default();
                     (
                         status_error(&self.service, &url, status.as_u16(), &body),
                         retry_after,
@@ -210,7 +279,7 @@ impl Http {
                 ms = elapsed.as_millis() as u64, error = %error, retry, "request failed"
             );
             if !retry {
-                return Err(error);
+                return Err(self.scrub(error));
             }
             tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
         }
@@ -219,22 +288,56 @@ impl Http {
 
     /// Sends the request and decodes a JSON response.
     pub async fn json<T: DeserializeOwned>(&self, builder: RequestBuilder) -> Result<T, NetError> {
+        let bytes = self.body(builder).await?;
+        serde_json::from_slice(&bytes.0).map_err(|e| {
+            self.scrub(NetError::Decode {
+                service: self.service.clone(),
+                detail: format!("{} (at {})", e, redact::url(&bytes.1)),
+            })
+        })
+    }
+
+    /// Sends the request and returns the body (at most [`MAX_BODY_BYTES`]) and the final URL.
+    pub async fn body(&self, builder: RequestBuilder) -> Result<(Vec<u8>, Url), NetError> {
         let response = self.send(builder).await?;
         let url = response.url().clone();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| classify(&self.service, &url, e))?;
-        serde_json::from_slice(&bytes).map_err(|e| NetError::Decode {
-            service: self.service.clone(),
-            detail: format!("{} (at {})", e, redact::url(&url)),
-        })
+        match read_limited(response, MAX_BODY_BYTES).await {
+            Ok(bytes) => Ok((bytes, url)),
+            Err(Overflow::Transport(e)) => Err(self.scrub(classify(&self.service, &url, e))),
+            Err(Overflow::TooLarge) => Err(NetError::Decode {
+                service: self.service.clone(),
+                detail: format!(
+                    "the response is larger than {} MiB",
+                    MAX_BODY_BYTES / (1024 * 1024)
+                ),
+            }),
+        }
     }
 
     /// `GET path` and decode JSON.
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, NetError> {
         self.json(self.get(path)?).await
     }
+}
+
+enum Overflow {
+    Transport(reqwest::Error),
+    TooLarge,
+}
+
+/// Reads a body chunk by chunk, stopping at `limit` bytes.
+async fn read_limited(mut response: Response, limit: usize) -> Result<Vec<u8>, Overflow> {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(Overflow::TooLarge);
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(Overflow::Transport)? {
+        if out.len() + chunk.len() > limit {
+            return Err(Overflow::TooLarge);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 fn retry_after(response: &Response) -> Option<Duration> {
@@ -425,6 +528,105 @@ mod tests {
         assert!(e.to_string().contains(&format!("127.0.0.1:{port}")), "{e}");
     }
 
+    /// No error type may carry a secret from the query string or one the server echoes back.
+    #[tokio::test]
+    async fn errors_never_contain_secrets() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/status"))
+            .respond_with(
+                ResponseTemplate::new(500)
+                    .set_body_string("internal error for api_key=SuperSecret123"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/decode"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{not json"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/echo"))
+            .respond_with(
+                ResponseTemplate::new(400).set_body_json(
+                    serde_json::json!({"message": "token hvs.EchoedToken is invalid"}),
+                ),
+            )
+            .mount(&server)
+            .await;
+        let h = http(&server, RetryPolicy::NONE);
+        h.register_secret("SuperSecret123");
+        let check = |e: NetError| {
+            let text = format!("{e} {e:?}");
+            assert!(!text.contains("SuperSecret123"), "{text}");
+            assert!(!text.contains("hvs.EchoedToken"), "{text}");
+        };
+        check(
+            h.get_json::<serde_json::Value>("status?api_key=SuperSecret123")
+                .await
+                .unwrap_err(),
+        );
+        check(
+            h.get_json::<serde_json::Value>("decode?api_key=SuperSecret123")
+                .await
+                .unwrap_err(),
+        );
+        let req = h
+            .secret_header(h.get("echo").unwrap(), "X-Vault-Token", "hvs.EchoedToken")
+            .unwrap();
+        check(h.json::<serde_json::Value>(req).await.unwrap_err());
+
+        // Transport errors do not include the URL either.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let base: HttpUrl = format!("http://127.0.0.1:{port}").parse().unwrap();
+        let dead = Http::new(
+            "Test",
+            base,
+            &HttpOptions {
+                retry: RetryPolicy::NONE,
+                ..HttpOptions::default()
+            },
+        )
+        .unwrap();
+        check(
+            dead.get_json::<serde_json::Value>("x?token=SuperSecret123")
+                .await
+                .unwrap_err(),
+        );
+    }
+
+    #[tokio::test]
+    async fn secret_headers_are_sensitive() {
+        let server = MockServer::start().await;
+        let h = http(&server, RetryPolicy::NONE);
+        let req = h
+            .secret_header(h.get("x").unwrap(), "X-Vault-Token", "hvs.abcdef")
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(req.headers()["x-vault-token"].is_sensitive());
+        assert!(!format!("{req:?}").contains("hvs.abcdef"));
+        assert!(
+            h.secret_header(h.get("x").unwrap(), "X-Bad", "line\nbreak")
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_bodies_are_refused() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/big"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b' '; MAX_BODY_BYTES + 1]))
+            .mount(&server)
+            .await;
+        let e = http(&server, RetryPolicy::NONE)
+            .get_json::<serde_json::Value>("big")
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Decode);
+        assert!(e.to_string().contains("larger than"), "{e}");
+    }
     #[test]
     fn retry_delays_grow_and_are_capped() {
         let p = RetryPolicy {

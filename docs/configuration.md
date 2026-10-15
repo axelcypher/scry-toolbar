@@ -35,7 +35,9 @@ mistake only disables the part it is in:
 
 Every message names the line and the key, e.g.
 `error: line 12, integrations.services[1].url: only http:// and https:// URLs are supported; the entry "cloud" is skipped`.
-Unknown keys get a "did you mean" suggestion. Messages never repeat a secret value.
+Unknown keys get a "did you mean" suggestion when a known key is close, otherwise the list of
+known keys. Messages never repeat a secret value: a number or a pasted credential in a secret
+field is reported without quoting it.
 
 ## Value types
 
@@ -63,7 +65,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 | `hide_on_blur` | `true` | Hide the launcher when it loses the focus. |
 | `position` | `"cursor-monitor"` | Monitor to open on: `"cursor-monitor"`, `"focused-monitor"`, `"primary"`. |
 | `fullscreen` | `"ignore"` | While a fullscreen application is in front: `"ignore"` the hotkey, open on an `"other-monitor"`, or `"show"` anyway. |
-| `log_level` | `"info"` | Log filter (`RUST_LOG` syntax). `SCRY_LOG` overrides it. |
+| `log_level` | `"info"` | Log filter: comma-separated `level` or `target=level` directives with `trace`, `debug`, `info`, `warn`, `error`, `off` (e.g. `"scry_core=debug,info"`). An invalid filter falls back to `"info"` with a warning. `SCRY_LOG` overrides it. |
 
 ## `[appearance]`
 
@@ -100,7 +102,7 @@ share a keyword (a warning tells you); both take part.
 ### Ranking
 
 `score = (0.7 · match + 0.3 · frecency) · weight`. *match* is the fuzzy match of the query words
-(in any order, accents ignored) against the title, the result's own keywords (aliases, IP
+(in any order, case and accents ignored) against the title, the result's own keywords (aliases, IP
 addresses) and the subtitle, with bonuses for exact and prefix matches. *frecency* grows with
 every choice and halves every `frecency_half_life`; a result chosen after typing a query that
 starts like the current one (or that the current one starts with) counts five times as much. *weight* is the provider weight.
@@ -110,12 +112,15 @@ starts like the current one (or that the current one starts with) counts five ti
 | Key | Default | Description |
 |---|---|---|
 | `confirm` | `"dangerous"` | Which actions ask first: `"dangerous"` (stop, reboot, delete), `"changes"` (also start, deploy, toggle) or `"never"` (warning). |
-| `audit_log` | `true` | Record every action that changes a system: time, result, action, outcome. |
+| `audit_log` | `true` | Record every action that changes a system: time, result, action, outcome. The entry is written before the action runs and completed afterwards; if it cannot be written, the action does not run. |
 | `audit_retention` | `"90d"` | 1d–3650d. |
 
 Risk levels: *safe* (open, copy), *change* (easy to undo), *dangerous* (interrupts or destroys).
-Integrations in `mode = "read-only"` never offer anything but safe actions, and the engine
-refuses them even if asked directly.
+Integrations in `mode = "read-only"` (or providers with `[providers.<id>] mode = "read-only"`)
+never offer anything but safe actions, and the engine refuses them even if asked directly.
+Confirmation is a second, explicit step in the launcher; it applies only to the action that
+asked for it and expires after two minutes. Results of remote systems may only open web
+addresses (`http`, `https`); they cannot start programs or open local files.
 
 ## `[vault]`
 
@@ -124,12 +129,12 @@ message, and everything else keeps working.
 
 | Key | Default | Description |
 |---|---|---|
-| `url` | required | Address of Vault. |
+| `url` | required | Address of Vault. `http://` to another machine is accepted with a warning: the token would travel unencrypted. |
 | `auth` | `"token"` | `"token"` or `"approle"`. |
 | `token` | | Secret reference to a Vault token (`auth = "token"`). Not a `vault:` reference. |
 | `role_id` | | AppRole role id (`auth = "approle"`). |
 | `secret_id` | | Secret reference to the AppRole secret id. Not a `vault:` reference. |
-| `approle_mount` | `"approle"` | Mount path of the AppRole method. |
+| `approle_mount` | `"approle"` | Mount path of the AppRole method; nested mounts like `"team/approle"` work. |
 | `namespace` | | Vault Enterprise namespace. |
 | `cache_ttl` | `"10m"` | 0s–24h. How long read secrets stay in memory. |
 | `timeout` | `"10s"` | 1s–60s. |
@@ -149,6 +154,7 @@ Overrides for one provider, e.g. `[providers.files]`.
 | `global` | | Take part in searches without a keyword. |
 | `weight` | 0.1–3.0 | Ranking weight, 1.0 is neutral. |
 | `max_results` | 1–200 | Results per query (default 30). |
+| `mode` | | `"read-only"` forces read-only for this provider; `"full"` cannot lift a read-only mode the provider or its integration entry sets. |
 
 ## `[[integrations.<type>]]`
 
@@ -190,12 +196,14 @@ Credentials never appear in `scry.toml`. A field that needs one holds a referenc
 | Reference | Source |
 |---|---|
 | `credman:<name>` | Windows Credential Manager, generic credential `<name>`. Store it with `scryctl secrets set <name>`, the settings window, or `cmdkey /generic:<name> /user:scry /pass`. |
-| `vault:<mount>/<path>#<field>` | Field of a KV v2 secret in Vault. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. |
+| `vault:<mount>/<path>#<field>` | Field of a KV v2 secret in Vault. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. The mount is the first path segment; KV mounts with several segments (`team/kv`) are not supported yet. |
 | `env:<NAME>` | Environment variable of the Scry process. |
 
 Anything else is rejected, so a pasted token never ends up in the file by accident ("this looks
 like a secret written directly into the configuration"). Resolved secrets are held in memory only
-as long as needed and are wiped when dropped; they never appear in logs or error messages.
+as long as needed and are wiped when dropped. Every HTTP client knows the secrets of its
+connection and removes them from its error messages, together with the address of the failed
+request (query parameters often carry API keys), so they do not reach logs or the launcher.
 
 ## TLS
 

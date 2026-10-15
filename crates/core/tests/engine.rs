@@ -277,11 +277,64 @@ async fn read_only_hides_and_refuses_changes() {
     assert_eq!(actions, ["open"]);
     let e = s
         .engine
-        .execute("px:vm/100", "vm.stop", true, "web")
+        .execute("px:vm/100", "vm.stop", None, "web")
         .await
         .unwrap_err();
     assert_eq!(e, ExecError::UnknownAction("vm.stop".into()));
     assert!(px.executed.lock().is_empty());
+}
+
+#[tokio::test]
+async fn results_on_screen_obey_a_new_read_only_mode() {
+    let full = Arc::new(Mock::new("px", &[]).items(vec![vm_item()]));
+    let s = setup(vec![full.clone()], config(), IndexMap::new());
+    let _ = last(s.engine.search("web")).await;
+    // The configuration changes to read-only while the result is still shown.
+    let ro = Arc::new(
+        Mock::new("px", &[])
+            .items(vec![vm_item()])
+            .info(|i| i.mode(AccessMode::ReadOnly)),
+    );
+    s.engine.set_providers(vec![ro.clone()], &IndexMap::new());
+    let e = s
+        .engine
+        .execute("px:vm/100", "vm.start", None, "web")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e,
+        ExecError::ReadOnly {
+            provider: "PX".into()
+        }
+    );
+    assert!(full.executed.lock().is_empty() && ro.executed.lock().is_empty());
+    let audit = s.history.audit_entries(10).unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].outcome, AuditOutcome::Refused);
+    // Safe actions still work.
+    s.engine
+        .execute("px:vm/100", "open", None, "web")
+        .await
+        .unwrap();
+    // A provider that is gone runs nothing at all.
+    s.engine.set_providers(Vec::new(), &IndexMap::new());
+    assert_eq!(
+        s.engine
+            .execute("px:vm/100", "open", None, "web")
+            .await
+            .unwrap_err(),
+        ExecError::UnknownItem
+    );
+}
+
+/// First call: confirmation required, returns the token. Second call with the token runs it.
+async fn confirm_and_run(s: &Setup, item: &str, action: &str) -> Result<ActionOutcome, ExecError> {
+    match s.engine.execute(item, action, None, "web").await {
+        Err(ExecError::ConfirmationRequired { token, .. }) => {
+            s.engine.execute(item, action, Some(&token), "web").await
+        }
+        other => other,
+    }
 }
 
 #[tokio::test]
@@ -294,24 +347,21 @@ async fn confirmation_policy_and_invoke() {
     // Dangerous needs confirmation, Change does not under the default policy.
     let e = s
         .engine
-        .execute("px:vm/100", "vm.stop", false, "web")
+        .execute("px:vm/100", "vm.stop", None, "web")
         .await
         .unwrap_err();
     assert!(
-        matches!(e, ExecError::ConfirmationRequired { risk: Risk::Dangerous, ref prompt } if prompt.contains("Stop"))
+        matches!(e, ExecError::ConfirmationRequired { risk: Risk::Dangerous, ref prompt, .. } if prompt.contains("Stop"))
     );
     assert!(px.executed.lock().is_empty());
     let out = s
         .engine
-        .execute("px:vm/100", "vm.start", false, "web")
+        .execute("px:vm/100", "vm.start", None, "web")
         .await
         .unwrap();
     assert_eq!(out.message.as_deref(), Some("vm.start vm/100"));
     assert!(out.refresh);
-    s.engine
-        .execute("px:vm/100", "vm.stop", true, "web")
-        .await
-        .unwrap();
+    confirm_and_run(&s, "px:vm/100", "vm.stop").await.unwrap();
     let executed = px.executed.lock().clone();
     assert_eq!(executed.len(), 2);
     assert_eq!(
@@ -326,7 +376,11 @@ async fn confirmation_policy_and_invoke() {
     let audit = s.history.audit_entries(10).unwrap();
     assert_eq!(audit.len(), 2);
     assert_eq!(audit[0].action_id, "vm.stop");
-    assert_eq!(audit[0].outcome, AuditOutcome::Ok);
+    assert_eq!(
+        audit[0].outcome,
+        AuditOutcome::Ok,
+        "the started entry is completed"
+    );
 
     // Under "changes" a start asks too.
     s.engine.set_config(EngineConfig {
@@ -335,7 +389,7 @@ async fn confirmation_policy_and_invoke() {
     });
     let e = s
         .engine
-        .execute("px:vm/100", "vm.start", false, "web")
+        .execute("px:vm/100", "vm.start", None, "web")
         .await
         .unwrap_err();
     assert!(matches!(
@@ -347,6 +401,155 @@ async fn confirmation_policy_and_invoke() {
     ));
 }
 
+#[tokio::test]
+async fn confirmation_tokens_are_bound_and_single_use() {
+    let px = Arc::new(Mock::new("px", &[]).items(vec![vm_item()]));
+    let s = setup(
+        vec![px.clone()],
+        EngineConfig {
+            confirm: ConfirmPolicy::Changes,
+            ..config()
+        },
+        IndexMap::new(),
+    );
+    let _ = last(s.engine.search("web")).await;
+    let Err(ExecError::ConfirmationRequired { token, .. }) =
+        s.engine.execute("px:vm/100", "vm.start", None, "web").await
+    else {
+        panic!("confirmation expected");
+    };
+    // A token for "start" does not confirm "stop", and is consumed by the attempt.
+    let e = s
+        .engine
+        .execute("px:vm/100", "vm.stop", Some(&token), "web")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ExecError::ConfirmationRequired { .. }));
+    let e = s
+        .engine
+        .execute("px:vm/100", "vm.start", Some(&token), "web")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e, ExecError::ConfirmationRequired { .. }),
+        "single use"
+    );
+    // An invented token does nothing.
+    let e = s
+        .engine
+        .execute("px:vm/100", "vm.start", Some("0000"), "web")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ExecError::ConfirmationRequired { .. }));
+    assert!(px.executed.lock().is_empty());
+    confirm_and_run(&s, "px:vm/100", "vm.start").await.unwrap();
+    assert_eq!(px.executed.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn remote_providers_may_only_open_web_addresses() {
+    let items = vec![
+        Item::new("web", "web link").action(Action::open("https://ok.example")),
+        Item::new("cmd", "cmd link").action(Action::open(r"C:\Windows\System32\cmd.exe")),
+        Item::new("file", "file link").action(Action::open("file:///C:/x")),
+        Item::new("unc", "unc link").action(Action::open(r"\\server\share")),
+        Item::new("launch", "launch link").action(Action::new(
+            "run",
+            "Run",
+            Risk::Safe,
+            ActionKind::Launch {
+                program: "calc.exe".into(),
+                args: vec![],
+                cwd: None,
+                elevated: false,
+            },
+        )),
+        Item::new("mixed", "mixed link")
+            .action(Action::open("calc.exe"))
+            .action(Action::copy("copy", "Copy", "x")),
+    ];
+    let remote = Arc::new(
+        Mock::new("remote", &[])
+            .items(items.clone())
+            .info(|i| ProviderInfo { remote: true, ..i }),
+    );
+    let local = Arc::new(Mock::new("local", &[]).items(items));
+    let s = setup(vec![remote, local], config(), IndexMap::new());
+    let (u, _) = last(s.engine.search("link")).await;
+    let remote_ids: Vec<_> = u
+        .items
+        .iter()
+        .filter(|r| r.provider == "remote")
+        .map(|r| r.item.id.as_str())
+        .collect();
+    assert_eq!(remote_ids.len(), 2, "{remote_ids:?}");
+    assert!(remote_ids.contains(&"remote:web") && remote_ids.contains(&"remote:mixed"));
+    let mixed = u
+        .items
+        .iter()
+        .find(|r| r.item.id == "remote:mixed")
+        .unwrap();
+    assert_eq!(
+        mixed.item.actions.len(),
+        1,
+        "the program action is dropped, copy stays"
+    );
+    assert_eq!(
+        u.items.iter().filter(|r| r.provider == "local").count(),
+        6,
+        "local providers are not limited"
+    );
+    assert!(s.platform.calls.lock().is_empty());
+}
+
+#[tokio::test]
+async fn panicking_provider_is_reported_as_failed() {
+    struct Panics;
+    #[async_trait]
+    impl Provider for Panics {
+        fn info(&self) -> ProviderInfo {
+            ProviderInfo::local("boom", "Boom")
+        }
+        async fn search(&self, _: &Query) -> Result<Vec<Item>, ProviderError> {
+            panic!("provider bug");
+        }
+    }
+    let ok = Arc::new(Mock::new("ok", &["x"]));
+    let s = setup(vec![Arc::new(Panics), ok], config(), IndexMap::new());
+    let (u, _) = last(s.engine.search("x")).await;
+    assert!(u.done);
+    let boom = u.providers.iter().find(|p| p.id == "boom").unwrap();
+    assert!(
+        matches!(&boom.state, ProviderState::Failed { error, .. } if error.code.as_deref() == Some("crashed")),
+        "{boom:?}"
+    );
+    assert_eq!(ids(&u), ["ok:x"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_newest_of_concurrent_searches_always_completes() {
+    let p = Arc::new(Mock::new("p", &["x"]).delay(Duration::from_millis(2)));
+    let s = setup(vec![p], config(), IndexMap::new());
+    for round in 1..=200u64 {
+        let a = s.engine.clone();
+        let b = s.engine.clone();
+        let (ra, rb) = tokio::join!(
+            tokio::spawn(async move { a.search("x") }),
+            tokio::spawn(async move { b.search("x") })
+        );
+        let mut finals = Vec::new();
+        for rx in [ra.unwrap(), rb.unwrap()] {
+            let mut rx = rx;
+            while let Some(u) = rx.recv().await {
+                if u.done {
+                    finals.push(u.generation);
+                }
+            }
+        }
+        // Two generations per round: exactly the later one completes.
+        assert_eq!(finals, vec![round * 2], "round {round}");
+    }
+}
 #[tokio::test]
 async fn platform_actions_and_errors() {
     let p = Arc::new(
@@ -360,7 +563,7 @@ async fn platform_actions_and_errors() {
     let _ = last(s.engine.search("url")).await;
     let out = s
         .engine
-        .execute("p:u", "copy-url", false, "url")
+        .execute("p:u", "copy-url", None, "url")
         .await
         .unwrap();
     assert!(out.close);
@@ -371,16 +574,13 @@ async fn platform_actions_and_errors() {
     *s.platform.fail_with.lock() = Some("clipboard busy".into());
     assert_eq!(
         s.engine
-            .execute("p:u", "copy-url", false, "url")
+            .execute("p:u", "copy-url", None, "url")
             .await
             .unwrap_err(),
         ExecError::Platform("clipboard busy".into())
     );
     assert_eq!(
-        s.engine
-            .execute("p:nope", "x", false, "")
-            .await
-            .unwrap_err(),
+        s.engine.execute("p:nope", "x", None, "").await.unwrap_err(),
         ExecError::UnknownItem
     );
 }
@@ -392,7 +592,7 @@ async fn chosen_results_rank_higher_next_time() {
     let (u, _) = last(s.engine.search("note")).await;
     assert_eq!(ids(&u)[0], "p:note-alpha");
     s.engine
-        .execute("p:note-beta", "open", false, "note")
+        .execute("p:note-beta", "open", None, "note")
         .await
         .unwrap();
     let (u, _) = last(s.engine.search("note")).await;
@@ -431,7 +631,7 @@ async fn empty_query_shows_recent_results() {
     let s = setup(vec![p.clone()], config(), IndexMap::new());
     let _ = last(s.engine.search("alpha")).await;
     s.engine
-        .execute("p:alpha", "open", false, "alpha")
+        .execute("p:alpha", "open", None, "alpha")
         .await
         .unwrap();
     let (u, count) = last(s.engine.search("")).await;
@@ -443,10 +643,7 @@ async fn empty_query_shows_recent_results() {
         "providers are not asked for an empty query"
     );
     // Recent results stay executable.
-    s.engine
-        .execute("p:alpha", "open", false, "")
-        .await
-        .unwrap();
+    s.engine.execute("p:alpha", "open", None, "").await.unwrap();
     s.engine.forget("p:alpha");
     let (u, _) = last(s.engine.search(" ")).await;
     assert!(u.items.is_empty());
@@ -486,6 +683,42 @@ async fn overrides_disable_rekey_and_weigh() {
     );
 }
 
+#[tokio::test]
+async fn configuration_forces_read_only() {
+    let px = Arc::new(Mock::new("px", &[]).items(vec![vm_item()]));
+    let mut o = IndexMap::new();
+    o.insert(
+        "px".to_owned(),
+        ProviderSettings {
+            mode: Some(AccessMode::ReadOnly),
+            ..ProviderSettings::default()
+        },
+    );
+    let s = setup(vec![px.clone()], config(), o);
+    let (u, _) = last(s.engine.search("web")).await;
+    assert_eq!(
+        u.items[0].item.actions.len(),
+        1,
+        "only the safe open action is offered"
+    );
+    // A read-only provider cannot be switched to full by configuration.
+    let ro = Arc::new(
+        Mock::new("ro", &[])
+            .items(vec![vm_item()])
+            .info(|i| i.mode(AccessMode::ReadOnly)),
+    );
+    let mut o = IndexMap::new();
+    o.insert(
+        "ro".to_owned(),
+        ProviderSettings {
+            mode: Some(AccessMode::Full),
+            ..ProviderSettings::default()
+        },
+    );
+    s.engine.set_providers(vec![ro], &o);
+    let (u, _) = last(s.engine.search("web")).await;
+    assert_eq!(u.items[0].item.actions.len(), 1);
+}
 #[tokio::test]
 async fn duplicates_and_items_without_actions_are_dropped() {
     let p = Arc::new(Mock::new("p", &[]).items(vec![
