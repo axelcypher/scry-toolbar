@@ -27,6 +27,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
+| 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
 
 ## Offene Punkte
 
@@ -36,22 +37,24 @@ nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/rev
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
 
-**Phase 2 (Stand nach Versuch 2, Note 8.6):** bestanden. Die Befunde aus Versuch 1 sind behoben
-(`2a0d413..0282eeb`); teilweise bzw. weitgehend behoben sind nur P2-N4 (Entfernen in
-Inline-Einträgen, jetzt P2v2-M1), P2-M6 (Reste in P2v2-N5), P2-M7 (App-Verdrahtung ohne Tests) und
-P2-N13 (Tray-Reload auf dem Hauptthread, P2v2-N9). Die Reviewer-Tests aus Versuch 1 laufen als
-`app/tests/review_phase2_v1.rs` und `ui/src/review/phase-2-attempt-1.test.ts`. Offen (für einen
-Nachtrags-Review):
+**Phase 2 (Stand nach Versuch 3, Nachtrag, Note 8.8):** bestanden. Die Befunde aus Versuch 1 sind
+behoben (`2a0d413..0282eeb`), die aus Versuch 2 ebenfalls (`84cae14..b7503d6`): P2v2-M1 und
+N2–N9 vollständig, N1 weitgehend (Rest: P2v3-N1). Die Reviewer-Tests aus Versuch 1 und 2 laufen
+als `app/tests/review_phase2_v1.rs`, `app/tests/review_phase2_v2.rs`,
+`ui/src/review/phase-2-attempt-1.test.ts` und `ui/src/review/phase-2-attempt-2.test.ts`. Offen
+(für einen weiteren Nachtrags-Review):
 
-- Mittel: Leeren eines Felds in einem Inline-Eintrag (`services = [{ … }]`) wird still verworfen,
-  die Oberfläche meldet trotzdem „Gespeichert“ (P2v2-M1).
-- Niedrig: gehaltenes `Alt+Zahl`/Aktionskürzel führt die Aktion mehrfach aus (N1);
-  `settings_load` mischt aktive Konfiguration und Datei-Revision (N2); Autostart: Schreibfehler
-  unsichtbar, Grenzfall „in Windows deaktiviert“ (N3); „Beenden“ verwirft ungespeicherte
-  Einstellungen (N4); Diagnosen, Fehler der Settings-Befehle und Fenstertitel nur englisch (N5);
-  Lesefehler heißen „cannot write“ (N6); `api.providers` im Launcher ohne Freigabe (N7); doppelt
-  kodierte Zeichen in `edit.rs` (N8); Kleinigkeiten: Tray-Reload auf dem Hauptthread, dauerhaftes
-  `effects_failed`, Chip-Entfernen nach Wert, Präfix-Hinweis, CHANGELOG-Testaussage (N9).
-- Reviewer-Tests: `review-tests/phase-2-attempt-2.rs` (nach `app/tests/review_phase2_v2.rs`) und
-  `review-tests/phase-2-attempt-2.test.ts` (nach `ui/src/review/`); die `befund_`-Tests belegen M1,
-  N1, N6 und N7.
+- Mittel: Die Ersatzsuche lässt sich im Einstellungsfenster nicht abschalten. Ein geleertes Feld
+  entfernt den Schlüssel, und es gilt wieder `"g"`. Hat die Datei ein eigenes Keyword, meldet das
+  Fenster dabei „Gespeichert“ (P2v3-M1).
+- Niedrig:
+  - Gehaltenes `Tab` schließt das Aktionspanel gleich wieder, weil das Panel `e.repeat` nicht
+    prüft (N1).
+  - Nach „Nicht gespeichert: keine Änderung“ bleibt das Formular ungespeichert; Schließen und
+    Beenden lassen sich nur über „Verwerfen“ auflösen (N2).
+  - Kleinigkeiten (N3): `refused_backdrop` hängt von der Reihenfolge der Fenster ab; englische
+    Details (Pfadfehler, serde-Typnamen); `set` prüft in Inline-Listen nicht, dass ein Eintrag
+    eine Tabelle bleibt.
+- Reviewer-Tests: `review-tests/phase-2-attempt-3.rs` (nach `app/tests/review_phase2_v3.rs`) und
+  `review-tests/phase-2-attempt-3.test.ts` (nach `ui/src/review/`). Die `befund_`-Tests belegen M1
+  und N1.
