@@ -101,6 +101,27 @@
       },
       "type": "object"
     },
+    "Apps": {
+      "additionalProperties": false,
+      "description": "Installed applications.",
+      "properties": {
+        "exclude": {
+          "description": "Applications whose name contains one of these texts are left out (e.g. \"Uninstall\").",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extra_folders": {
+          "description": "Additional folders with shortcuts (`.lnk`) or programs to offer as applications.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Backdrop": {
       "description": "Material behind the launcher window.",
       "oneOf": [
@@ -155,6 +176,32 @@
       "description": "A duration with one unit: ms, s, m, h or d, e.g. \"30s\" or \"5m\".",
       "pattern": "^\\s*[0-9]+\\s*(ms|s|m|min|h|d)\\s*$",
       "type": "string"
+    },
+    "Files": {
+      "additionalProperties": false,
+      "description": "File search through Everything (voidtools).",
+      "properties": {
+        "everything": {
+          "description": "Path of Everything.exe, to start it when it is not running; found automatically when\nunset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exclude": {
+          "description": "Folders whose files are left out (prefix match, e.g. \"C:\\\\Windows\").",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "preview_text": {
+          "default": true,
+          "description": "Show the beginning of small text files in the preview.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "FullscreenPolicy": {
       "description": "Behaviour of the hotkey while a fullscreen application (game, video) is in front.",
@@ -290,6 +337,58 @@
           "type": "string"
         }
       ]
+    },
+    "Obsidian": {
+      "additionalProperties": false,
+      "description": "Obsidian notes.",
+      "properties": {
+        "auto_detect": {
+          "default": true,
+          "description": "Find the vaults Obsidian knows (from its settings in %APPDATA%\\obsidian).",
+          "type": "boolean"
+        },
+        "exclude_folders": {
+          "description": "Folders inside a vault that are left out (\".trash\" and \".obsidian\" always are).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "full_text": {
+          "default": true,
+          "description": "Search the text of notes, not only titles, aliases and tags.",
+          "type": "boolean"
+        },
+        "vaults": {
+          "description": "Additional vaults.",
+          "items": {
+            "$ref": "#/$defs/ObsidianVault"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ObsidianVault": {
+      "additionalProperties": false,
+      "description": "An Obsidian vault.",
+      "properties": {
+        "name": {
+          "description": "Vault name as Obsidian knows it; the folder name when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Folder of the vault.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
     },
     "ProviderSettings": {
       "additionalProperties": false,
@@ -625,6 +724,80 @@
         }
       ]
     },
+    "Web": {
+      "additionalProperties": false,
+      "description": "Web search shortcuts.",
+      "properties": {
+        "engines": {
+          "default": [
+            {
+              "keyword": "g",
+              "name": "Google",
+              "url": "https://www.google.com/search?q={query}"
+            },
+            {
+              "keyword": "ddg",
+              "name": "DuckDuckGo",
+              "url": "https://duckduckgo.com/?q={query}"
+            },
+            {
+              "keyword": "gh",
+              "name": "GitHub",
+              "url": "https://github.com/search?q={query}&type=repositories"
+            },
+            {
+              "keyword": "yt",
+              "name": "YouTube",
+              "url": "https://www.youtube.com/results?search_query={query}"
+            },
+            {
+              "keyword": "wiki",
+              "name": "Wikipedia",
+              "url": "https://de.wikipedia.org/w/index.php?search={query}"
+            },
+            {
+              "keyword": "maps",
+              "name": "Google Maps",
+              "url": "https://www.google.com/maps/search/{query}"
+            }
+          ],
+          "description": "The engines; this list replaces the built-in one (Google, DuckDuckGo, GitHub, YouTube,\nWikipedia, Google Maps).",
+          "items": {
+            "$ref": "#/$defs/WebEngine"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "WebEngine": {
+      "additionalProperties": false,
+      "description": "A web search shortcut.",
+      "properties": {
+        "global": {
+          "description": "Also offer this engine in searches without a keyword (as a last result).",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that searches with this engine (\"g\", \"ddg\").",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name (\"Google\").",
+          "type": "string"
+        },
+        "url": {
+          "description": "Address with `{query}` where the search text goes, e.g.\n\"https://duckduckgo.com/?q={query}\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "keyword",
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
     "WindowPosition": {
       "description": "Monitor on which the launcher opens.",
       "oneOf": [
@@ -671,6 +844,18 @@
         "width": 760
       }
     },
+    "apps": {
+      "$ref": "#/$defs/Apps",
+      "default": {},
+      "description": "Installed applications."
+    },
+    "files": {
+      "$ref": "#/$defs/Files",
+      "default": {
+        "preview_text": true
+      },
+      "description": "File search (Everything)."
+    },
     "general": {
       "$ref": "#/$defs/General",
       "default": {
@@ -687,6 +872,14 @@
       "$ref": "#/$defs/Integrations",
       "default": {},
       "description": "Connections to homelab systems."
+    },
+    "obsidian": {
+      "$ref": "#/$defs/Obsidian",
+      "default": {
+        "auto_detect": true,
+        "full_text": true
+      },
+      "description": "Obsidian notes."
     },
     "providers": {
       "additionalProperties": {
@@ -723,6 +916,44 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "web": {
+      "$ref": "#/$defs/Web",
+      "default": {
+        "engines": [
+          {
+            "keyword": "g",
+            "name": "Google",
+            "url": "https://www.google.com/search?q={query}"
+          },
+          {
+            "keyword": "ddg",
+            "name": "DuckDuckGo",
+            "url": "https://duckduckgo.com/?q={query}"
+          },
+          {
+            "keyword": "gh",
+            "name": "GitHub",
+            "url": "https://github.com/search?q={query}&type=repositories"
+          },
+          {
+            "keyword": "yt",
+            "name": "YouTube",
+            "url": "https://www.youtube.com/results?search_query={query}"
+          },
+          {
+            "keyword": "wiki",
+            "name": "Wikipedia",
+            "url": "https://de.wikipedia.org/w/index.php?search={query}"
+          },
+          {
+            "keyword": "maps",
+            "name": "Google Maps",
+            "url": "https://www.google.com/maps/search/{query}"
+          }
+        ]
+      },
+      "description": "Web search shortcuts."
     }
   },
   "title": "Config",

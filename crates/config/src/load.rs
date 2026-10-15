@@ -158,6 +158,10 @@ pub fn load_str(text: &str) -> Loaded {
             "search" => config.search = ctx.load_section(&["search"], value),
             "actions" => config.actions = ctx.load_section(&["actions"], value),
             "vault" => config.vault = ctx.load_optional(&["vault"], value),
+            "web" => config.web = ctx.load_section(&["web"], value),
+            "files" => config.files = ctx.load_section(&["files"], value),
+            "apps" => config.apps = ctx.load_section(&["apps"], value),
+            "obsidian" => config.obsidian = ctx.load_section(&["obsidian"], value),
             "providers" => config.providers = ctx.load_providers(value),
             "integrations" => match value.as_table() {
                 Some(t) => config.integrations = Integrations::load(t, &mut ctx),
@@ -186,6 +190,10 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "search",
     "actions",
     "vault",
+    "web",
+    "files",
+    "apps",
+    "obsidian",
     "providers",
     "integrations",
 ];

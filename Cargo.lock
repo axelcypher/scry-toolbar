@@ -3802,6 +3802,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "scry-local"
+version = "0.1.0"
+dependencies = [
+ "notify",
+ "parking_lot",
+ "proptest",
+ "scry-common",
+ "scry-config",
+ "scry-core",
+ "scry-win",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "scry-net"
 version = "0.1.0"
 dependencies = [
@@ -3849,6 +3869,8 @@ dependencies = [
 name = "scry-win"
 version = "0.1.0"
 dependencies = [
+ "parking_lot",
+ "png 0.18.1",
  "scry-config",
  "scry-core",
  "tempfile",

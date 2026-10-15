@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::duration::Dur;
 use crate::hotkey::Hotkey;
 use crate::integrations::Integrations;
+use crate::local::{Apps, Files, Obsidian, Web};
 use crate::secret_ref::SecretRef;
 use crate::types::{Color, HttpUrl, Tls};
 
@@ -34,6 +35,18 @@ pub struct Config {
     /// HashiCorp Vault as an optional secret source for `vault:` references.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault: Option<Vault>,
+    /// Web search shortcuts.
+    #[serde(default)]
+    pub web: Web,
+    /// File search (Everything).
+    #[serde(default)]
+    pub files: Files,
+    /// Installed applications.
+    #[serde(default)]
+    pub apps: Apps,
+    /// Obsidian notes.
+    #[serde(default)]
+    pub obsidian: Obsidian,
     /// Per-provider overrides, keyed by provider id (e.g. `files`, `apps`, `calc`).
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub providers: IndexMap<String, ProviderSettings>,
@@ -55,6 +68,10 @@ impl Default for Config {
             search: Search::default(),
             actions: Actions::default(),
             vault: None,
+            web: Web::default(),
+            files: Files::default(),
+            apps: Apps::default(),
+            obsidian: Obsidian::default(),
             providers: IndexMap::new(),
             integrations: Integrations::default(),
         }

@@ -1,0 +1,20 @@
+//! Local providers of Scry.
+//!
+//! | Provider | Id | Keyword |
+//! |---|---|---|
+//! | Calculator and unit conversion | `calc` | `=` |
+//! | Web search shortcuts | `web.<keyword>` | the engine's keyword (`g`, `ddg`, …) |
+//! | Applications (Start menu, Store apps) | `apps` | – |
+//! | Files (Everything) | `files` | `f` |
+//! | Obsidian notes | `obsidian` | `o` |
+//! | System commands | `system` | `sys` |
+//! | Open windows | `windows` | `w` |
+
+pub mod calc;
+pub mod calc_provider;
+pub mod obsidian;
+pub mod web;
+
+pub use calc_provider::CalcProvider;
+pub use obsidian::ObsidianProvider;
+pub use web::{WebSearchProvider, web_providers};
