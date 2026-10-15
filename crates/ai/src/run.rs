@@ -4,7 +4,12 @@
 //! to nothing (Codex would otherwise wait for more input), stdout read line by line and stderr
 //! kept (only its end) for error messages. On Windows it runs without a console window and in a
 //! job object ([`scry_win::job::ProcessTree`]), so cancelling, a time-out or the end of the
-//! question ends every process it started.
+//! question ends every process it started. The program is created suspended and runs only once
+//! it is in the job, so nothing it starts escapes the job; if it cannot be put into one, it is
+//! ended before it ran and the question fails.
+//!
+//! The answer is complete with the program's final event: it is reported at once, and the
+//! program is given a few seconds to exit in the background before it is ended.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -28,6 +33,9 @@ pub const STDERR_MAX: usize = 16 << 10;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// How long a program may take to exit after its final event or the end of its output.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// How long output is still read after the program exited (a helper it left behind may hold
+/// its output open; it is ended with the job).
+const DRAIN: Duration = Duration::from_secs(1);
 
 /// What to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,7 +86,7 @@ pub async fn run(
         // Set by Claude Code in its own sessions; Scry is not one.
         .env_remove("CLAUDECODE");
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.creation_flags(CREATE_NO_WINDOW | scry_win::job::CREATE_SUSPENDED);
     let mut child = cmd.spawn().map_err(|e| {
         let code = if e.kind() == std::io::ErrorKind::NotFound {
             ErrorCode::NotFound
@@ -88,7 +96,7 @@ pub async fn run(
         AiError::new(code, format!("cannot start {}", req.program.display()))
             .with_detail(e.to_string())
     })?;
-    let tree = Tree::adopt(&child);
+    let tree = confine(&mut child, Tree::adopt).await?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -101,12 +109,16 @@ pub async fn run(
 
     let deadline = tokio::time::sleep(req.timeout);
     tokio::pin!(deadline);
+    let drain = tokio::time::sleep(DRAIN);
+    tokio::pin!(drain);
     let mut state = State::default();
     let mut ended: Option<AiError> = None;
+    // The program exited while its output was still being read.
+    let mut exited: Option<std::process::ExitStatus> = None;
 
     if let Some(stdout) = stdout {
         let mut reader = BufReader::with_capacity(64 << 10, stdout);
-        let mut buf = Vec::new();
+        let mut lines = LineReader::default();
         loop {
             let line = tokio::select! {
                 () = cancel.cancelled() => {
@@ -117,8 +129,19 @@ pub async fn run(
                     ended = Some(timeout_error(req.timeout));
                     break;
                 }
-                line = read_line(&mut reader, &mut buf, LINE_MAX) => line,
+                status = child.wait(), if exited.is_none() => {
+                    // What is left in the pipe is still read; a helper that keeps it open
+                    // does not hold up the answer.
+                    exited = Some(status.unwrap_or_default());
+                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN);
+                    continue;
+                }
+                () = &mut drain, if exited.is_some() => break,
+                line = lines.next(&mut reader, LINE_MAX) => line,
             };
+            if exited.is_some() {
+                drain.as_mut().reset(tokio::time::Instant::now() + DRAIN);
+            }
             match line {
                 Ok(Line::Eof) | Err(_) => break,
                 Ok(Line::TooLong(n)) => {
@@ -133,7 +156,7 @@ pub async fn run(
                 }
                 Ok(Line::Text(n)) => {
                     state.read += n;
-                    let text = String::from_utf8_lossy(&buf);
+                    let text = String::from_utf8_lossy(lines.text());
                     let text = text.trim_end_matches(['\r', '\n']);
                     for parsed in parser.line(text) {
                         state.apply(parsed, &mut on_event);
@@ -155,16 +178,25 @@ pub async fn run(
         }
     }
 
-    // The output has ended (or the question): wait for the program to exit, within limits. Once
-    // the final event arrived, the answer stands: cancelling now only ends the program sooner.
-    let finished = state.done.is_some() || state.failed.is_some();
+    // The final event arrived: the answer stands and is reported now. The program may take a
+    // moment to exit; it is given EXIT_GRACE in the background and then ended with everything
+    // it started.
+    if ended.is_none() && (state.done.is_some() || state.failed.is_some()) {
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(EXIT_GRACE, child.wait()).await;
+            tree.kill();
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        });
+        drop(stderr_task);
+        return finish(state, None, started.elapsed(), &mut on_event);
+    }
+
+    // The output has ended (or the question): wait for the program to exit, within limits.
     let status = if ended.is_some() {
         None
-    } else if finished {
-        tokio::select! {
-            () = cancel.cancelled() => None,
-            status = tokio::time::timeout(EXIT_GRACE, child.wait()) => status.ok().and_then(Result::ok),
-        }
+    } else if exited.is_some() {
+        exited
     } else {
         tokio::select! {
             () = cancel.cancelled() => {
@@ -202,24 +234,6 @@ pub async fn run(
     if let Some(e) = ended {
         return Err(e);
     }
-    if let Some((kind, message)) = state.failed {
-        return Err(failure(kind, &message));
-    }
-    if let Some(done) = state.done {
-        let mut text = state.text;
-        if text.trim().is_empty()
-            && let Some(own) = done
-        {
-            on_event(RunEvent::Delta(own.clone()));
-            text = own;
-        }
-        return Ok(Answer {
-            text,
-            session: state.session,
-            exit_code,
-            duration,
-        });
-    }
     let said = [state.last_error.as_deref(), Some(stderr.trim())]
         .into_iter()
         .flatten()
@@ -255,6 +269,52 @@ pub async fn run(
         "the program ended without an answer; is it Claude Code or Codex?",
     )
     .with_detail(last_lines(&said, 6)))
+}
+
+/// The answer (or failure) after the program's final event.
+fn finish(
+    state: State,
+    exit_code: Option<i32>,
+    duration: Duration,
+    on_event: &mut impl FnMut(RunEvent),
+) -> Result<Answer, AiError> {
+    if let Some((kind, message)) = state.failed {
+        return Err(failure(kind, &message));
+    }
+    let mut text = state.text;
+    if text.trim().is_empty()
+        && let Some(Some(own)) = state.done
+    {
+        on_event(RunEvent::Delta(own.clone()));
+        text = own;
+    }
+    Ok(Answer {
+        text,
+        session: state.session,
+        exit_code,
+        duration,
+    })
+}
+
+/// Puts the (suspended) program into a process tree with `adopt` and lets it run. If that fails,
+/// the program is ended before it ran a single instruction and the question fails: a program
+/// outside the job could leave processes behind that Scry can no longer end.
+async fn confine(
+    child: &mut tokio::process::Child,
+    adopt: impl FnOnce(&tokio::process::Child) -> Result<Tree, String>,
+) -> Result<Tree, AiError> {
+    match adopt(child) {
+        Ok(tree) => Ok(tree),
+        Err(e) => {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            Err(AiError::new(
+                ErrorCode::Spawn,
+                "cannot run the program in a job object, so it was not started",
+            )
+            .with_detail(e))
+        }
+    }
 }
 
 fn timeout_error(limit: Duration) -> AiError {
@@ -343,48 +403,70 @@ enum Line {
     Eof,
 }
 
-/// Reads one line into `buf` (without keeping more than `max` bytes of it).
-async fn read_line<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-    buf: &mut Vec<u8>,
-    max: usize,
-) -> std::io::Result<Line> {
-    buf.clear();
-    let mut total = 0usize;
-    let mut too_long = false;
-    loop {
-        let chunk = reader.fill_buf().await?;
-        if chunk.is_empty() {
-            return Ok(if total == 0 {
-                Line::Eof
-            } else if too_long {
-                Line::TooLong(total)
-            } else {
-                Line::Text(total)
-            });
+/// Reads lines of at most `max` bytes (longer ones are counted, not kept). Cancel-safe: a line
+/// read in part when [`LineReader::next`] is cancelled is continued by the next call.
+#[derive(Default)]
+struct LineReader {
+    buf: Vec<u8>,
+    total: usize,
+    too_long: bool,
+    /// The last call returned a complete line; the next one starts a new one.
+    complete: bool,
+}
+
+impl LineReader {
+    async fn next<R: AsyncBufRead + Unpin>(
+        &mut self,
+        reader: &mut R,
+        max: usize,
+    ) -> std::io::Result<Line> {
+        if self.complete {
+            self.buf.clear();
+            self.total = 0;
+            self.too_long = false;
+            self.complete = false;
         }
-        let (part, found) = match chunk.iter().position(|b| *b == b'\n') {
-            Some(i) => (&chunk[..=i], true),
-            None => (chunk, false),
-        };
-        let n = part.len();
-        if !too_long {
-            if buf.len() + n > max {
-                too_long = true;
-                buf.clear();
-            } else {
-                buf.extend_from_slice(part);
+        loop {
+            let chunk = reader.fill_buf().await?;
+            if chunk.is_empty() {
+                self.complete = true;
+                return Ok(if self.total == 0 {
+                    Line::Eof
+                } else if self.too_long {
+                    Line::TooLong(self.total)
+                } else {
+                    Line::Text(self.total)
+                });
+            }
+            let (part, found) = match chunk.iter().position(|b| *b == b'\n') {
+                Some(i) => (&chunk[..=i], true),
+                None => (chunk, false),
+            };
+            let n = part.len();
+            if !self.too_long {
+                if self.buf.len() + n > max {
+                    self.too_long = true;
+                    self.buf.clear();
+                } else {
+                    self.buf.extend_from_slice(part);
+                }
+            }
+            reader.consume(n);
+            self.total += n;
+            if found {
+                self.complete = true;
+                return Ok(if self.too_long {
+                    Line::TooLong(self.total)
+                } else {
+                    Line::Text(self.total)
+                });
             }
         }
-        reader.consume(n);
-        total += n;
-        if found {
-            return Ok(if too_long {
-                Line::TooLong(total)
-            } else {
-                Line::Text(total)
-            });
-        }
+    }
+
+    /// The text of the line returned last.
+    fn text(&self) -> &[u8] {
+        &self.buf
     }
 }
 
@@ -412,41 +494,31 @@ async fn read_tail<R: AsyncRead + Unpin>(mut r: R, max: usize) -> String {
 /// The process tree of the program (a job object on Windows).
 struct Tree {
     #[cfg(windows)]
-    job: Option<scry_win::job::ProcessTree>,
+    job: scry_win::job::ProcessTree,
 }
 
 impl Tree {
-    fn adopt(child: &tokio::process::Child) -> Self {
+    /// Puts the suspended program into a new job object, then resumes it.
+    fn adopt(child: &tokio::process::Child) -> Result<Self, String> {
         #[cfg(windows)]
         {
-            let job = match (scry_win::job::ProcessTree::new(), child.raw_handle()) {
-                (Ok(job), Some(handle)) => match job.assign(handle) {
-                    Ok(()) => Some(job),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "the AI program runs outside a job object");
-                        None
-                    }
-                },
-                (Err(e), _) => {
-                    tracing::warn!(error = %e, "the AI program runs outside a job object");
-                    None
-                }
-                (Ok(_), None) => None,
+            let job = scry_win::job::ProcessTree::new()?;
+            let (Some(handle), Some(pid)) = (child.raw_handle(), child.id()) else {
+                return Err("the program has already ended".to_owned());
             };
-            Self { job }
+            job.adopt(handle, pid)?;
+            Ok(Self { job })
         }
         #[cfg(not(windows))]
         {
             let _ = child;
-            Self {}
+            Ok(Self {})
         }
     }
 
     fn kill(&self) {
         #[cfg(windows)]
-        if let Some(job) = &self.job {
-            job.kill();
-        }
+        self.job.kill();
     }
 }
 
@@ -458,25 +530,22 @@ mod tests {
     async fn lines_are_bounded() {
         let data = b"short\nxxxxxxxxxxxxxxxxxxxx\nend".to_vec();
         let mut r = BufReader::with_capacity(4, &data[..]);
-        let mut buf = Vec::new();
+        let mut lines = LineReader::default();
         assert!(matches!(
-            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            lines.next(&mut r, 10).await.unwrap(),
             Line::Text(6)
         ));
-        assert_eq!(buf, b"short\n");
+        assert_eq!(lines.text(), b"short\n");
         assert!(matches!(
-            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            lines.next(&mut r, 10).await.unwrap(),
             Line::TooLong(21)
         ));
         assert!(matches!(
-            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            lines.next(&mut r, 10).await.unwrap(),
             Line::Text(3)
         ));
-        assert_eq!(buf, b"end");
-        assert!(matches!(
-            read_line(&mut r, &mut buf, 10).await.unwrap(),
-            Line::Eof
-        ));
+        assert_eq!(lines.text(), b"end");
+        assert!(matches!(lines.next(&mut r, 10).await.unwrap(), Line::Eof));
     }
 
     #[tokio::test]
@@ -487,6 +556,28 @@ mod tests {
         let tail = read_tail(&data[..], 100).await;
         assert_eq!(tail.len(), 100);
         assert_eq!(tail.as_bytes(), &data[data.len() - 100..]);
+    }
+
+    #[tokio::test]
+    async fn a_line_read_in_part_is_continued_after_a_cancelled_read() {
+        let (mut tx, rx) = tokio::io::duplex(64);
+        let mut r = BufReader::new(rx);
+        let mut lines = LineReader::default();
+        tokio::io::AsyncWriteExt::write_all(&mut tx, b"{\"a\":")
+            .await
+            .unwrap();
+        // The read waits for the rest of the line and is given up (as `select!` does).
+        let waited =
+            tokio::time::timeout(Duration::from_millis(100), lines.next(&mut r, 100)).await;
+        assert!(waited.is_err());
+        tokio::io::AsyncWriteExt::write_all(&mut tx, b"1}\n")
+            .await
+            .unwrap();
+        assert!(matches!(
+            lines.next(&mut r, 100).await.unwrap(),
+            Line::Text(8)
+        ));
+        assert_eq!(lines.text(), b"{\"a\":1}\n");
     }
 
     #[test]
@@ -513,6 +604,35 @@ mod tests {
             })
             .count();
         assert_eq!(warnings, 1);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_program_that_cannot_be_put_into_a_job_is_ended_before_it_runs() {
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let cmd = std::path::Path::new(&system).join(r"System32\cmd.exe");
+        let marker = tempfile::tempdir().unwrap();
+        let file = marker.path().join("ran.txt");
+        let mut child = tokio::process::Command::new(cmd)
+            .args(["/d", "/c", "echo ran>"])
+            .arg(&file)
+            .creation_flags(CREATE_NO_WINDOW | scry_win::job::CREATE_SUSPENDED)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let err = confine(&mut child, |_| Err("refused for the test".to_owned()))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.code, ErrorCode::Spawn);
+        assert_eq!(err.detail.as_deref(), Some("refused for the test"));
+        // It was ended while still suspended: it never wrote its file.
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!status.success());
+        assert!(!file.exists());
     }
 
     #[test]

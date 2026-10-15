@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../../lib/i18n';
@@ -59,6 +59,23 @@ describe('AI page', () => {
     await waitFor(() => expect(cmds('ai_check').length).toBe(2));
     expect(await screen.findByText('Ausgeschaltet.')).toBeTruthy();
     expect(screen.getByText('Gefunden (aus dem npm-Paket): C:\\x\\codex.exe · Version codex-cli 1.0')).toBeTruthy();
+  });
+
+  it('Codex reads no files unless allowed, with a warning what that means', async () => {
+    render(Ai, { props: { schema, revision: 'r1', value: { enabled: true, claude: {}, codex: {} } } });
+    const codex = screen.getByRole('heading', { name: 'Codex' }).closest('section')!;
+    // Once, in the Codex section, off by default.
+    expect(screen.getAllByText('Codex darf Dateien lesen')).toHaveLength(1);
+    const box = within(codex).getByRole('checkbox', { name: /Codex darf Dateien lesen/ }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    const note = within(codex).getByRole('note');
+    expect(note).toHaveTextContent(
+      'kann Codex jede Datei lesen, die dein Konto lesen kann, auch Schlüssel und die Anmeldedateien anderer Programme, und schickt, was es liest, an den Anbieter',
+    );
+    expect(note).toHaveClass('muted');
+    await fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    expect(note).toHaveClass('warn');
   });
 
   it('says that unsaved changes are not checked yet', async () => {

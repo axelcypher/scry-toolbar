@@ -50,6 +50,7 @@ fn settings(dir: &Path, keep_sessions: bool, timeout: Duration) -> Settings {
         working_dir: dir.to_path_buf(),
         own_working_dir: false,
         keep_sessions,
+        codex_read_files: false,
         claude: tool.clone(),
         codex: tool,
     }
@@ -220,7 +221,7 @@ async fn follow_ups_resume_the_session() {
     ]));
     let id = env.hub.ask(Some(Tool::Claude), "first").unwrap();
     env.end(id, 0).await;
-    env.hub.follow_up(id, "second").unwrap();
+    assert_eq!(env.hub.follow_up(id, "second").unwrap(), 1);
     let end = env.end(id, 1).await;
     assert!(matches!(&end, AiEvent::Done { text, .. } if text.ends_with("newest edition.")));
     let args = env.args(1);
@@ -501,4 +502,67 @@ async fn the_answer_stands_once_the_final_event_arrived() {
     env.hub.cancel(Some(id));
     assert!(matches!(env.end(id, 0).await, AiEvent::Done { text, .. } if text == "OK"));
     assert!(!env.hub.is_running(id));
+}
+
+/// Waits until the heartbeat file of the stand-in's child stops changing.
+async fn heartbeat_stops(env: &Env) {
+    let beat = env.dir.path().join("heartbeat.txt");
+    let started = Instant::now();
+    loop {
+        let before = std::fs::read_to_string(&beat).unwrap_or_default();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let after = std::fs::read_to_string(&beat).unwrap_or_default();
+        if before == after {
+            break;
+        }
+        assert!(started.elapsed() < WAIT, "the child is still running");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_answer_is_reported_with_the_final_event_and_the_program_ends_later() {
+    // The program prints its result and then neither exits nor lets its child go.
+    let env = env(
+        json!([{ "lines": fixture_lines("claude-answer.jsonl"), "hang": true, "child": true }]),
+    );
+    let started = Instant::now();
+    let id = env.hub.ask(Some(Tool::Claude), "q").unwrap();
+    assert!(matches!(env.end(id, 0).await, AiEvent::Done { text, .. } if text == "OK"));
+    // No wait for the exit of the program (it would take EXIT_GRACE, 5 s).
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!env.hub.is_running(id));
+    // It is ended in the background, with everything it started.
+    env.wait_for_file("heartbeat.txt").await;
+    heartbeat_stops(&env).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_started_at_once_ends_with_the_question() {
+    // The stand-in starts its child before anything else and then exits at once: the child
+    // belongs to the job all the same (the program was resumed only once it was in the job).
+    let env = env(json!([{ "lines": [], "child": true, "exit_code": 3 }]));
+    let id = env.hub.ask(Some(Tool::Claude), "q").unwrap();
+    assert_eq!(error_of(&env.end(id, 0).await).code, ErrorCode::ExitCode);
+    env.wait_for_file("heartbeat.txt").await;
+    heartbeat_stops(&env).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_follow_up_adds_no_turn() {
+    let env = env(json!([{ "lines": fixture_lines("claude-answer.jsonl") }]));
+    let id = env.hub.ask(Some(Tool::Claude), "q").unwrap();
+    env.end(id, 0).await;
+    let long = "x".repeat(scry_ai::args::PROMPT_MAX + 1);
+    assert_eq!(
+        env.hub.follow_up(id, &long).unwrap_err().code,
+        ErrorCode::TooLong
+    );
+    // The next one is turn 1, the number its events carry.
+    assert_eq!(env.hub.follow_up(id, "next").unwrap(), 1);
+    assert!(matches!(env.end(id, 1).await, AiEvent::Done { .. }));
+    assert_eq!(env.hub.conversation(id).unwrap().exchanges.len(), 2);
 }

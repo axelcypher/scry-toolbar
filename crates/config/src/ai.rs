@@ -62,6 +62,11 @@ pub struct Ai {
     /// Let the programs keep their sessions, so follow-up questions continue them and "open in
     /// terminal" can resume them. Off, follow-ups send the earlier exchange again.
     pub keep_sessions: bool,
+    /// Let Codex read files: its shell runs in the read-only sandbox and can read any file your
+    /// account can read, including keys and other programs' credential files, and Codex sends
+    /// what it reads to the provider. Off (the default), Codex has no shell and no file access,
+    /// like Claude Code.
+    pub codex_read_files: bool,
     /// Claude Code.
     pub claude: AiTool,
     /// Codex.
@@ -76,6 +81,7 @@ impl Default for Ai {
             timeout: Dur::secs(300),
             working_dir: None,
             keep_sessions: true,
+            codex_read_files: false,
             claude: AiTool::default(),
             codex: AiTool::default(),
         }

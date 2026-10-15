@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, AiEvent } from '../lib/types';
-import { addFollowUp, applyAiEvent, askOf, assignConversation, failLast, hasAnswer, isRunning, startAnswer } from './answer';
+import {
+  addFollowUp,
+  applyAiEvent,
+  askOf,
+  assignConversation,
+  confirmFollowUp,
+  failLast,
+  fromConversation,
+  hasAnswer,
+  isRunning,
+  startAnswer,
+} from './answer';
 
 const ask = (args: unknown): Action => ({
   id: 'ai.ask',
@@ -64,5 +75,50 @@ describe('answer state', () => {
     const a = failLast(startAnswer('claude', 'q', null), { code: 'disabled', message: 'off' });
     expect(a.exchanges[0]).toMatchObject({ status: 'failed', error: { code: 'disabled' } });
     expect(hasAnswer(a)).toBe(false);
+  });
+
+  it('a refused follow-up is taken back; the next one gets the next turn', () => {
+    let a = assignConversation(startAnswer('claude', 'one', 'cc'), 3);
+    a = applyAiEvent(a, { type: 'done', conversation: 3, turn: 0, text: 'first', session_id: 's' });
+    a = addFollowUp(a, ' refused ');
+    expect(isRunning(a)).toBe(true);
+    a = failLast(a, { code: 'disabled', message: 'off' });
+    expect(a.exchanges).toHaveLength(1);
+    expect(a.exchanges[0]).toMatchObject({ status: 'done', answer: 'first' });
+    expect(a.refused).toEqual({ question: 'refused', error: { code: 'disabled', message: 'off' } });
+    expect(isRunning(a)).toBe(false);
+    a = addFollowUp(a, 'two');
+    expect(a.refused).toBeNull();
+    // Events may come before `ai_follow_up` returned.
+    a = applyAiEvent(a, { type: 'delta', conversation: 3, turn: 1, text: 'tw' });
+    a = confirmFollowUp(a, 1)!;
+    expect(a.exchanges[1]).toMatchObject({ question: 'two', answer: 'tw', unconfirmed: false });
+    // A confirmed follow-up that fails later stays, failed.
+    a = failLast(a, { code: 'timeout', message: 'slow' });
+    expect(a.exchanges[1]).toMatchObject({ status: 'failed', error: { code: 'timeout' } });
+  });
+
+  it('a turn that disagrees asks for the backend view', () => {
+    const a = addFollowUp(assignConversation(startAnswer('codex', 'one', null), 3), 'two');
+    expect(confirmFollowUp(a, 2)).toBeNull();
+    expect(confirmFollowUp(a, null)?.exchanges[1]?.unconfirmed).toBe(false);
+    const b = fromConversation(a, {
+      id: 3,
+      tool: 'codex',
+      resumable: true,
+      terminal: false,
+      exchanges: [
+        { question: 'one', answer: 'a', state: 'done' },
+        { question: 'x', answer: '', state: 'failed', error: { code: 'cancelled', message: 'cancelled' } },
+        { question: 'two', answer: 'b', state: 'running' },
+      ],
+    });
+    expect(b.exchanges.map((e) => [e.question, e.status])).toEqual([
+      ['one', 'done'],
+      ['x', 'failed'],
+      ['two', 'running'],
+    ]);
+    expect(b.exchanges[1]!.error?.code).toBe('cancelled');
+    expect(isRunning(b)).toBe(true);
   });
 });

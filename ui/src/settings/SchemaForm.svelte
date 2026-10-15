@@ -9,6 +9,7 @@
     root,
     value = $bindable(),
     exclude = [],
+    only,
   }: {
     schema: JsonSchema;
     /** Type name for labels ("General", "ServiceConfig"). */
@@ -16,9 +17,13 @@
     root: JsonSchema;
     value: Record<string, unknown>;
     exclude?: string[];
+    /** Only these fields (a field shown apart from the others of its type). */
+    only?: string[];
   } = $props();
 
-  const fields = $derived(fieldsOf(schema, root).filter((f) => !exclude.includes(f.key)));
+  const fields = $derived(
+    fieldsOf(schema, root).filter((f) => !exclude.includes(f.key) && (!only || only.includes(f.key))),
+  );
 </script>
 
 <div class="form">

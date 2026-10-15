@@ -64,6 +64,8 @@ pub struct AppState {
     pub local_sources: Mutex<crate::sources::LocalSources>,
     /// Renders shell icons for the `scry-icon` protocol (absent if its thread did not start).
     pub icons: Option<Arc<scry_win::icons::IconService>>,
+    /// Web icons of services, fetched by the backend for the `scry-icon` protocol.
+    pub remote_icons: crate::remote_icons::RemoteIcons,
     /// The language the tray menu is labelled in.
     pub tray_language: Mutex<&'static str>,
     /// The user chose "Quit"; window events must not keep the process alive.

@@ -6,7 +6,7 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { aiErrorText, setLanguage } from '../lib/i18n';
-import type { AiEvent, Ranked, SearchUpdate, UiState } from '../lib/types';
+import type { AiEvent, ConversationView, Ranked, SearchUpdate, UiState } from '../lib/types';
 import Launcher from './Launcher.svelte';
 
 const ui: UiState = {
@@ -51,17 +51,23 @@ const update = (items: Ranked[]): SearchUpdate => ({
 type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
 let lang: 'en' | 'de';
+/** What `ai_follow_up` does (returns the turn, or throws). */
+let followUp: (args: Record<string, unknown>) => unknown;
+let conversation: ConversationView;
 
 beforeEach(() => {
   calls = [];
   lang = 'en';
+  followUp = () => cmds('ai_follow_up').length;
+  conversation = { id: 7, tool: 'claude', exchanges: [], resumable: true, terminal: true };
   mockIPC(
     (cmd, args) => {
       calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
       if (cmd === 'ui_state_get') return { ...ui, language: lang };
       if (cmd === 'status_get') return { empty: true, worst: null, ok: 0, degraded: 0, down: 0, unknown: 0, problems: [], text: '' };
       if (cmd === 'ai_ask') return 7;
-      if (cmd === 'ai_conversation') return { id: 7, tool: 'claude', exchanges: [], resumable: true, terminal: true };
+      if (cmd === 'ai_conversation') return conversation;
+      if (cmd === 'ai_follow_up') return followUp((args ?? {}) as Record<string, unknown>);
       return null;
     },
     { shouldMockEvents: true },
@@ -210,6 +216,64 @@ describe('answer view', () => {
     );
     expect(screen.getByRole('textbox', { name: 'Rückfrage' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Antwort kopieren/ })).toBeDisabled();
+  });
+
+  it('a refused follow-up is taken back, says why and keeps its text; the next one gets its own answer', async () => {
+    await openAnswer();
+    await ai({ type: 'done', conversation: 7, turn: 0, text: 'first answer', session_id: 's-1' });
+    const box = (await screen.findByRole('textbox', { name: 'Follow-up question' })) as HTMLInputElement;
+    await waitFor(() => expect(box).not.toBeDisabled());
+    followUp = () => {
+      throw { code: 'too-long', message: 'the question is longer than 24000 characters' };
+    };
+    await userEvent.type(box, 'far too long');
+    await fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too long/i);
+    const view = screen.getByRole('region', { name: 'Answer of Claude Code' });
+    // The refused question is no exchange of the conversation; the box holds it again.
+    expect(view.querySelectorAll('.question')).toHaveLength(1);
+    expect(box.value).toBe('far too long');
+    expect(box).not.toBeDisabled();
+    expect(view).toHaveAttribute('aria-busy', 'false');
+
+    followUp = () => 1;
+    await userEvent.clear(box);
+    await userEvent.type(box, 'shorter');
+    await fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(cmds('ai_follow_up')).toHaveLength(2));
+    // The error is gone with the new follow-up.
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await ai({ type: 'delta', conversation: 7, turn: 1, text: 'second ' });
+    await ai({ type: 'done', conversation: 7, turn: 1, text: 'second answer', session_id: 's-1' });
+    await waitFor(() => expect(view).toHaveAttribute('aria-busy', 'false'));
+    const questions = [...view.querySelectorAll('.question')].map((q) => q.textContent);
+    expect(questions).toEqual(['why is the sky blue?', 'shorter']);
+    const answers = [...view.querySelectorAll('.md')].map((m) => m.textContent?.trim());
+    expect(answers).toEqual(['first answer', 'second answer']);
+  });
+
+  it('a follow-up whose turn disagrees with the backend takes the backend view', async () => {
+    await openAnswer();
+    await ai({ type: 'done', conversation: 7, turn: 0, text: 'first answer', session_id: 's-1' });
+    const box = await screen.findByRole('textbox', { name: 'Follow-up question' });
+    await waitFor(() => expect(box).not.toBeDisabled());
+    // The backend counts three questions already (the view missed one).
+    followUp = () => 2;
+    conversation = {
+      ...conversation,
+      exchanges: [
+        { question: 'why is the sky blue?', answer: 'first answer', state: 'done' },
+        { question: 'missed', answer: 'missed answer', state: 'done' },
+        { question: 'next', answer: '', state: 'running' },
+      ],
+    };
+    await userEvent.type(box, 'next');
+    await fireEvent.keyDown(box, { key: 'Enter' });
+    const view = screen.getByRole('region', { name: 'Answer of Claude Code' });
+    await waitFor(() => expect(view.querySelectorAll('.question')).toHaveLength(3));
+    await ai({ type: 'done', conversation: 7, turn: 2, text: 'its own answer', session_id: 's-1' });
+    await waitFor(() => expect(view).toHaveAttribute('aria-busy', 'false'));
+    expect(view.querySelectorAll('.md')[2]?.textContent).toContain('its own answer');
   });
 
   it('a refused question shows why', async () => {

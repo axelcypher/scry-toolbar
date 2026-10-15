@@ -48,6 +48,9 @@ pub struct Settings {
     /// The working folder is Scry's own (created and kept empty by Scry).
     pub own_working_dir: bool,
     pub keep_sessions: bool,
+    /// Codex may run commands in its read-only sandbox, and so read files
+    /// (`ai.codex_read_files`); off, it has no shell and no file access.
+    pub codex_read_files: bool,
     pub claude: ToolSettings,
     pub codex: ToolSettings,
 }
@@ -70,6 +73,7 @@ impl Settings {
                 .clone()
                 .unwrap_or_else(|| data_dir.join("ai")),
             keep_sessions: ai.keep_sessions,
+            codex_read_files: ai.codex_read_files,
             claude: tool(&ai.claude),
             codex: tool(&ai.codex),
         }
@@ -185,7 +189,18 @@ struct Conversation {
     tool: Tool,
     program: Option<PathBuf>,
     session: Option<String>,
+    /// The folder of the first question: the programs find their sessions by folder, so
+    /// follow-ups and the terminal stay in it even if `ai.working_dir` changes meanwhile.
+    folder: Folder,
     exchanges: Vec<ExchangeView>,
+}
+
+/// Where a conversation runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Folder {
+    path: PathBuf,
+    /// Scry's own folder (created when needed); a configured one must exist.
+    own: bool,
 }
 
 /// One question to run.
@@ -193,6 +208,7 @@ struct Turn {
     tool: Tool,
     id: u64,
     turn: usize,
+    folder: Folder,
     question: String,
     /// The session to continue.
     resume: Option<String>,
@@ -304,6 +320,10 @@ impl AiHub {
                 tool,
                 program: None,
                 session: None,
+                folder: Folder {
+                    path: settings.working_dir.clone(),
+                    own: settings.own_working_dir,
+                },
                 exchanges: Vec::new(),
             });
             // Old conversations are forgotten, but not one whose question still runs.
@@ -322,14 +342,15 @@ impl AiHub {
             }
             id
         };
-        self.start(id, question);
+        self.start(id, question).ok_or_else(unknown_conversation)?;
         Ok(id)
     }
 
     /// Asks a follow-up question in conversation `id`: it continues the program's session (or,
     /// without one, sends the earlier exchange along). A question still running in it is
-    /// cancelled.
-    pub fn follow_up(&self, id: u64, question: &str) -> Result<(), AiError> {
+    /// cancelled. Returns the turn of the new question (its events carry it); a refused
+    /// follow-up adds no turn.
+    pub fn follow_up(&self, id: u64, question: &str) -> Result<usize, AiError> {
         let question = check_question(question)?;
         {
             let state = self.inner.state.lock();
@@ -349,8 +370,7 @@ impl AiHub {
                 return Err(disabled_error());
             }
         }
-        self.start(id, question);
-        Ok(())
+        self.start(id, question).ok_or_else(unknown_conversation)
     }
 
     /// Cancels the running question of conversation `id`, or every running question.
@@ -453,7 +473,7 @@ impl AiHub {
             program,
             session,
             settings.tool(c.tool).model.as_deref(),
-            &settings.working_dir,
+            &c.folder.path,
             wt.as_deref(),
         ))
     }
@@ -493,14 +513,16 @@ impl AiHub {
         out
     }
 
-    /// Adds the question to the conversation and starts it.
-    fn start(&self, id: u64, question: String) {
+    /// Adds the question to the conversation and starts it; returns its turn (`None` if the
+    /// conversation is gone).
+    fn start(&self, id: u64, question: String) -> Option<usize> {
         let settings = self.settings();
         let token = CancellationToken::new();
         let prepared = {
             let mut state = self.inner.state.lock();
-            let Some(c) = state.get_mut(id) else { return };
+            let c = state.get_mut(id)?;
             let tool = c.tool;
+            let folder = c.folder.clone();
             let turn = c.exchanges.len();
             let resume = if settings.keep_sessions {
                 c.session.clone()
@@ -522,13 +544,14 @@ impl AiHub {
             if let Some((_, _, old)) = state.running.insert(tool, (id, turn, token.clone())) {
                 old.cancel();
             }
-            (tool, turn, resume, history)
+            (tool, turn, folder, resume, history)
         };
-        let (tool, turn, resume, history) = prepared;
+        let (tool, turn, folder, resume, history) = prepared;
         let spec = Turn {
             tool,
             id,
             turn,
+            folder,
             question,
             resume,
             history,
@@ -543,6 +566,7 @@ impl AiHub {
             let result = hub.run_turn(&settings, &spec, &token).await;
             hub.finish(id, turn, tool, &token, result);
         });
+        Some(turn)
     }
 
     async fn run_turn(
@@ -555,6 +579,7 @@ impl AiHub {
             tool,
             id,
             turn,
+            ref folder,
             ref question,
             ref resume,
             ref history,
@@ -567,7 +592,7 @@ impl AiHub {
         if let Some(c) = self.inner.state.lock().get_mut(id) {
             c.program = Some(found.program.clone());
         }
-        prepare_dir(settings)?;
+        prepare_dir(folder)?;
         let prompt = if resume.is_none() && !history.is_empty() {
             args::with_history(history, question)
         } else {
@@ -580,12 +605,13 @@ impl AiHub {
             model: settings.tool(tool).model.as_deref(),
             keep_sessions: settings.keep_sessions,
             resume: resume.as_deref(),
-            working_dir: &settings.working_dir,
+            working_dir: &folder.path,
+            read_files: settings.codex_read_files,
         };
         let req = RunRequest {
             program: found.program,
             args: args::ask(tool, &prompt, &opts),
-            cwd: settings.working_dir.clone(),
+            cwd: folder.path.clone(),
             timeout: settings.timeout,
         };
         let parser: Box<dyn StreamParser> = match tool {
@@ -744,9 +770,9 @@ fn check_question(question: &str) -> Result<String, AiError> {
 }
 
 /// Creates Scry's own working folder; a configured one must exist.
-fn prepare_dir(settings: &Settings) -> Result<(), AiError> {
-    let dir = &settings.working_dir;
-    if settings.own_working_dir {
+fn prepare_dir(folder: &Folder) -> Result<(), AiError> {
+    let dir = &folder.path;
+    if folder.own {
         std::fs::create_dir_all(dir).map_err(|e| {
             AiError::new(
                 ErrorCode::WorkingDir,

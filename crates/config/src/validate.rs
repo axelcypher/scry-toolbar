@@ -796,6 +796,8 @@ mod tests {
         let l = load_str("");
         let ai = &l.config.ai;
         assert!(ai.enabled && ai.keep_sessions && ai.claude.enabled && ai.codex.enabled);
+        // Codex gets no file access unless the user allows it.
+        assert!(!ai.codex_read_files);
         assert_eq!(ai.timeout.get().as_secs(), 300);
         assert!(ai.claude.model.is_none() && ai.codex.path.is_none());
 

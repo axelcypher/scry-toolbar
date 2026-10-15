@@ -463,9 +463,10 @@ pub fn ai_ask(
     Ok(state.ai.ask(tool, &question)?)
 }
 
-/// A follow-up question in a conversation (continues the program's session).
+/// A follow-up question in a conversation (continues the program's session). Returns its turn,
+/// the number its `ai-event`s carry; a refused follow-up adds no turn.
 #[tauri::command]
-pub fn ai_follow_up(state: S<'_>, conversation: u64, question: String) -> Result<(), AiFailure> {
+pub fn ai_follow_up(state: S<'_>, conversation: u64, question: String) -> Result<usize, AiFailure> {
     Ok(state.ai.follow_up(conversation, &question)?)
 }
 
@@ -476,7 +477,8 @@ pub fn ai_cancel(state: S<'_>, conversation: Option<u64>) {
     state.ai.cancel(conversation);
 }
 
-/// A conversation as it is now (the launcher shows it again after a reload of its page).
+/// A conversation as the backend keeps it: after an answer the launcher asks whether "Open in
+/// terminal" is possible, and it rebuilds its view from it should the turns ever disagree.
 #[tauri::command]
 pub fn ai_conversation(state: S<'_>, conversation: u64) -> Option<scry_ai::ConversationView> {
     state.ai.conversation(conversation)

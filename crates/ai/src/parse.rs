@@ -46,34 +46,44 @@ pub enum Failure {
     Other,
 }
 
-/// Classifies an error text of either program.
+/// Classifies an error text of either program. Used only where the program gives no
+/// structured reason (a status code, an error type): HTTP status codes count only as whole
+/// numbers next to "status", "HTTP" or "code" (or followed by their reason phrase), and the
+/// phrases are specific, so "byte 14290" or a URL with "/login" in it say nothing.
 pub fn classify(text: &str) -> Failure {
     let t = text.to_lowercase();
+    if let Some(kind) = statuses(&t).into_iter().find_map(status_failure) {
+        return kind;
+    }
     const LOGIN: &[&str] = &[
         "not logged in",
-        "please run /login",
-        "/login",
-        "codex login",
+        "run /login",
+        "run codex login",
+        "run `codex login`",
         "invalid api key",
         "authentication_error",
+        "authentication_failed",
         "authentication failed",
         "oauth token has expired",
         "token has expired",
-        "refresh token",
-        "401 unauthorized",
-        "unauthorized",
+        "could not be refreshed",
+        "refresh token has expired",
+        "refresh token is invalid",
+        "invalid refresh token",
         "not authenticated",
         "sign in again",
+        "log in again",
     ];
     const LIMIT: &[&str] = &[
         "usage limit",
         "rate limit",
         "rate_limit",
+        "rate-limited",
         "hit your limit",
-        "limit reached",
         "too many requests",
-        "429",
-        "quota",
+        "quota exceeded",
+        "exceeded your quota",
+        "insufficient_quota",
     ];
     if LOGIN.iter().any(|p| t.contains(p)) {
         Failure::NotLoggedIn
@@ -82,6 +92,53 @@ pub fn classify(text: &str) -> Failure {
     } else {
         Failure::Other
     }
+}
+
+/// The failure an HTTP status stands for.
+fn status_failure(status: u16) -> Option<Failure> {
+    match status {
+        401 | 403 => Some(Failure::NotLoggedIn),
+        429 => Some(Failure::RateLimited),
+        _ => None,
+    }
+}
+
+/// HTTP status codes a (lower-case) text names: a whole three-digit number right after "status",
+/// "http" or "code" (one word may come between: "status code 429"), or right before its reason
+/// phrase ("401 unauthorized", "429 too many requests").
+fn statuses(t: &str) -> Vec<u16> {
+    let words: Vec<&str> = t
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let code = |w: &str| -> Option<u16> {
+        (w.len() == 3)
+            .then(|| w.parse::<u16>().ok())
+            .flatten()
+            .filter(|n| (100..=599).contains(n))
+    };
+    let mut found: Vec<(usize, u16)> = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        if matches!(*w, "status" | "http" | "code") {
+            let next =
+                (i + 1..(i + 3).min(words.len())).find_map(|j| code(words[j]).map(|n| (j, n)));
+            if let Some(hit) = next {
+                found.push(hit);
+            }
+        } else if let Some(n) = code(w) {
+            let reason = words.get(i + 1).copied();
+            if matches!(
+                (n, reason),
+                (401, Some("unauthorized")) | (403, Some("forbidden")) | (429, Some("too"))
+            ) {
+                found.push((i, n));
+            }
+        }
+    }
+    // "status code 503" names the number twice.
+    found.sort_by_key(|(i, _)| *i);
+    found.dedup_by_key(|(i, _)| *i);
+    found.into_iter().map(|(_, n)| n).collect()
 }
 
 /// A parser for one program's output.
@@ -104,6 +161,8 @@ pub struct ClaudeParser {
     block: Option<(Option<String>, i64)>,
     wrote: bool,
     rejected: bool,
+    /// The structured error of a message (`"error": "authentication_failed"`, …).
+    error: Option<Failure>,
 }
 
 impl ClaudeParser {
@@ -159,6 +218,13 @@ impl ClaudeParser {
         let Some(message) = v.get("message") else {
             return Vec::new();
         };
+        // A synthetic message about a failed request names its reason.
+        match str_at(v, "error") {
+            Some("authentication_failed") => self.error = Some(Failure::NotLoggedIn),
+            Some("rate_limit") => self.error = Some(Failure::RateLimited),
+            Some(_) => self.error = self.error.or(Some(Failure::Other)),
+            None => {}
+        }
         let id = str_at(message, "id").map(str::to_owned);
         if id.as_ref().is_some_and(|id| self.streamed.contains(id)) {
             return Vec::new();
@@ -202,13 +268,17 @@ impl ClaudeParser {
         if message.trim().is_empty() {
             message = subtype.replace('_', " ");
         }
-        let status = v.get("api_error_status").and_then(Value::as_i64);
-        let kind = match (status, classify(&message)) {
-            (Some(401 | 403), _) => Failure::NotLoggedIn,
-            (Some(429), _) => Failure::RateLimited,
-            (_, Failure::Other) if self.rejected => Failure::RateLimited,
-            (_, kind) => kind,
-        };
+        // The structured reasons first: the status of the API, the error type of the message,
+        // a rejected rate limit; the text only when none of them says anything.
+        let status = v
+            .get("api_error_status")
+            .and_then(Value::as_u64)
+            .and_then(|s| u16::try_from(s).ok())
+            .and_then(status_failure);
+        let kind = status
+            .or(self.error.filter(|k| *k != Failure::Other))
+            .or(self.rejected.then_some(Failure::RateLimited))
+            .unwrap_or_else(|| classify(&message));
         out.push(Parsed::Failed { kind, message });
         out
     }
@@ -351,6 +421,86 @@ mod tests {
             Failure::RateLimited
         );
         assert_eq!(classify("model overloaded"), Failure::Other);
+        assert_eq!(
+            classify(
+                "unexpected status 401 Unauthorized: Your access token could not be refreshed"
+            ),
+            Failure::NotLoggedIn
+        );
+        assert_eq!(classify("HTTP 403 Forbidden"), Failure::NotLoggedIn);
+        assert_eq!(classify("error code: 429"), Failure::RateLimited);
+        assert_eq!(classify("status code 429"), Failure::RateLimited);
+        assert_eq!(classify("You exceeded your quota"), Failure::RateLimited);
+    }
+
+    #[test]
+    fn numbers_and_words_inside_other_text_do_not_classify() {
+        for other in [
+            "failed to parse the response at byte 14290",
+            "line 401 of the response is broken",
+            "4290 tokens left; 1429 used",
+            "see https://example.internal/login for details",
+            "GET /api/v1/login?next=/x returned an unexpected body",
+            "unauthorized_client is not a known value",
+            "stream ended at offset 403",
+            "the recursion limit reached 50",
+            "status: ok (took 429 ms)",
+        ] {
+            assert_eq!(classify(other), Failure::Other, "{other}");
+        }
+        assert_eq!(statuses("status 200, then status code 503"), [200, 503]);
+    }
+
+    #[test]
+    fn claude_structured_reasons_come_before_the_text() {
+        // The type of the synthetic message decides, whatever the text says.
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"Request failed"}]},"error":"authentication_failed"}"#,
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"Request failed at byte 4290"}"#,
+            ],
+        );
+        assert!(matches!(
+            out.last(),
+            Some(Parsed::Failed {
+                kind: Failure::NotLoggedIn,
+                ..
+            })
+        ));
+        // The status of the API comes first of all.
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"assistant","message":{"id":"m","content":[]},"error":"authentication_failed"}"#,
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"x","api_error_status":429}"#,
+            ],
+        );
+        assert!(matches!(
+            out.last(),
+            Some(Parsed::Failed {
+                kind: Failure::RateLimited,
+                ..
+            })
+        ));
+        // A server error with a number in its text stays a plain failure.
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"assistant","message":{"id":"m","content":[]},"error":"server_error"}"#,
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 14290 bytes","api_error_status":500}"#,
+            ],
+        );
+        assert!(matches!(
+            out.last(),
+            Some(Parsed::Failed {
+                kind: Failure::Other,
+                ..
+            })
+        ));
     }
 
     #[test]

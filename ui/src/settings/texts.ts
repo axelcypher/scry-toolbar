@@ -141,8 +141,12 @@ const texts = {
     'Scry asks Claude Code and Codex through their official programs with your own login. Scry never reads, copies or stores their credentials; sign in once in a terminal ("claude" or "codex login").',
   ],
   'ai.note.subscription': [
-    'Jede Frage läuft über dein Abo bzw. Konto beim Anbieter; ob dessen Bedingungen diese Nutzung erlauben, prüfst du selbst. Gesendet werden nur deine Frage und deine Rückfragen; die Programme dürfen nichts ändern (siehe Doku).',
-    'Every question uses your subscription or account with the provider; whether its terms allow this use is for you to check. Only your question and follow-ups are sent; the programs may not change anything (see the docs).',
+    'Jede Frage läuft über dein Abo bzw. Konto beim Anbieter; ob dessen Bedingungen diese Nutzung erlauben, prüfst du selbst. Gesendet werden nur deine Frage und deine Rückfragen (und, wenn du es Codex erlaubst, die Dateien, die es liest); die Programme dürfen nichts ändern (siehe Doku).',
+    'Every question uses your subscription or account with the provider; whether its terms allow this use is for you to check. Only your question and follow-ups are sent (and, if you allow Codex to read files, the files it reads); the programs may not change anything (see the docs).',
+  ],
+  'ai.codex.files': [
+    'Achtung: Erlaubt, kann Codex jede Datei lesen, die dein Konto lesen kann, auch Schlüssel und die Anmeldedateien anderer Programme, und schickt, was es liest, an den Anbieter. Aus (Standard) hat Codex wie Claude Code keine Shell und keinen Dateizugriff.',
+    'Warning: allowed, Codex can read any file your account can read, including keys and other programs\' credential files, and sends what it reads to the provider. Off (the default), Codex has no shell and no file access, like Claude Code.',
   ],
   'ai.check': ['Erneut prüfen', 'Check again'],
   'ai.checking': ['Wird geprüft …', 'Checking …'],

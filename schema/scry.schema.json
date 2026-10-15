@@ -54,6 +54,11 @@
           },
           "description": "Codex."
         },
+        "codex_read_files": {
+          "default": false,
+          "description": "Let Codex read files: its shell runs in the read-only sandbox and can read any file your\naccount can read, including keys and other programs' credential files, and Codex sends\nwhat it reads to the provider. Off (the default), Codex has no shell and no file access,\nlike Claude Code.",
+          "type": "boolean"
+        },
         "default_tool": {
           "$ref": "#/$defs/AiToolKind",
           "default": "claude",
@@ -1539,6 +1544,7 @@
         "codex": {
           "enabled": true
         },
+        "codex_read_files": false,
         "default_tool": "claude",
         "enabled": true,
         "keep_sessions": true,

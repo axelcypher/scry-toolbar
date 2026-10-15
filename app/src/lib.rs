@@ -8,7 +8,9 @@ mod commands_app;
 mod errors;
 mod icons;
 mod launcher;
+mod navigation;
 mod reload;
+mod remote_icons;
 mod sources;
 mod state;
 mod status;
@@ -191,6 +193,7 @@ pub fn run() -> Result<(), StartError> {
                 None
             }
         },
+        remote_icons: remote_icons::RemoteIcons::default(),
         tray_language: Mutex::new(""),
         quitting: AtomicBool::new(false),
         ai,
@@ -210,8 +213,16 @@ pub fn run() -> Result<(), StartError> {
                 });
             }
         }))
+        // No web view leaves Scry's own pages, whatever a link in an answer or preview says.
+        .plugin(navigation::guard())
         .manage(state.clone())
-        .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
+        .register_asynchronous_uri_scheme_protocol(icons::SCHEME, |ctx, request, responder| {
+            if request.uri().path() == remote_icons::PATH {
+                remote_icons::handle(ctx, request, responder);
+            } else {
+                icons::handle(ctx, request, responder);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::ui_state_get,
             commands::status_get,

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The answer of Claude Code or Codex: the conversation so far, streamed, as sanitised Markdown;
   // a follow-up box; copy, terminal and new question. Esc cancels a running answer, then goes back.
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { ArrowLeft, Copy, LoaderCircle, MessageSquarePlus, Sparkles, SquareTerminal, TriangleAlert } from '@lucide/svelte';
   import { aiErrorText, aiToolName, aiWarningText, t } from '../lib/i18n';
   import { renderMarkdown } from '../lib/markdown';
@@ -39,7 +39,8 @@
   let followUp = $state('');
   let input = $state<HTMLInputElement>();
   let log = $state<HTMLElement>();
-  let streamed = $state('');
+  /** The rendered text of the running answer: of exchange `index`, at most RENDER_EVERY_MS old. */
+  let streamed = $state<{ index: number; text: string }>({ index: -1, text: '' });
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const running = $derived(isRunning(answer));
@@ -47,28 +48,43 @@
   const last = $derived(answer.exchanges.length - 1);
   const copyable = $derived(hasAnswer(answer));
 
-  // The running answer is rendered at most every RENDER_EVERY_MS; finished ones at once.
+  // The running answer is rendered at most every RENDER_EVERY_MS; finished ones at once. A new
+  // exchange starts from its own text at once, never from the one before it.
   $effect(() => {
-    const text = answer.exchanges[last]?.answer ?? '';
-    if (!running) {
+    const index = last;
+    const text = answer.exchanges[index]?.answer ?? '';
+    const current = untrack(() => streamed.index);
+    if (!running || current !== index) {
       clearTimeout(timer);
       timer = undefined;
-      streamed = text;
+      streamed = { index, text };
       return;
     }
     if (timer === undefined) {
       timer = setTimeout(() => {
         timer = undefined;
-        streamed = answer.exchanges[answer.exchanges.length - 1]?.answer ?? '';
+        const i = answer.exchanges.length - 1;
+        streamed = { index: i, text: answer.exchanges[i]?.answer ?? '' };
       }, RENDER_EVERY_MS);
     }
   });
 
   onDestroy(() => clearTimeout(timer));
 
-  function html(index: number, text: string): string {
-    return renderMarkdown(index === last ? streamed : text);
+  /** The text shown for exchange `index`: the throttled copy for the running one. */
+  function shown(index: number, text: string): string {
+    return index === last && streamed.index === last ? streamed.text : text;
   }
+
+  // A refused follow-up comes back into the box (unless something new was typed meanwhile).
+  let restored: Answer['refused'] = null;
+  $effect(() => {
+    const refused = answer.refused;
+    if (refused && refused !== restored) {
+      restored = refused;
+      if (untrack(() => followUp) === '') followUp = refused.question;
+    }
+  });
 
   // Follow the answer while it grows, unless the user scrolled up to read.
   let pinned = true;
@@ -77,7 +93,7 @@
     pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   }
   $effect(() => {
-    void streamed;
+    void streamed.text;
     void answer.exchanges.length;
     if (pinned)
       void tick().then(() => {
@@ -154,9 +170,9 @@
   <div class="log" bind:this={log} {onscroll} style:max-height="calc(var(--row-height) * {rows} + 40px)">
     {#each answer.exchanges as e, i (i)}
       <div class="question">{e.question}</div>
-      {#if e.answer || (i === last && streamed)}
-        <!-- Sanitised by renderMarkdown: no raw HTML, no scripts, links reduced to text. -->
-        <div class="md">{@html html(i, e.answer)}</div>
+      {#if e.answer || shown(i, e.answer)}
+        <!-- Sanitised by renderMarkdown: text elements only, nothing that loads, links as text. -->
+        <div class="md">{@html renderMarkdown(shown(i, e.answer))}</div>
       {:else if e.status === 'running'}
         <p class="muted">{t('ai.waiting')}</p>
       {/if}
@@ -170,6 +186,9 @@
   </div>
 
   <div class="followup">
+    {#if answer.refused}
+      <p class="error refused" role="alert"><TriangleAlert size={14} /> {aiErrorText(answer.refused.error, answer.tool)}</p>
+    {/if}
     <input
       bind:this={input}
       bind:value={followUp}
@@ -323,6 +342,10 @@
   .followup {
     padding: 8px 14px;
     border-top: 1px solid var(--border);
+  }
+
+  .refused {
+    margin: 0 0 6px;
   }
 
   .followup input {

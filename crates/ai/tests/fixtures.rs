@@ -102,7 +102,11 @@ fn codex_messages_warnings_and_thread() {
         events[0],
         Parsed::Session("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into())
     );
-    // Configuration notes arrive as `error` items: warnings, not failures.
+    // Configuration notes arrive as `error` items: warnings, not failures. The two in this
+    // recording name the user's `config.toml`; with `--ignore-user-config` Codex does not load
+    // that file (checked with codex-cli 0.160.1: `--strict-config` then no longer rejects an
+    // unknown key in it), so they come from a run without the option. Either way such an item
+    // is only shown under the answer.
     let warnings = events
         .iter()
         .filter(|e| matches!(e, Parsed::Warning { text, .. } if text.contains("config.toml")))

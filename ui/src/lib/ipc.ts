@@ -30,7 +30,8 @@ export const api = {
   openSettings: (section?: string): Promise<void> => invoke('settings_open', { section: section ?? null }),
   /** Asks Claude Code or Codex; returns the conversation, the answer arrives as `ai-event`s. */
   aiAsk: (tool: AiTool | null, question: string): Promise<number> => invoke('ai_ask', { tool, question }),
-  aiFollowUp: (conversation: number, question: string): Promise<void> =>
+  /** A follow-up; returns its turn (the number its `ai-event`s carry). */
+  aiFollowUp: (conversation: number, question: string): Promise<number> =>
     invoke('ai_follow_up', { conversation, question }),
   /** Cancels the running question of a conversation (or all of them with `null`). */
   aiCancel: (conversation: number | null): Promise<void> => invoke('ai_cancel', { conversation }),

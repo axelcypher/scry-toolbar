@@ -6,6 +6,10 @@
 //! user's credentials. Drives mapped to a network share are refused for the same reason (and
 //! because a disconnected one would make the icon thread wait).
 //!
+//! Web images that services name as their icon are served under the same scheme by
+//! `remote_icons` (`http://scry-icon.localhost/remote?u=<address>`); the web views load no image
+//! from the network themselves.
+//!
 //! The handler runs inside a WebView2 callback, where a panic cannot unwind: it is caught and
 //! answered with an error status instead.
 

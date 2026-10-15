@@ -12,7 +12,9 @@
     applyAiEvent,
     askOf,
     assignConversation,
+    confirmFollowUp,
     failLast,
+    fromConversation,
     isRunning,
     startAnswer,
     type Answer,
@@ -139,14 +141,31 @@
     }
   }
 
+  /** A follow-up is shown at once; refused by the backend, it is taken back (with its error at the
+   *  follow-up box), so the next one attaches to its own question. */
   async function followUpAi(question: string): Promise<void> {
     if (!answer || answer.conversation === null) return;
     const conversation = answer.conversation;
     answer = addFollowUp(answer, question);
+    let turn: number;
     try {
-      await api.aiFollowUp(conversation, question);
+      turn = await api.aiFollowUp(conversation, question);
     } catch (e) {
-      if (answer) answer = failLast(answer, aiFailure(e));
+      if (answer?.conversation === conversation) answer = failLast(answer, aiFailure(e));
+      return;
+    }
+    if (answer?.conversation !== conversation) return;
+    const confirmed = confirmFollowUp(answer, turn);
+    if (confirmed) {
+      answer = confirmed;
+      return;
+    }
+    // The view does not match the backend's turns: take the backend's.
+    try {
+      const view = await api.aiConversation(conversation);
+      if (view && answer?.conversation === conversation) answer = fromConversation(answer, view);
+    } catch {
+      // Without the backend's view the events still arrive; nothing better to do.
     }
   }
 

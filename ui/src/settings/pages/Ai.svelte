@@ -66,7 +66,7 @@
 <p class="muted">{tx('ai.note.login')}</p>
 <p class="muted">{tx('ai.note.subscription')}</p>
 
-<SchemaForm schema={schema.$defs!.Ai!} type="Ai" root={schema} exclude={['claude', 'codex']} bind:value />
+<SchemaForm schema={schema.$defs!.Ai!} type="Ai" root={schema} exclude={['claude', 'codex', 'codex_read_files']} bind:value />
 
 {#each tools as tool (tool)}
   {@const l = line(tool)}
@@ -79,6 +79,11 @@
       root={schema}
       bind:value={() => (value[tool] ?? {}) as Record<string, unknown>, (v) => (value = { ...value, [tool]: v })}
     />
+    {#if tool === 'codex'}
+      <!-- Off by default: Codex has no shell and no file access, like Claude Code. -->
+      <SchemaForm schema={schema.$defs!.Ai!} type="Ai" root={schema} only={['codex_read_files']} bind:value />
+      <p class="files {value.codex_read_files === true ? 'warn' : 'muted'}" role="note">{tx('ai.codex.files')}</p>
+    {/if}
   </section>
 {/each}
 
@@ -105,6 +110,10 @@
   }
   .muted {
     opacity: 0.75;
+  }
+  .files {
+    margin: 4px 0 0;
+    font-size: 0.9em;
   }
   .row {
     display: flex;

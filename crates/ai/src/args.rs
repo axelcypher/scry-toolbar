@@ -5,15 +5,19 @@
 //! `claude -p --output-format stream-json --verbose --include-partial-messages`
 //! streams the answer as JSON lines (`--verbose` is required for `stream-json` in print mode;
 //! `--include-partial-messages` adds the text as it is written). The tool policy cannot change
-//! anything on the computer:
+//! anything on the computer and reads no files:
 //!
 //! * `--tools WebSearch` makes web search the only built-in tool (no shell, no file access);
 //! * `--allowedTools WebSearch` lets it run without a permission prompt, which print mode cannot
 //!   show;
-//! * `--disallowedTools Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit,Task` denies the tools
-//!   that run commands or change files, should `--tools` ever be ignored;
+//! * `--disallowedTools` ([`CLAUDE_DENIED`]) denies the tools that run commands, read or change
+//!   files, fetch pages or start agents, should `--tools` ever be ignored;
 //! * `--strict-mcp-config` (without `--mcp-config`) loads no MCP servers, so tools of the user's
-//!   own servers (which may control systems) are not available.
+//!   own servers (which may control systems) are not available;
+//! * `--no-chrome` keeps the browser integration off, whatever the user's settings say;
+//! * `--safe-mode` starts without the user's customisations (hooks, plugins, skills,
+//!   `CLAUDE.md`, custom agents and commands); by its help, sign-in, model selection, built-in
+//!   tools and permissions work normally, so the user's login is used as it is.
 //!
 //! A follow-up adds `--resume <session id>`. With `keep_sessions = false`,
 //! `--no-session-persistence` keeps the session from being written; follow-ups then send the
@@ -21,18 +25,23 @@
 //!
 //! ## Codex
 //!
-//! `codex exec --json --sandbox read-only --skip-git-repo-check --ignore-user-config -C <dir>`
-//! prints JSON lines; commands the agent runs are confined to a read-only sandbox, and
-//! `-c approval_policy="never"` makes anything that would need an approval fail instead of
-//! waiting. `--ignore-user-config` leaves out `~/.codex/config.toml` (MCP servers, profiles; the
-//! login is still used), and `-c features.<name>=false` switches off the built-in features that
-//! act outside the sandbox (apps, browser and computer use, local automation); a feature name a
-//! version does not know is ignored by Codex (it may say so as a warning). The sandbox still
-//! lets the agent read what the user can read; it cannot change files or reach the network from
-//! its commands. A follow-up is
-//! `codex exec resume <thread id>`, which has no `--sandbox` or `-C` option: the sandbox is set
-//! with `-c sandbox_mode="read-only"` and the folder is the process's working folder. With
-//! `keep_sessions = false`, `--ephemeral` keeps the session from being written.
+//! `codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules --sandbox
+//! read-only -C <dir>` prints JSON lines. `--ignore-user-config` leaves out
+//! `~/.codex/config.toml` (MCP servers, profiles; the login is still used), `--ignore-rules`
+//! the user's and projects' execution policy rules (which could allow commands without asking),
+//! and `-c approval_policy="never"` makes anything that would need an approval fail instead of
+//! waiting. `-c features.<name>=false` switches off the built-in features that act outside the
+//! sandbox or keep data ([`CODEX_DISABLED_FEATURES`]: apps, browser and computer use, local
+//! automation, hooks, memories, shell snapshots) and, unless the user allowed Codex to read
+//! files (`ai.codex_read_files`), the tools that run commands or read local files
+//! ([`CODEX_FILE_FEATURES`]): Codex then answers like Claude Code, without access to the
+//! computer. A feature name a version does not know is ignored by Codex (it may say so as a
+//! warning). With the file tools allowed, the commands run in the read-only sandbox: they can
+//! read what the user can read, but not change files or reach the network.
+//!
+//! A follow-up is `codex exec resume <thread id>`, which has no `--sandbox` or `-C` option: the
+//! sandbox is set with `-c sandbox_mode="read-only"` and the folder is the process's working
+//! folder. With `keep_sessions = false`, `--ephemeral` keeps the session from being written.
 //!
 //! Every command line ends with `--` and the question, so a question that starts with `-` is
 //! never read as an option.
@@ -44,9 +53,13 @@ use crate::tool::Tool;
 
 /// The only built-in tool of Claude Code in Scry's questions.
 pub const CLAUDE_TOOLS: &str = "WebSearch";
-/// Tools denied explicitly (they run commands or change files).
-pub const CLAUDE_DENIED: &str = "Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit,Task";
-/// Codex features that act outside the read-only sandbox.
+/// Tools denied explicitly: they run commands or code, read or change files, fetch pages or
+/// start agents.
+pub const CLAUDE_DENIED: &str =
+    "Bash,PowerShell,REPL,Edit,Write,MultiEdit,NotebookEdit,Read,Glob,Grep,WebFetch,Task,Agent";
+/// Codex features that are always off: they act outside the read-only sandbox (apps, browser and
+/// computer use, local automation, the user's hooks) or keep data across sessions (memories,
+/// shell snapshots).
 pub const CODEX_DISABLED_FEATURES: &[&str] = &[
     "apps",
     "browser_use",
@@ -54,7 +67,14 @@ pub const CODEX_DISABLED_FEATURES: &[&str] = &[
     "computer_use",
     "in_app_browser",
     "in_app_local_automation",
+    "hooks",
+    "memories",
+    "shell_snapshot",
 ];
+/// Codex features that run commands or read local files; off unless `ai.codex_read_files`
+/// allows them. `shell_tool` is the shell itself (with it off, Codex has no command tool);
+/// `unified_exec` is its newer form, `view_image` reads image files from disk.
+pub const CODEX_FILE_FEATURES: &[&str] = &["shell_tool", "unified_exec", "view_image"];
 
 /// Longest question (with the earlier exchange, if it is sent along) passed to a program.
 /// Windows limits a command line to 32 767 characters.
@@ -70,6 +90,9 @@ pub struct AskOptions<'a> {
     pub resume: Option<&'a str>,
     /// The working folder (Codex gets it as `-C` as well).
     pub working_dir: &'a Path,
+    /// Codex may run commands in its read-only sandbox, and so read files
+    /// (`ai.codex_read_files`).
+    pub read_files: bool,
 }
 
 /// The arguments for one question.
@@ -92,6 +115,8 @@ pub fn ask(tool: Tool, prompt: &str, opts: &AskOptions<'_>) -> Vec<String> {
                     "--disallowedTools",
                     CLAUDE_DENIED,
                     "--strict-mcp-config",
+                    "--no-chrome",
+                    "--safe-mode",
                 ],
             );
             if !opts.keep_sessions {
@@ -111,7 +136,12 @@ pub fn ask(tool: Tool, prompt: &str, opts: &AskOptions<'_>) -> Vec<String> {
             }
             add(
                 &mut a,
-                &["--json", "--skip-git-repo-check", "--ignore-user-config"],
+                &[
+                    "--json",
+                    "--skip-git-repo-check",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                ],
             );
             if opts.resume.is_some() {
                 add(&mut a, &["-c", "sandbox_mode=\"read-only\""]);
@@ -120,7 +150,12 @@ pub fn ask(tool: Tool, prompt: &str, opts: &AskOptions<'_>) -> Vec<String> {
                 add(&mut a, &["--sandbox", "read-only", "-C", &dir]);
             }
             add(&mut a, &["-c", "approval_policy=\"never\""]);
-            for feature in CODEX_DISABLED_FEATURES {
+            let file_features = if opts.read_files {
+                &[][..]
+            } else {
+                CODEX_FILE_FEATURES
+            };
+            for feature in CODEX_DISABLED_FEATURES.iter().chain(file_features) {
                 add(&mut a, &["-c", &format!("features.{feature}=false")]);
             }
             if !opts.keep_sessions {
@@ -249,6 +284,7 @@ mod tests {
             keep_sessions: true,
             resume,
             working_dir: Path::new(r"C:\Users\me\AppData\Local\Scry\data\ai"),
+            read_files: false,
         }
     }
 
@@ -268,8 +304,10 @@ mod tests {
                 "--allowedTools",
                 "WebSearch",
                 "--disallowedTools",
-                "Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit,Task",
+                "Bash,PowerShell,REPL,Edit,Write,MultiEdit,NotebookEdit,Read,Glob,Grep,WebFetch,Task,Agent",
                 "--strict-mcp-config",
+                "--no-chrome",
+                "--safe-mode",
                 "--",
                 "-h what is 2+2?"
             ]
@@ -283,7 +321,7 @@ mod tests {
                 ..opts(Some("s-1"))
             },
         );
-        let tail: Vec<&str> = a.iter().skip(12).map(String::as_str).collect();
+        let tail: Vec<&str> = a.iter().skip(14).map(String::as_str).collect();
         assert_eq!(
             tail,
             [
@@ -308,6 +346,7 @@ mod tests {
                 "--json",
                 "--skip-git-repo-check",
                 "--ignore-user-config",
+                "--ignore-rules",
                 "--sandbox",
                 "read-only",
                 "-C",
@@ -326,6 +365,18 @@ mod tests {
                 "features.in_app_browser=false",
                 "-c",
                 "features.in_app_local_automation=false",
+                "-c",
+                "features.hooks=false",
+                "-c",
+                "features.memories=false",
+                "-c",
+                "features.shell_snapshot=false",
+                "-c",
+                "features.shell_tool=false",
+                "-c",
+                "features.unified_exec=false",
+                "-c",
+                "features.view_image=false",
                 "--",
                 "why?"
             ]
@@ -340,20 +391,53 @@ mod tests {
             },
         );
         assert_eq!(
-            &a[..6],
+            &a[..7],
             [
                 "exec",
                 "resume",
                 "--json",
                 "--skip-git-repo-check",
                 "--ignore-user-config",
+                "--ignore-rules",
                 "-c"
             ]
         );
-        assert_eq!(a[6], "sandbox_mode=\"read-only\"");
+        assert_eq!(a[7], "sandbox_mode=\"read-only\"");
         assert!(!a.contains(&"-C".to_owned()) && !a.contains(&"--sandbox".to_owned()));
         let tail: Vec<&str> = a.iter().rev().take(6).rev().map(String::as_str).collect();
         assert_eq!(tail, ["--ephemeral", "-m", "model-x", "t-1", "--", "more"]);
+    }
+
+    #[test]
+    fn codex_reads_files_only_when_allowed() {
+        let off = ask(Tool::Codex, "q", &opts(None));
+        let on = ask(
+            Tool::Codex,
+            "q",
+            &AskOptions {
+                read_files: true,
+                ..opts(Some("t-1"))
+            },
+        );
+        for feature in CODEX_FILE_FEATURES {
+            let flag = format!("features.{feature}=false");
+            assert!(off.contains(&flag), "{off:?}");
+            assert!(!on.contains(&flag), "{on:?}");
+        }
+        // Either way: read-only, no hooks, no memories, no rules of the user.
+        for a in [&off, &on] {
+            for always in [
+                "features.hooks=false",
+                "features.memories=false",
+                "--ignore-rules",
+            ] {
+                assert!(a.contains(&always.to_owned()), "{a:?}");
+            }
+            assert!(
+                a.windows(2).any(|w| w == ["--sandbox", "read-only"])
+                    || a.contains(&"sandbox_mode=\"read-only\"".to_owned())
+            );
+        }
     }
 
     #[test]

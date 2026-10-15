@@ -59,7 +59,7 @@
     Wrench,
   } from '@lucide/svelte';
   import type { Component } from 'svelte';
-  import { fileIconUrl } from './fileicon';
+  import { fileIconUrl, remoteIconUrl } from './fileicon';
   import type { Icon } from './types';
 
   let { icon = undefined, size = 20 }: { icon?: Icon | null; size?: number } = $props();
@@ -126,21 +126,25 @@
     window: AppWindow,
   };
 
-  /** Only https and inline images are shown; anything else falls back to a generic icon. */
-  function safeUrl(url: string): boolean {
-    return url.startsWith('https://') || url.startsWith('data:image/');
+  /** Only https and inline images are shown; anything else falls back to a generic icon. A web
+   *  image is fetched by the backend (`scry-icon`): the web view loads nothing from the network. */
+  function imageUrl(url: string): string | null {
+    if (url.startsWith('data:image/')) return url;
+    if (url.startsWith('https://')) return remoteIconUrl(url);
+    return null;
   }
 
   const Builtin = $derived(icon?.type === 'builtin' ? (builtin[icon.value] ?? Search) : File);
-  /** The file icon that could not be loaded (then the generic one is shown). */
+  /** The icon that could not be loaded (then the generic one is shown). */
   let failed = $state<string | null>(null);
 </script>
 
 {#if icon?.type === 'file' && failed !== icon.value}
   {@const target = icon.value}
   <img class="icon-img" src={fileIconUrl(target, size)} alt="" width={size} height={size} onerror={() => (failed = target)} />
-{:else if icon?.type === 'url' && safeUrl(icon.value)}
-  <img class="icon-img" src={icon.value} alt="" width={size} height={size} referrerpolicy="no-referrer" />
+{:else if icon?.type === 'url' && failed !== icon.value && imageUrl(icon.value)}
+  {@const target = icon.value}
+  <img class="icon-img" src={imageUrl(target)} alt="" width={size} height={size} onerror={() => (failed = target)} />
 {:else if icon?.type === 'glyph'}
   <span class="glyph" style:font-size="{size * 0.9}px" aria-hidden="true">{icon.value}</span>
 {:else}
