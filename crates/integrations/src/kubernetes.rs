@@ -8,7 +8,10 @@
 //! (what is in them, pods with problems) and lead to their objects (`k8s <namespace> `). Actions patch a workload (rollout restart, scale) or delete a pod for
 //! its controller to replace; they are refused in read-only mode, and the account needs no more
 //! than `get`/`list` without them. Status: node readiness, workloads with fewer ready replicas
-//! than wanted, and pods with problems.
+//! than wanted, and pods with problems. A list that cannot be read (a namespace the account may
+//! not see, a resource it lacks rights for) is left out and reported as a check of its
+//! namespace; the other lists stay usable. Finished pods (`Succeeded`) are not asked for: they
+//! are never a problem, and completed jobs would otherwise fill the list.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -63,6 +66,9 @@ const BAD_WAITING: &[&str] = &[
 const CORE: &str = "api/v1";
 const APPS: &str = "apis/apps/v1";
 const NETWORKING: &str = "apis/networking.k8s.io/v1";
+
+/// Pods that can have a problem: finished ones (`Succeeded`) are left out by the API server.
+const POD_SELECTOR: (&str, &str) = ("fieldSelector", "status.phase!=Succeeded");
 
 const RESTART: &str = "rollout.restart";
 const SCALE_UP: &str = "scale.up";
@@ -739,6 +745,16 @@ impl Ingress {
     }
 }
 
+/// A list the API server did not give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    /// The namespace it was asked in; `None` for a list of the whole cluster.
+    pub namespace: Option<String>,
+    /// `pods`, `deployments`, …
+    pub resource: &'static str,
+    pub error: String,
+}
+
 /// Everything Scry knows of the cluster.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inventory {
@@ -746,6 +762,43 @@ pub struct Inventory {
     pub workloads: Vec<Workload>,
     pub pods: Vec<Pod>,
     pub ingresses: Vec<Ingress>,
+    /// Lists that failed while others answered.
+    pub gaps: Vec<Gap>,
+}
+
+/// The answers of one list, each with the namespace it was asked in (`None`: the cluster).
+type Answers<T> = Vec<(Option<String>, Result<Vec<T>, NetError>)>;
+
+/// The answers of one fetch: how many lists answered, which did not, and the first error.
+#[derive(Default)]
+struct Parts {
+    answered: usize,
+    gaps: Vec<Gap>,
+    first_error: Option<NetError>,
+}
+
+impl Parts {
+    /// The items of the lists that answered; the others become gaps.
+    fn take<T>(&mut self, resource: &'static str, results: Answers<T>) -> Vec<T> {
+        let mut out = Vec::new();
+        for (namespace, result) in results {
+            match result {
+                Ok(list) => {
+                    self.answered += 1;
+                    out.extend(list);
+                }
+                Err(e) => {
+                    self.gaps.push(Gap {
+                        namespace,
+                        resource,
+                        error: e.to_string(),
+                    });
+                    self.first_error.get_or_insert(e);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Shows the ReplicaSet of a pod as its Deployment (`web-5d4f8c7b9` → `web`).
@@ -776,6 +829,8 @@ pub struct Kubernetes {
     /// The configured namespaces, trimmed, without empty names and duplicates.
     namespaces: Vec<String>,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
     clock: Clock,
@@ -801,7 +856,7 @@ impl Kubernetes {
         ctx: Ctx,
         clock: Clock,
     ) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         let mut namespaces: Vec<String> = Vec::new();
         for ns in cfg.namespaces.iter().map(|n| n.trim()) {
             if !ns.is_empty() && !namespaces.iter().any(|n| n == ns) {
@@ -812,6 +867,7 @@ impl Kubernetes {
             cfg,
             namespaces,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             clock,
@@ -859,80 +915,149 @@ impl Kubernetes {
 
     async fn list<T: DeserializeOwned>(
         &self,
+        http: &Http,
         group: &str,
         namespace: Option<&str>,
         resource: &str,
+        query: Option<(&str, &str)>,
         bearer: &SecretString,
     ) -> Result<Vec<T>, NetError> {
-        let url = self.api(group, namespace, &[resource])?;
-        let req = self.authorized(self.http.request_url(Method::GET, url), bearer)?;
-        let list: List<T> = self.http.json(req).await?;
+        let mut url = self.api(group, namespace, &[resource])?;
+        if let Some((key, value)) = query {
+            url.query_pairs_mut().append_pair(key, value);
+        }
+        let req = self.authorized(http.request_url(Method::GET, url), bearer)?;
+        let list: List<T> = http.json(req).await?;
         Ok(list.items.unwrap_or_default())
     }
 
     /// A namespaced list: of the whole cluster, or of each configured namespace (in parallel).
+    /// Each answer on its own, with the namespace it was asked in.
     async fn namespaced<T: DeserializeOwned>(
         &self,
+        http: &Http,
         group: &str,
         resource: &str,
+        query: Option<(&str, &str)>,
         bearer: &SecretString,
-    ) -> Result<Vec<T>, NetError> {
+    ) -> Answers<T> {
         if self.namespaces.is_empty() {
-            return self.list(group, None, resource, bearer).await;
+            return vec![(
+                None,
+                self.list(http, group, None, resource, query, bearer).await,
+            )];
         }
-        let lists = futures::future::try_join_all(
+        let lists = futures::future::join_all(
             self.namespaces
                 .iter()
-                .map(|ns| self.list::<T>(group, Some(ns), resource, bearer)),
+                .map(|ns| self.list::<T>(http, group, Some(ns), resource, query, bearer)),
         )
-        .await?;
-        Ok(lists.into_iter().flatten().collect())
+        .await;
+        self.namespaces
+            .iter()
+            .cloned()
+            .map(Some)
+            .zip(lists)
+            .collect()
     }
 
-    async fn fetch(&self) -> Result<Inventory, ProviderError> {
+    /// The six lists. One that fails becomes a [`Gap`]; only when none answers (no answer,
+    /// rejected token) is the whole fetch an error.
+    async fn fetch(&self, http: &Http) -> Result<Inventory, ProviderError> {
         let bearer = self.bearer().await?;
         let b = &bearer;
         let (nodes, deployments, statefulsets, daemonsets, pods, ingresses) = tokio::join!(
-            self.list::<RawNode>(CORE, None, "nodes", b),
-            self.namespaced::<RawWorkload>(APPS, "deployments", b),
-            self.namespaced::<RawWorkload>(APPS, "statefulsets", b),
-            self.namespaced::<RawWorkload>(APPS, "daemonsets", b),
-            self.namespaced::<RawPod>(CORE, "pods", b),
-            self.namespaced::<RawIngress>(NETWORKING, "ingresses", b),
+            self.list::<RawNode>(http, CORE, None, "nodes", None, b),
+            self.namespaced::<RawWorkload>(http, APPS, "deployments", None, b),
+            self.namespaced::<RawWorkload>(http, APPS, "statefulsets", None, b),
+            self.namespaced::<RawWorkload>(http, APPS, "daemonsets", None, b),
+            self.namespaced::<RawPod>(http, CORE, "pods", Some(POD_SELECTOR), b),
+            self.namespaced::<RawIngress>(http, NETWORKING, "ingresses", None, b),
         );
+        let mut parts = Parts::default();
         let nodes = match nodes {
-            Ok(n) => n,
             // An account bound to a few namespaces may not see the cluster's nodes.
             Err(e) if e.kind() == ErrorKind::Forbidden && !self.namespaces.is_empty() => {
                 tracing::debug!(error = %e, "nodes are not visible to the account; left out");
+                parts.first_error.get_or_insert(e);
                 Vec::new()
             }
-            Err(e) => return Err(e.into()),
+            other => parts.take("nodes", vec![(None, other)]),
         };
         let mut workloads = Vec::new();
-        for (kind, list) in [
-            (WorkloadKind::Deployment, deployments?),
-            (WorkloadKind::StatefulSet, statefulsets?),
-            (WorkloadKind::DaemonSet, daemonsets?),
+        for (kind, resource, list) in [
+            (WorkloadKind::Deployment, "deployments", deployments),
+            (WorkloadKind::StatefulSet, "statefulsets", statefulsets),
+            (WorkloadKind::DaemonSet, "daemonsets", daemonsets),
         ] {
-            workloads.extend(list.into_iter().filter_map(|w| Workload::from_raw(kind, w)));
+            workloads.extend(
+                parts
+                    .take(resource, list)
+                    .into_iter()
+                    .filter_map(|w| Workload::from_raw(kind, w)),
+            );
         }
-        let mut pods: Vec<Pod> = pods?.into_iter().filter_map(Pod::from_raw).collect();
+        let mut pods: Vec<Pod> = parts
+            .take("pods", pods)
+            .into_iter()
+            .filter_map(Pod::from_raw)
+            .collect();
         resolve_owners(&mut pods, &workloads);
+        let ingresses = parts
+            .take("ingresses", ingresses)
+            .into_iter()
+            .filter_map(Ingress::from_raw)
+            .collect();
+        if parts.answered == 0
+            && let Some(e) = parts.first_error
+        {
+            return Err(e.into());
+        }
+        for g in &parts.gaps {
+            tracing::debug!(namespace = ?g.namespace, resource = g.resource, error = %g.error, "list not readable; left out");
+        }
         Ok(Inventory {
             nodes: nodes.into_iter().filter_map(Node::from_raw).collect(),
             workloads,
             pods,
-            ingresses: ingresses?
-                .into_iter()
-                .filter_map(Ingress::from_raw)
-                .collect(),
+            ingresses,
+            gaps: parts.gaps,
         })
     }
 
     /// Everything in the cluster (cached).
     pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
-        self.cache.get(|| self.fetch()).await
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    /// One check per namespace (or the cluster) whose lists could not be read: unknown, since
+    /// nothing is known of what is in it.
+    fn gap_checks(&self, gaps: &[Gap]) -> Vec<Check> {
+        let ctx = &self.ctx;
+        let mut by_namespace: BTreeMap<Option<&str>, Vec<&Gap>> = BTreeMap::new();
+        for g in gaps {
+            by_namespace
+                .entry(g.namespace.as_deref())
+                .or_default()
+                .push(g);
+        }
+        by_namespace
+            .into_iter()
+            .map(|(namespace, gaps)| {
+                let resources: Vec<&str> = gaps.iter().map(|g| g.resource).collect();
+                let detail = format!(
+                    "{}: {} ({})",
+                    ctx.tr("nicht lesbar", "not readable"),
+                    resources.join(", "),
+                    gaps.first().map_or("", |g| g.error.as_str())
+                );
+                let (id, title) = match namespace {
+                    Some(ns) => (format!("namespace/{ns}"), ns.to_owned()),
+                    None => ("cluster".to_owned(), "Cluster".to_owned()),
+                };
+                Check::new(id, title, Health::Unknown).detail(detail)
+            })
+            .collect()
     }
 
     fn copy_name(&self, name: &str) -> Action {
@@ -1452,7 +1577,7 @@ impl Provider for KubernetesProvider {
             );
             out.extend(k.namespace_items(&inv, keyword, now));
         }
-        Ok(out)
+        Ok(common::mark_stale(out, k.cache.stale(), &k.ctx))
     }
 
     async fn execute(
@@ -1499,12 +1624,11 @@ impl StatusSource for Kubernetes {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let inv = self.inventory().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let inv = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         let ctx = &self.ctx;
         let now = (self.clock)();
-        let mut out = Vec::new();
+        let mut out = self.gap_checks(&inv.gaps);
         for n in &inv.nodes {
             let mut c = Check::new(
                 n.id(),
@@ -1954,6 +2078,66 @@ mod tests {
                 "/apis/networking.k8s.io/v1/namespaces/media/ingresses",
             ],
             "each namespace once, nodes of the cluster, no cluster-wide lists"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_namespace_is_reported_and_the_others_stay() {
+        let (server, p) = setup_with(false, "namespaces = [\"apps\", \"secret\"]\n").await;
+        mock_list(&server, "/api/v1/nodes", NODES).await;
+        mock_list(
+            &server,
+            "/apis/apps/v1/namespaces/apps/deployments",
+            DEPLOYMENTS,
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/namespaces/secret/"))
+            .respond_with(ResponseTemplate::new(403).set_body_raw(
+                r#"{"kind":"Status","message":"pods is forbidden","reason":"Forbidden","code":403}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/namespaces/apps/"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(r#"{"items":[]}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        let items = p.search(&q("")).await.unwrap();
+        assert!(items.iter().any(|i| i.id.starts_with("deployment/")));
+        let checks = p.0.poll().await.unwrap();
+        let secret = checks.iter().find(|c| c.id == "namespace/secret").unwrap();
+        assert_eq!(secret.health, Health::Unknown);
+        assert_eq!(secret.title, "secret");
+        let detail = secret.detail.as_deref().unwrap();
+        assert!(
+            detail.starts_with(
+                "not readable: deployments, statefulsets, daemonsets, pods, ingresses ("
+            ),
+            "{detail}"
+        );
+        assert!(checks.iter().any(|c| c.id == "node/k3s-1"), "{checks:#?}");
+        assert!(checks.iter().all(|c| c.id != "namespace/apps"));
+    }
+
+    #[tokio::test]
+    async fn finished_pods_are_not_asked_for() {
+        let (server, p) = setup(false).await;
+        mock_cluster(&server).await;
+        let _ = p.search(&q("")).await.unwrap();
+        let pods = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.url.path() == "/api/v1/pods")
+            .unwrap();
+        assert_eq!(
+            pods.url.query_pairs().collect::<Vec<_>>(),
+            [("fieldSelector".into(), "status.phase!=Succeeded".into())]
         );
     }
 

@@ -1,17 +1,28 @@
 <script lang="ts">
-  import { Plus, Trash2, ChevronDown, ChevronRight, ShieldCheck } from '@lucide/svelte';
-  import { settingsApi, type CertificateInfo, type JsonSchema } from '../../lib/ipc';
+  import { Plus, Trash2, ChevronDown, ChevronRight, ShieldCheck, PlugZap, CircleX } from '@lucide/svelte';
+  import { settingsApi, type CertificateInfo, type ConnectionReport, type JsonSchema } from '../../lib/ipc';
+  import type { Diagnostic } from '../../lib/types';
   import SchemaForm from '../SchemaForm.svelte';
   import { defaultsOf } from '../schema';
-  import { commandErrorText } from '../messages';
+  import { equal } from '../diff';
+  import { commandErrorText, diagnosticText } from '../messages';
   import { tx } from '../texts';
 
   let {
     schema,
     value = $bindable(),
-  }: { schema: JsonSchema; value: Record<string, unknown[]> } = $props();
+    saved = {},
+    diagnostics = [],
+  }: {
+    schema: JsonSchema;
+    value: Record<string, unknown[]>;
+    /** The integrations as saved: the connection check asks those. */
+    saved?: Record<string, unknown[]>;
+    /** Diagnostics of the active configuration; those of an entry show on its card. */
+    diagnostics?: Diagnostic[];
+  } = $props();
 
-  // One section per integration type, the service catalogue first.
+  // One section per integration type: the service catalogue, then the systems.
   const types: { key: string; def: string; title: () => string; empty: () => string; add: () => string }[] = [
     { key: 'services', def: 'ServiceConfig', title: () => tx('services.title'), empty: () => tx('services.empty'), add: () => tx('add.service') },
     ...(
@@ -41,6 +52,8 @@
   let open = $state<string | null>(null);
   // Results belong to an address: a changed or removed entry never shows another host's certificate.
   let certs = $state<Record<string, CertificateInfo | string>>({});
+  // Connection checks by type and name; a renamed entry shows no result of another one.
+  let checks = $state<Record<string, ConnectionReport | string | 'checking'>>({});
 
   function entries(type: string): Record<string, unknown>[] {
     return (value[type] ?? []) as Record<string, unknown>[];
@@ -60,6 +73,33 @@
   function remove(type: string, i: number): void {
     setEntries(type, entries(type).filter((_, j) => j !== i));
     open = null;
+  }
+
+  /** Whether the entry differs from the saved one of its name (or is not saved at all). */
+  function unsaved(type: string, entry: Record<string, unknown>): boolean {
+    const before = ((saved[type] ?? []) as Record<string, unknown>[]).find((e) => e.name === entry.name);
+    return before === undefined || !equal(entry, before);
+  }
+
+  /** The setup failures of an entry (an invalid CA file, …), from the active configuration. */
+  function failures(type: string, name: string): Diagnostic[] {
+    return diagnostics.filter((d) => d.code === 'integration-setup' && d.args?.kind === type && d.args?.name === name);
+  }
+
+  async function check(type: string, name: string): Promise<void> {
+    const key = `${type}:${name}`;
+    checks = { ...checks, [key]: 'checking' };
+    try {
+      checks = { ...checks, [key]: await settingsApi.checkIntegration(type, name) };
+    } catch (e) {
+      checks = { ...checks, [key]: tx('action.failed', { error: commandErrorText(e) }) };
+    }
+  }
+
+  function reportText(r: ConnectionReport): string {
+    if (r.problems.length === 0) return tx('integration.ok', { count: r.checks });
+    const list = r.problems.map((p) => (p.detail ? `${p.title} – ${p.detail}` : p.title)).join('; ');
+    return tx('integration.problems', { count: r.problems.length, list });
   }
 
   async function fetchCert(url: string): Promise<void> {
@@ -93,17 +133,25 @@
     <ul class="cards">
       {#each entries(t.key) as entry, i (i)}
         {@const key = `${t.key}:${i}`}
+        {@const name = String(entry.name ?? '')}
         {@const url = String(entry.url ?? '')}
         {@const cert = certs[url]}
+        {@const problems = failures(t.key, name)}
+        {@const result = checks[`${t.key}:${name}`]}
+        {@const edited = unsaved(t.key, entry)}
         <li class="card">
           <div class="card-head">
             <button class="expander" onclick={() => (open = open === key ? null : key)} aria-expanded={open === key}>
               {#if open === key}<ChevronDown size={16} />{:else}<ChevronRight size={16} />{/if}
-              <span class="title">{String(entry.name ?? '')}</span>
-              <span class="muted">{String(entry.url ?? '')}</span>
+              <span class="title">{name}</span>
+              <span class="muted">{url}</span>
+              {#if problems.length > 0}<span class="error"><CircleX size={14} /></span>{/if}
             </button>
             <button class="ghost danger" aria-label={tx('remove')} onclick={() => remove(t.key, i)}><Trash2 size={14} /></button>
           </div>
+          {#each problems as d, j (j)}
+            <p class="help error" role="alert">{diagnosticText(d)}</p>
+          {/each}
           {#if open === key}
             <div class="card-body">
               <SchemaForm
@@ -116,6 +164,20 @@
                   setEntries(t.key, list);
                 }}
               />
+              <div class="row">
+                <button class="ghost" onclick={() => check(t.key, name)} disabled={edited || result === 'checking'}>
+                  <PlugZap size={14} /> {tx('integration.check')}
+                </button>
+                {#if edited}
+                  <span class="muted">{tx('vault.save-first')}</span>
+                {:else if result === 'checking'}
+                  <span class="muted" role="status">{tx('integration.checking')}</span>
+                {:else if typeof result === 'string'}
+                  <span class="error" role="status">{result}</span>
+                {:else if result}
+                  <span class={result.problems.length === 0 ? 'ok' : 'warning'} role="status">{reportText(result)}</span>
+                {/if}
+              </div>
               {#if url.startsWith('https://')}
                 <div class="cert">
                   <button class="ghost" onclick={() => fetchCert(url)}><ShieldCheck size={14} /> {tx('cert.fetch')}</button>

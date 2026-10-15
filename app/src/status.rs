@@ -68,6 +68,9 @@ pub fn line(snap: &StatusSnapshot, german: bool) -> StatusLine {
     let n = s.problems();
     let text = match (snap.sources.is_empty(), n, german) {
         (true, _, _) => "Scry".to_owned(),
+        // Nothing wrong as far as known, but not everything is known yet.
+        (false, 0, true) if s.unknown > 0 => format!("Scry – {} unbekannt", s.unknown),
+        (false, 0, false) if s.unknown > 0 => format!("Scry – {} unknown", s.unknown),
         (false, 0, true) => "Scry – alles in Ordnung".to_owned(),
         (false, 0, false) => "Scry – everything is fine".to_owned(),
         (false, 1, true) => "Scry – 1 Störung".to_owned(),
@@ -87,20 +90,26 @@ pub fn line(snap: &StatusSnapshot, german: bool) -> StatusLine {
     }
 }
 
-/// Sends every change of the hub to the launcher and the tray.
+/// Sends the status line to the launcher and the tray whenever it changes. The hub publishes
+/// after every poll (the time of the last answer changes); the line mostly stays the same.
 pub fn forward(app: &AppHandle, state: &Arc<AppState>) {
     let mut rx = state.status.subscribe();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut last: Option<StatusLine> = None;
         while rx.changed().await.is_ok() {
             let snap = rx.borrow_and_update().clone();
             let state = handle.state::<Arc<AppState>>().inner().clone();
             let german = crate::appearance::ui_state(&state).language == "de";
             let line = line(&snap, german);
+            if last.as_ref() == Some(&line) {
+                continue;
+            }
             if let Some(tray) = handle.tray_by_id("main") {
                 let _ = tray.set_tooltip(Some(line.text.clone()));
             }
             let _ = handle.emit("status-changed", &line);
+            last = Some(line);
         }
     });
 }
@@ -179,9 +188,12 @@ mod tests {
             health: Health::Ok,
             error: None,
             checks: vec![check("pve1", Health::Ok)],
-            last_success: None,
+            last_success: Some(1),
         }]);
         assert_eq!(line(&fine, true).text, "Scry – alles in Ordnung");
+        let mut waiting = fine.clone();
+        waiting.summary.unknown = 1;
+        assert_eq!(line(&waiting, true).text, "Scry – 1 unbekannt");
         assert!(line(&StatusSnapshot::default(), true).empty);
     }
 }

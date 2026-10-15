@@ -309,12 +309,14 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
     // background, tries it again later and tells in the search when it cannot be reached.
     for (i, vault) in config.obsidian.vaults.iter().enumerate() {
         if !vault.path.is_absolute() {
+            // The vault's place in the file (an entry left out while loading comes before it).
+            let at = ctx.positions.file_index("obsidian.vaults", i);
             ctx.push(
                 Severity::Warning,
                 &[
                     Seg::Key("obsidian"),
                     Seg::Key("vaults"),
-                    Seg::Index(i),
+                    Seg::Index(at),
                     Seg::Key("path"),
                 ],
                 Text::coded(
@@ -380,12 +382,14 @@ fn keywords(config: &Config, ctx: &mut LoadContext<'_>) {
     }
     for (kind, i, c) in config.integrations.all_common() {
         if let Some(k) = c.keyword {
+            // The entry's place in the file, not in the loaded list.
+            let at = ctx.positions.file_index(&format!("integrations.{kind}"), i);
             entries.push((
                 k.to_lowercase(),
                 vec![
                     Seg::Key("integrations"),
                     Seg::Key(kind),
-                    Seg::Index(i),
+                    Seg::Index(at),
                     Seg::Key("keyword"),
                 ],
                 Owner::Entry(kind, c.name.to_owned()),

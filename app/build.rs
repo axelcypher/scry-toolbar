@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "secrets_set",
     "secrets_delete",
     "vault_health",
+    "integration_check",
     "certificate_inspect",
     "audit_entries",
     "history_clear",

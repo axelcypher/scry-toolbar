@@ -166,6 +166,16 @@ impl Http {
         })
     }
 
+    /// The same connection with another retry policy. Pool and registered secrets are shared,
+    /// so a secret one of them learns is removed from the errors of both (a status poll asks
+    /// once, a search retries).
+    pub fn with_retry(&self, retry: RetryPolicy) -> Self {
+        Self {
+            retry,
+            ..self.clone()
+        }
+    }
+
     /// Remembers a credential of this connection so it never appears in an error message.
     /// Values shorter than four characters are ignored (see [`redact::text`]).
     pub fn register_secret(&self, value: &str) {
@@ -479,6 +489,23 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Server);
+    }
+
+    #[tokio::test]
+    async fn a_client_without_retries_shares_the_secrets() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("token tok-1234 rejected"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let retrying = http(&server, RetryPolicy::default());
+        let once = retrying.with_retry(RetryPolicy::NONE);
+        // Learned by the retrying client, removed from the errors of the other one.
+        retrying.register_secret("tok-1234");
+        let e = once.get_json::<serde_json::Value>("x").await.unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Server);
+        assert!(!e.to_string().contains("tok-1234"), "{e}");
     }
 
     #[tokio::test]

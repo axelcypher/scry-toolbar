@@ -62,13 +62,43 @@ Its design rules:
   system cannot make Scry load arbitrary local paths.
 - **Everything's IPC is a trust boundary.** Scry asks Everything over window messages
   (`WM_COPYDATA`) and accepts answers only on its own message-only window and only with the id of
-  the current query (not guessable: a hash of a counter with a key chosen per process). When the
+  the current query (hard to guess: a 16-bit hash of a counter with a key chosen per process). When the
   answer names its sender, it must be Everything's window; an answer that names none is accepted,
   since not every Everything version may name itself. Any process of the same user can send
   window messages (and could steer Scry's windows anyway), so answers are parsed defensively
   (lengths and offsets are checked, nothing is executed), and a late or foreign answer is
   dropped. Everything runs as its own process; Scry starts it only on request, from the
   configured path or the default install folder.
+
+## Homelab integrations
+
+- **Docker only through a read-only socket proxy.** Scry never talks to the Docker socket
+  itself (access to it equals root on the host). The `docker` integration expects a socket proxy
+  such as `tecnativa/docker-socket-proxy` that allows only reading containers (`CONTAINERS=1`,
+  optionally `INFO=1`) and offers no action that changes a container. Plain `http://` to a proxy
+  on another machine is readable in the network; the loader warns about it.
+- **Minimal rights per system.** Every system gets its own account or token with the least
+  rights it needs; [Homelab integrations](docs/integrations.md) lists them (Proxmox `PVEAuditor`,
+  PBS `Audit`, Komodo Read, a Kubernetes `ClusterRole` with `get`/`list`, an Argo CD account
+  with `applications, get`). Rights for actions (Proxmox `VM.PowerMgmt`, Komodo Execute,
+  Kubernetes `patch`/`delete`, Argo CD `sync`) are added only where Scry should act. Kubernetes
+  never reads a kubeconfig, which often holds administrator certificates.
+- **Read-only mode per instance.** `mode = "read-only"` on an entry hides every action that
+  changes something and makes the engine refuse it, whatever the user interface sends. Actions
+  that interrupt a system (shut down, restart, stop, deploying a running stack, scaling down,
+  deleting a pod, running a Komodo procedure) are dangerous and always ask, also under
+  `actions.confirm = "dangerous"`; all of them are written to the audit log first.
+- **Status data is foreign text.** Names, details and error messages of checks come from other
+  machines. The integrations put them into titles, subtitles and tables, which are shown as
+  plain text, never as HTML or Markdown. The links of checks are built from the configured
+  address of the instance (or `logs_url`), results of remote systems may only open http(s)
+  addresses, and repository links from the answers (Komodo, Argo CD) are dropped unless they are
+  http(s); Argo CD's lose any user name and password. Error messages pass through the redaction
+  of the HTTP client, so a system that echoes a token (or a proxy in front of it) does not leak
+  it; the bare secret of every token is registered besides the header that carries it.
+- **Connection checks** in the settings window ask only saved entries, with the same client and
+  rights as the status, and show the result as text; the command is not available to the
+  launcher.
 
 ## Reporting a vulnerability
 

@@ -617,8 +617,9 @@ impl<'a> LoadContext<'a> {
                 Some(i) => at[..=i].to_vec(),
                 None => at.clone(),
             };
-            // The list the entry is in (`web.engines`), if it is a list of tables; the message
-            // names the entry's place in the file, not in what is left of the list.
+            // The list the entry is in (`web.engines`), if it holds tables (a text among search
+            // engines counts as well); the message names the entry's place in the file, not in
+            // what is left of the list.
             let list = first_index.and_then(|i| {
                 let keys: Vec<&str> = at[..i]
                     .iter()
@@ -631,7 +632,7 @@ impl<'a> LoadContext<'a> {
                     return None;
                 };
                 let entries = lookup(&value, &at[..i]).and_then(toml::Value::as_array)?;
-                entries.get(*j)?.is_table().then(|| {
+                entries.iter().any(toml::Value::is_table).then(|| {
                     let mut dotted: Vec<&str> = path.to_vec();
                     dotted.extend(keys);
                     (dotted.join("."), *j, entries.len())

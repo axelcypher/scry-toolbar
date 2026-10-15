@@ -66,10 +66,13 @@ describe('diagnostics', () => {
     expect(diagnosticText(diagnostic({ code: 'confirm-never' }))).toBe('english text');
   });
 
-  it('have a German text for every code of scry-config', () => {
-    const sources = rustFiles(resolve(repo, 'crates/config/src')).map((f) => readFileSync(f, 'utf8'));
+  it('have a German text for every code of scry-config and the integrations', () => {
+    const sources = ['crates/config/src', 'crates/integrations/src'].flatMap((dir) =>
+      rustFiles(resolve(repo, dir)).map((f) => readFileSync(f, 'utf8')),
+    );
     const codes = new Set(sources.flatMap((s) => all(s, /(?:coded\(\s*|code: Some\()"([a-z-]+)"/g)));
     expect(codes.size).toBeGreaterThan(30);
+    expect(codes).toContain('integration-setup');
     expect([...codes].filter((c) => !(c in diagnosticTexts))).toEqual([]);
     const load = read('crates/config/src/load.rs');
     const effectImpl = load.slice(load.indexOf("impl Effect<'_> {"), load.indexOf('fn text(self)'));
@@ -111,10 +114,13 @@ describe('errors of the settings commands', () => {
     const secret = all(read('crates/secrets/src/error.rs'), /=> "([a-z-]+)",/g).map((c) => `secret.${c}`);
     const net = variants(read('crates/net/src/error.rs'), 'ErrorKind').map((v) => `net.${kebab(v)}`);
     const platform = variants(read('crates/core/src/platform.rs'), 'PlatformErrorKind').map((v) => `platform.${kebab(v)}`);
+    const integration = variants(read('crates/core/src/provider.rs'), 'ProviderErrorKind').map((v) => `integration.${kebab(v)}`);
     expect(secret.length).toBe(12);
     expect(net.length).toBe(11);
     expect(platform.length).toBe(5);
-    const codes = [...own, 'read', 'failed', ...secret, ...net, ...platform];
+    expect(integration.length).toBe(6);
+    expect(own).toContain('integration-unknown');
+    const codes = [...own, 'read', 'failed', ...secret, ...net, ...platform, ...integration];
     expect(codes.filter((c) => !(c in commandErrorTexts))).toEqual([]);
   });
 });

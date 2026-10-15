@@ -185,12 +185,17 @@ struct Run {
 impl Indexer {
     fn run(self) {
         let started = Instant::now();
-        let mut wanted = self.configured.clone();
-        if let Some(appdata) = &self.appdata {
-            for detected in detect_vaults(appdata) {
-                if !wanted.iter().any(|(_, p)| *p == detected.1) {
-                    wanted.push(detected);
-                }
+        // Each folder once, whether configured twice or also detected (Windows paths compare
+        // without case).
+        let mut wanted: Vec<(String, PathBuf)> = Vec::new();
+        let detected = self
+            .appdata
+            .as_deref()
+            .map(detect_vaults)
+            .unwrap_or_default();
+        for (name, path) in self.configured.iter().cloned().chain(detected) {
+            if !wanted.iter().any(|(_, p)| same_folder(p, &path)) {
+                wanted.push((name, path));
             }
         }
         let (tx, rx) = mpsc::channel::<Event>();
@@ -310,6 +315,18 @@ impl Indexer {
         }
         true
     }
+}
+
+/// Whether two paths name the same folder: Windows compares without case, and a trailing
+/// separator does not count.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 /// Asks on a thread of its own whether `path` can be reached; the answer comes as
@@ -496,6 +513,15 @@ fn unreachable(missing: &[PathBuf], de: bool) -> ProviderError {
     ProviderError::new(ProviderErrorKind::Unavailable, msg).with_code("vault-unreachable")
 }
 
+fn indexing(de: bool) -> ProviderError {
+    let msg = if de {
+        "Obsidian-Vaults werden noch indexiert …"
+    } else {
+        "Obsidian vaults are still being indexed …"
+    };
+    ProviderError::new(ProviderErrorKind::Unavailable, msg).with_code("indexing")
+}
+
 /// The search itself, on a blocking thread: with full text it goes over every note.
 fn search_notes(
     state: &State,
@@ -510,14 +536,7 @@ fn search_notes(
             return Ok(Vec::new());
         }
         if state.loading {
-            let msg = if de {
-                "Obsidian-Vaults werden noch indexiert …"
-            } else {
-                "Obsidian vaults are still being indexed …"
-            };
-            return Err(
-                ProviderError::new(ProviderErrorKind::Unavailable, msg).with_code("indexing")
-            );
+            return Err(indexing(de));
         }
         if !state.missing.is_empty() {
             return Err(unreachable(&state.missing, de));
@@ -576,6 +595,10 @@ fn search_notes(
     }
     if out.is_empty() && asked && !state.missing.is_empty() {
         return Err(unreachable(&state.missing, de));
+    }
+    if out.is_empty() && asked && state.loading {
+        // Other vaults (a share that answers slowly) are still being looked at.
+        return Err(indexing(de));
     }
     Ok(out)
 }

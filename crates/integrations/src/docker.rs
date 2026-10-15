@@ -4,7 +4,9 @@
 //! API version: the fields read here are the same in every version, and a fixed version would
 //! stop working once an engine drops it. The access is read only, so there is no action that
 //! changes a container: results open the logs (with `logs_url`) and copy the name or id.
-//! Status: containers that are unhealthy, restarting or dead, and one check with how many run.
+//! Status: containers that are unhealthy (degraded: they run, but their health check fails, as
+//! Komodo reports an unhealthy stack), restarting or dead (down), and one check with how many
+//! run.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,9 +21,9 @@ use scry_core::{
 };
 use scry_net::Http;
 use scry_status::{Check, Health, StatusSource};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Ctx, Kind, nullable, present};
 
 pub const KIND: Kind = Kind {
     key: "docker",
@@ -35,20 +37,6 @@ pub const KIND: Kind = Kind {
 
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const SERVICE_LABEL: &str = "com.docker.compose.service";
-
-/// Treats `null` like a missing field (the engine sends `null` for empty lists and maps).
-fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
-}
-
-/// A text that is set and not blank.
-fn present(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
-}
 
 /// One entry of `GET /containers/json`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -132,13 +120,13 @@ impl Container {
         })
     }
 
-    /// How bad it is, if it is a problem at all. Stopped containers are none: they are stopped
-    /// on purpose.
+    /// How bad it is, if it is a problem at all: restarting or dead is down, a running
+    /// container whose health check fails is degraded (it still answers, perhaps not fully).
+    /// Stopped containers are none: they are stopped on purpose.
     fn problem(&self) -> Option<Health> {
         match (self.state().as_str(), self.health()) {
-            ("restarting" | "dead", _) | (_, Some(ContainerHealth::Unhealthy)) => {
-                Some(Health::Down)
-            }
+            ("restarting" | "dead", _) => Some(Health::Down),
+            (_, Some(ContainerHealth::Unhealthy)) => Some(Health::Degraded),
             _ => None,
         }
     }
@@ -170,10 +158,19 @@ fn encode(value: &str) -> String {
     out
 }
 
+/// Every container with an id.
+async fn fetch(http: &Http) -> Result<Vec<Container>, ProviderError> {
+    let mut list: Vec<Container> = http.get_json("containers/json?all=1").await?;
+    list.retain(|c| !c.id.is_empty());
+    Ok(list)
+}
+
 /// A Docker host: search provider and status source.
 pub struct Docker {
     cfg: DockerConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Vec<Container>>,
 }
@@ -188,10 +185,11 @@ impl std::fmt::Debug for Docker {
 
 impl Docker {
     pub fn new(cfg: DockerConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
         }))
@@ -203,18 +201,12 @@ impl Docker {
 
     /// Every container, stopped ones included (cached).
     pub async fn containers(&self) -> Result<Arc<Vec<Container>>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let mut list: Vec<Container> = self.http.get_json("containers/json?all=1").await?;
-                list.retain(|c| !c.id.is_empty());
-                Ok(list)
-            })
-            .await
+        self.cache.get(|| fetch(&self.http)).await
     }
 
-    /// The engine's counts (not cached; only the status asks).
+    /// The engine's counts (not cached; only the status asks, once).
     pub async fn info(&self) -> Result<EngineInfo, ProviderError> {
-        Ok(self.http.get_json("info").await?)
+        Ok(self.check.get_json("info").await?)
     }
 
     /// The logs page of a container: `logs_url` with `{name}`, `{short_id}` and `{id}` filled in
@@ -234,7 +226,9 @@ impl Docker {
     fn badge(&self, c: &Container) -> Badge {
         let state = c.state();
         let (de, en, tone) = match (state.as_str(), c.health()) {
-            ("running", Some(ContainerHealth::Unhealthy)) => ("ungesund", "unhealthy", Tone::Error),
+            ("running", Some(ContainerHealth::Unhealthy)) => {
+                ("ungesund", "unhealthy", Tone::Warning)
+            }
             ("running", Some(ContainerHealth::Starting)) => ("startet", "starting", Tone::Info),
             ("running", Some(ContainerHealth::Healthy)) => ("gesund", "healthy", Tone::Ok),
             ("running", None) => ("läuft", "running", Tone::Ok),
@@ -337,7 +331,8 @@ impl Provider for DockerProvider {
         }
         let d = &self.0;
         let containers = d.containers().await?;
-        Ok(containers.iter().map(|c| d.item(c)).collect())
+        let items = containers.iter().map(|c| d.item(c)).collect();
+        Ok(common::mark_stale(items, d.cache.stale(), &d.ctx))
     }
 
     // No `execute`: the socket proxy is read only, so there is nothing to invoke.
@@ -358,9 +353,9 @@ impl StatusSource for Docker {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let (containers, info) = tokio::join!(self.containers(), self.info());
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let (containers, info) =
+            tokio::join!(self.cache.get_fresh(|| fetch(&self.check)), self.info());
         let containers = containers?;
         let ctx = &self.ctx;
         // The engine's counts; the list's when the proxy does not allow `/info`.
@@ -518,7 +513,7 @@ mod tests {
         }
 
         let badge = |i: usize| (items[i].badges[0].text.as_str(), items[i].badges[0].tone);
-        assert_eq!(badge(1), ("ungesund", Tone::Error));
+        assert_eq!(badge(1), ("ungesund", Tone::Warning));
         assert_eq!(badge(2), ("beendet", Tone::Neutral));
         assert_eq!(badge(3), ("startet neu", Tone::Error));
         assert_eq!(badge(4), ("tot", Tone::Error));
@@ -619,7 +614,8 @@ mod tests {
         assert_eq!(checks[0].title, "Container");
         assert_eq!(checks[0].health, Health::Ok);
         assert_eq!(checks[0].detail.as_deref(), Some("3/6 laufen"));
-        assert!(checks[1..].iter().all(|c| c.health == Health::Down));
+        assert_eq!(checks[1].health, Health::Degraded, "unhealthy, but running");
+        assert!(checks[2..].iter().all(|c| c.health == Health::Down));
         assert_eq!(checks[1].detail.as_deref(), Some("Up 3 hours (unhealthy)"));
         assert_eq!(
             checks[1].url.as_deref(),
@@ -692,7 +688,7 @@ mod tests {
         assert_eq!(list[0].problem(), None);
         assert_eq!(list[1].short_id(), "0123456789ab");
         assert_eq!(list[1].health(), Some(ContainerHealth::Unhealthy));
-        assert_eq!(list[1].problem(), Some(Health::Down));
+        assert_eq!(list[1].problem(), Some(Health::Degraded));
         let info: EngineInfo = serde_json::from_str(r#"{"Name":"h","Containers":2}"#).unwrap();
         assert_eq!(info.containers, Some(2));
         assert_eq!(info.containers_running, None);

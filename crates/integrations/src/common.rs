@@ -3,15 +3,17 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
-use scry_config::{AccessMode, CommonFields, HttpUrl, SecretRef};
-use scry_core::{Icon, ProviderError, ProviderInfo};
+use scry_config::{CommonFields, HttpUrl, SecretRef};
+use scry_core::{Badge, Icon, Item, ProviderError, ProviderInfo, Tone};
 use scry_net::{Http, HttpOptions, RetryPolicy};
 use scry_secrets::{SecretString, Secrets};
+use serde::{Deserialize, Deserializer};
 use tokio::time::Instant;
 
 /// Shared by the integrations of one configuration.
@@ -85,15 +87,23 @@ pub fn provider_info(kind: &Kind, common: &CommonFields<'_>) -> ProviderInfo {
     .icon(Icon::Builtin(kind.icon.to_owned()))
 }
 
-/// Whether actions that change something are allowed for the instance.
-pub fn writable(common: &CommonFields<'_>) -> bool {
-    common.mode == AccessMode::Full
-}
-
 /// The HTTP client of an instance: its address, TLS options and timeout. Reads are retried on
 /// transient failures.
 pub fn http(kind: &Kind, common: &CommonFields<'_>, url: &HttpUrl) -> Result<Http, ProviderError> {
     client(kind, common, url, RetryPolicy::default())
+}
+
+/// The two clients of an instance, sharing one connection pool and the registered secrets: the
+/// first retries reads (search, actions), the second asks once (status polls, see
+/// [`check_http`]).
+pub fn clients(
+    kind: &Kind,
+    common: &CommonFields<'_>,
+    url: &HttpUrl,
+) -> Result<(Http, Http), ProviderError> {
+    let http = http(kind, common, url)?;
+    let check = http.with_retry(RetryPolicy::NONE);
+    Ok((http, check))
 }
 
 /// A client for health checks: no retries, the hub confirms a failure over two polls itself,
@@ -141,6 +151,8 @@ pub fn poll_interval(kind: &Kind, common: &CommonFields<'_>) -> Duration {
 pub struct Cache<T> {
     ttl: Duration,
     value: Mutex<Option<(Instant, Arc<T>)>>,
+    /// The last fetch failed: the value shows what the system said before.
+    failed: AtomicBool,
     fetching: tokio::sync::Mutex<()>,
 }
 
@@ -160,6 +172,7 @@ impl<T: Send + Sync> Cache<T> {
         Self {
             ttl,
             value: Mutex::new(None),
+            failed: AtomicBool::new(false),
             fetching: tokio::sync::Mutex::new(()),
         }
     }
@@ -172,7 +185,15 @@ impl<T: Send + Sync> Cache<T> {
             .map(|(_, v)| v.clone())
     }
 
-    /// The value, fetched with `fetch` if it is missing or too old.
+    fn store(&self, v: T) -> Arc<T> {
+        let v = Arc::new(v);
+        *self.value.lock() = Some((Instant::now(), v.clone()));
+        self.failed.store(false, Ordering::Relaxed);
+        v
+    }
+
+    /// The value, fetched with `fetch` if it is missing or too old. When the fetch fails, the
+    /// previous value is served for up to ten times the time to live (see [`Cache::stale`]).
     pub async fn get<F, Fut>(&self, fetch: F) -> Result<Arc<T>, ProviderError>
     where
         F: FnOnce() -> Fut,
@@ -187,12 +208,9 @@ impl<T: Send + Sync> Cache<T> {
             return Ok(v);
         }
         match fetch().await {
-            Ok(v) => {
-                let v = Arc::new(v);
-                *self.value.lock() = Some((Instant::now(), v.clone()));
-                Ok(v)
-            }
+            Ok(v) => Ok(self.store(v)),
             Err(e) => {
+                self.failed.store(true, Ordering::Relaxed);
                 let stale = self
                     .value
                     .lock()
@@ -210,10 +228,66 @@ impl<T: Send + Sync> Cache<T> {
         }
     }
 
+    /// Fetches the value now, whatever its age (the status wants to know how the system is,
+    /// not how it was). A failure is returned as it is, but the previous value stays for
+    /// [`Cache::get`] to fall back on; a success replaces it for the search as well.
+    pub async fn get_fresh<F, Fut>(&self, fetch: F) -> Result<Arc<T>, ProviderError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, ProviderError>>,
+    {
+        let _one = self.fetching.lock().await;
+        match fetch().await {
+            Ok(v) => Ok(self.store(v)),
+            Err(e) => {
+                self.failed.store(true, Ordering::Relaxed);
+                Err(e)
+            }
+        }
+    }
+
+    /// Whether the value is left over from before a failed fetch.
+    pub fn stale(&self) -> bool {
+        self.failed.load(Ordering::Relaxed) && self.value.lock().is_some()
+    }
+
     /// Forgets the value (after an action changed the system).
     pub fn invalidate(&self) {
         *self.value.lock() = None;
+        self.failed.store(false, Ordering::Relaxed);
     }
+}
+
+/// Marks results that come from a stale inventory ([`Cache::stale`]): they show what the
+/// system said before it stopped answering.
+pub fn mark_stale(items: Vec<Item>, stale: bool, ctx: &Ctx) -> Vec<Item> {
+    if !stale {
+        return items;
+    }
+    items
+        .into_iter()
+        .map(|i| i.badge(Badge::new(ctx.tr("veraltet", "stale"), Tone::Warning)))
+        .collect()
+}
+
+/// The `{"data": ...}` wrapper of the Proxmox VE and Backup Server APIs.
+#[derive(Debug, Deserialize)]
+pub struct Envelope<T> {
+    pub data: T,
+}
+
+/// Treats `null` like a missing field (Docker and Komodo send both for empty values).
+pub fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// A text that is set and not blank.
+pub fn present(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// Bytes in binary units: "1.5 GiB" / "1,5 GiB".
@@ -284,6 +358,62 @@ mod tests {
         );
         cache.invalidate();
         assert_eq!(*cache.get(|| fetch(true)).await.unwrap(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fresh_fetch_keeps_the_previous_value_as_fallback() {
+        let cache: Cache<u32> = Cache::new(Duration::from_secs(10));
+        let down = || async { Err::<u32, _>(ProviderError::failed("down")) };
+        assert_eq!(*cache.get(|| async { Ok(1) }).await.unwrap(), 1);
+        assert!(!cache.stale());
+        // The status asks now, although the value is fresh, and sees the failure ...
+        assert!(cache.get_fresh(down).await.is_err());
+        // ... while the search keeps the last value, marked as stale.
+        assert_eq!(
+            *cache.get(|| async { Ok(9) }).await.unwrap(),
+            1,
+            "still fresh"
+        );
+        assert!(cache.stale());
+        tokio::time::advance(Duration::from_secs(11)).await;
+        assert_eq!(
+            *cache.get(down).await.unwrap(),
+            1,
+            "past its time to live, the fallback"
+        );
+        assert!(cache.stale());
+        // A fresh fetch that succeeds replaces it for the search too.
+        assert_eq!(*cache.get_fresh(|| async { Ok(2) }).await.unwrap(), 2);
+        assert!(!cache.stale());
+        assert_eq!(*cache.get(|| async { Ok(9) }).await.unwrap(), 2);
+    }
+
+    #[test]
+    fn stale_results_get_a_badge() {
+        let ctx = Ctx {
+            secrets: Secrets::new(Arc::new(scry_secrets::MemoryStore::default()), None),
+            german: true,
+        };
+        let items = vec![Item::new("a", "A")];
+        assert!(mark_stale(items.clone(), false, &ctx)[0].badges.is_empty());
+        let marked = mark_stale(items, true, &ctx);
+        assert_eq!(marked[0].badges[0].text, "veraltet");
+        assert_eq!(marked[0].badges[0].tone, Tone::Warning);
+    }
+
+    #[test]
+    fn shared_helpers_read_tolerantly() {
+        #[derive(Deserialize)]
+        struct S {
+            #[serde(default, deserialize_with = "nullable")]
+            list: Vec<u32>,
+        }
+        let s: S = serde_json::from_str(r#"{"list":null}"#).unwrap();
+        assert!(s.list.is_empty());
+        let e: Envelope<Vec<u32>> = serde_json::from_str(r#"{"data":[1]}"#).unwrap();
+        assert_eq!(e.data, [1]);
+        assert_eq!(present(Some("  ")), None);
+        assert_eq!(present(Some(" x ")), Some("x"));
     }
 
     #[test]

@@ -70,6 +70,10 @@ pub trait StatusSource: Send + Sync {
     fn name(&self) -> String;
     /// Time between two polls (at least [`crate::MIN_INTERVAL`]).
     fn interval(&self) -> Duration;
+    /// Longest time one poll may take before it counts as failed.
+    fn poll_timeout(&self) -> Duration {
+        crate::hub::POLL_TIMEOUT
+    }
     /// The current checks. An error means the system could not be asked at all.
     async fn poll(&self) -> Result<Vec<Check>, ProviderError>;
 }
@@ -116,7 +120,8 @@ pub struct SourceStatus {
     pub last_success: Option<u64>,
 }
 
-/// Counts over all checks (a source that cannot be reached counts as one `down`).
+/// Counts over all checks (a source that cannot be reached counts as one `down`, one that has not
+/// answered yet as one `unknown`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub ok: usize,
@@ -162,6 +167,10 @@ impl StatusSnapshot {
                 summary.down += 1;
                 continue;
             }
+            if s.last_success.is_none() {
+                summary.unknown += 1;
+                continue;
+            }
             for c in &s.checks {
                 match c.health {
                     Health::Ok => summary.ok += 1,
@@ -199,7 +208,7 @@ mod tests {
                 health: Health::Degraded,
                 error: None,
                 checks: vec![check(Health::Ok), check(Health::Degraded)],
-                last_success: None,
+                last_success: Some(1),
             },
             SourceStatus {
                 id: "b".into(),
@@ -220,6 +229,16 @@ mod tests {
             }
         );
         assert_eq!(s.summary.worst(), Some(Health::Down));
+        // A source that has not answered yet counts as unknown.
+        let waiting = StatusSnapshot::from_sources(vec![SourceStatus {
+            id: "c".into(),
+            name: "C".into(),
+            health: Health::Unknown,
+            error: None,
+            checks: vec![],
+            last_success: None,
+        }]);
+        assert_eq!(waiting.summary.unknown, 1);
         assert_eq!(s.summary.problems(), 2);
         assert_eq!(Summary::default().worst(), None);
         assert_eq!(serde_json::to_value(Health::Degraded).unwrap(), "degraded");

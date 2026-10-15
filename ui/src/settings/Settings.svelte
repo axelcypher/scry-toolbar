@@ -396,6 +396,8 @@
     {:else if section === 'integrations'}
       <Integrations
         schema={snapshot.schema}
+        saved={(original.integrations ?? {}) as Record<string, unknown[]>}
+        diagnostics={snapshot.diagnostics}
         bind:value={() => (draft.integrations ?? {}) as Record<string, unknown[]>, (v) => (draft = { ...draft, integrations: v })}
       />
     {:else if section === 'secrets'}

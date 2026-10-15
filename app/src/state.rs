@@ -58,8 +58,8 @@ pub struct AppState {
     pub copies: Arc<scry_local::CopyLog>,
     /// Polls the homelab systems.
     pub status: Arc<scry_status::Hub>,
-    /// Integration instances that could not be set up: (provider id, reason).
-    pub integration_failures: RwLock<Vec<(String, String)>>,
+    /// Integration instances that could not be set up; shown as diagnostics.
+    pub integration_failures: RwLock<Vec<scry_integrations::SetupFailure>>,
     /// Local sources with a background index, kept across reloads.
     pub local_sources: Mutex<crate::sources::LocalSources>,
     /// Renders shell icons for the `scry-icon` protocol (absent if its thread did not start).
@@ -85,5 +85,18 @@ impl AppState {
 
     pub fn secrets(&self) -> Secrets {
         self.secrets.read().clone()
+    }
+
+    /// The diagnostics of the active configuration, with the integrations that could not be
+    /// set up.
+    pub fn active_diagnostics(&self) -> Vec<Diagnostic> {
+        let mut out = self.diagnostics.read().clone();
+        out.extend(
+            self.integration_failures
+                .read()
+                .iter()
+                .map(scry_integrations::SetupFailure::diagnostic),
+        );
+        out
     }
 }

@@ -156,6 +156,71 @@ describe('Integrations page', () => {
     ).toBeTruthy();
   });
 
+  const lab = { name: 'lab', url: 'https://pve.example.internal:8006', token_id: 'scry@pve!launcher', token_secret: 'credman:scry/px' };
+
+  it('checks the connection of a saved entry and names its problems', async () => {
+    let report: unknown = { checks: 3, worst: 'ok', problems: [] };
+    handlers.integration_check = () => report;
+    const { rerender } = render(Integrations, { props: { schema, value: { proxmox: [{ ...lab }] }, saved: { proxmox: [lab] } } });
+    await fireEvent.click(screen.getByRole('button', { name: /lab/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /Check connection/ }));
+    expect(await screen.findByText('Connection works · 3 checks')).toBeTruthy();
+    expect(cmds('integration_check')[0]!.args).toEqual({ kind: 'proxmox', name: 'lab' });
+    report = {
+      checks: 4,
+      worst: 'down',
+      problems: [
+        { title: 'pve2', health: 'down', detail: 'node offline' },
+        { title: 'local-zfs (pve1)', health: 'degraded' },
+      ],
+    };
+    await fireEvent.click(screen.getByRole('button', { name: /Check connection/ }));
+    expect(await screen.findByText('Connected, 2 with problems: pve2 – node offline; local-zfs (pve1)')).toBeTruthy();
+    // Edited, not saved yet: the check would ask the old configuration.
+    await rerender({ schema, value: { proxmox: [{ ...lab, url: 'https://pve2.example.internal:8006' }] }, saved: { proxmox: [lab] } });
+    expect(screen.getByRole('button', { name: /Check connection/ })).toBeDisabled();
+    expect(screen.getByText(/Save first/)).toBeTruthy();
+  });
+
+  it('words a failed connection check by its code', async () => {
+    handlers.integration_check = () => {
+      throw { code: 'net.unauthorized', message: 'Proxmox lab: HTTP 401: invalid token' };
+    };
+    setLanguage('de');
+    render(Integrations, { props: { schema, value: { proxmox: [{ ...lab }] }, saved: { proxmox: [lab] } } });
+    await fireEvent.click(screen.getByRole('button', { name: /lab/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /Verbindung prüfen/ }));
+    expect(
+      await screen.findByText('Fehlgeschlagen: Die Zugangsdaten wurden abgelehnt (Proxmox lab: HTTP 401: invalid token).'),
+    ).toBeTruthy();
+  });
+
+  it('shows on its card why an entry could not be set up', () => {
+    setLanguage('de');
+    const failure = {
+      severity: 'error' as const,
+      path: 'integrations.proxmox',
+      line: null,
+      message: 'Proxmox VE "lab" cannot be set up: invalid PEM in C:/ca.pem; the entry "lab" is skipped',
+      code: 'integration-setup',
+      effects: ['entry-skipped'],
+      args: { kind: 'proxmox', system: 'Proxmox VE', name: 'lab', entry: 'lab', detail: 'invalid PEM in C:/ca.pem' },
+    };
+    render(Integrations, {
+      props: {
+        schema,
+        value: { proxmox: [{ ...lab }, { ...lab, name: 'other' }], pbs: [{ ...lab }] },
+        saved: { proxmox: [lab] },
+        diagnostics: [failure],
+      },
+    });
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts.length).toBe(1);
+    expect(alerts[0]).toHaveTextContent(
+      'Proxmox VE „lab“ lässt sich nicht einrichten: invalid PEM in C:/ca.pem; der Eintrag „lab“ wird übersprungen',
+    );
+  });
+
   it('adds and removes entries', async () => {
     render(Integrations, { props: { schema, value: { services: [] } } });
     expect(screen.getByText(/No web applications yet/)).toBeTruthy();

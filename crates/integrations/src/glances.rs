@@ -209,6 +209,8 @@ fn level(value: f64, warn: u8) -> Health {
 pub struct Glances {
     cfg: GlancesConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Snapshot>,
 }
@@ -223,10 +225,11 @@ impl std::fmt::Debug for Glances {
 
 impl Glances {
     pub fn new(cfg: GlancesConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
         }))
@@ -250,14 +253,15 @@ impl Glances {
     /// One endpoint of the API; `None` when this version of Glances lacks it.
     async fn endpoint<T: DeserializeOwned>(
         &self,
+        http: &Http,
         name: &str,
         auth: Option<&SecretString>,
     ) -> Result<Option<T>, ProviderError> {
-        let mut req = self.http.get(&format!("api/4/{name}"))?;
+        let mut req = http.get(&format!("api/4/{name}"))?;
         if let Some(a) = auth {
-            req = self.http.secret_header(req, "Authorization", a.expose())?;
+            req = http.secret_header(req, "Authorization", a.expose())?;
         }
-        match self.http.json::<T>(req).await {
+        match http.json::<T>(req).await {
             Ok(v) => Ok(Some(v)),
             Err(e) if e.http_status() == Some(404) => Ok(None),
             Err(e) => Err(e.into()),
@@ -266,19 +270,19 @@ impl Glances {
 
     /// What the host reports (cached).
     pub async fn snapshot(&self) -> Result<Arc<Snapshot>, ProviderError> {
-        self.cache.get(|| self.fetch()).await
+        self.cache.get(|| self.fetch(&self.http)).await
     }
 
-    async fn fetch(&self) -> Result<Snapshot, ProviderError> {
+    async fn fetch(&self, http: &Http) -> Result<Snapshot, ProviderError> {
         let auth = self.authorization().await?;
         let auth = auth.as_ref();
         let (system, cpu, memory, fs, load, uptime) = tokio::join!(
-            self.endpoint::<System>("system", auth),
-            self.endpoint::<Cpu>("cpu", auth),
-            self.endpoint::<Memory>("mem", auth),
-            self.endpoint::<Vec<FileSystem>>("fs", auth),
-            self.endpoint::<Load>("load", auth),
-            self.endpoint::<Value>("uptime", auth),
+            self.endpoint::<System>(http, "system", auth),
+            self.endpoint::<Cpu>(http, "cpu", auth),
+            self.endpoint::<Memory>(http, "mem", auth),
+            self.endpoint::<Vec<FileSystem>>(http, "fs", auth),
+            self.endpoint::<Load>(http, "load", auth),
+            self.endpoint::<Value>(http, "uptime", auth),
         );
         let (system, cpu, memory, fs, load, uptime) = (system?, cpu?, memory?, fs?, load?, uptime?);
         if system.is_none()
@@ -513,7 +517,11 @@ impl Provider for GlancesProvider {
         }
         let p = &self.0;
         let snap = p.snapshot().await?;
-        Ok(vec![p.item(&snap)])
+        Ok(common::mark_stale(
+            vec![p.item(&snap)],
+            p.cache.stale(),
+            &p.ctx,
+        ))
     }
 }
 
@@ -532,9 +540,8 @@ impl StatusSource for Glances {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let snap = self.snapshot().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let snap = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         Ok(self.checks(&snap))
     }
 }
