@@ -24,12 +24,28 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | Phase | Versuch | Note | Ergebnis | Bericht |
 |-------|---------|------|----------|---------|
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
+| 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
 
 ## Offene Punkte
 
-**Phase 1 (Stand nach Versuch 1, Note 8.2):** nicht bestanden. Keine hohen, sechs mittlere
-Befunde: Integrationswerte werden trotz Warnung nicht zurückgesetzt (P1-M1), Netzfehler können
-Query-Secrets enthalten (P1-M2), gleichzeitige Suchen können die jüngste Generation abbrechen
-(P1-M3), panische Provider bleiben `pending` (P1-M4), `Open`-Ziele entfernter Provider sind
-unbeschränkt (P1-M5), `architecture.md` weicht vom Code ab (P1-M6). Dazu zwölf niedrige Befunde
-(P1-N1 bis P1-N12). Reviewer-Tests: `review-tests/phase-1-attempt-1.rs`.
+**Phase 1 (Stand nach Versuch 2, Note 8.7):** bestanden. Alle Befunde von Versuch 1 sind behoben
+bis auf zwei teilweise behobene (P1-N1 Rest, P1-N8 Vault-Body). Neu und vor Phase 4
+(Integrationen) zu beheben: ein mittlerer Befund – `Http::send` loggt Fehler vor der Redaktion,
+vom Server zurückgegebene Secrets stehen im Debug-Log (P1v2-M1). Dazu neun niedrige: Kürzung vor
+Redaktion (N1), Credential-Header bei Redirects (N2), abgeschaltete Provider führen aus (N3),
+`Open` übergibt Rohtext statt geprüfter URL (N4), Audit ohne History-Datenbank (N5), große Zahlen
+in Diagnosen (N6), Nullen des AppRole-Bodys wirkungslos (N7), unbegrenzte Secret-Liste (N8),
+Testlücken (N9). Reviewer-Tests: `review-tests/phase-1-attempt-2.rs`.
+
+Nach dem Review behoben, nicht nachgeprüft (Nachprüfung im Review von Phase 2):
+
+- P1v2-M1: Fehler werden vor dem Logging redigiert.
+- P1v2-N1: Erst redigieren, dann kürzen (`NetError::redact`).
+- P1v2-N2: Redirects nur innerhalb desselben Ursprungs; fremde Ursprünge werden nicht verfolgt.
+- P1v2-N3: Abgeschaltete Provider führen nichts mehr aus.
+- P1v2-N4: Entfernte Provider öffnen die geprüfte, normalisierte URL.
+- P1v2-N5: Ohne History-Datenbank laufen ändernde Aktionen nicht (`AuditUnavailable`).
+- P1v2-N6: Parser-Meldungen ohne zitierte Literale; nur bekannte Schema-Tippfehler werden genannt.
+- P1v2-N7: Login-Body ohne JSON-Zwischenkopie; SECURITY.md benennt die Grenze (Puffer des HTTP-Stacks).
+- P1v2-N8: Benannte Secret-Slots, Liste begrenzt.
+- P1v2-N9: Tests für Audit ohne History, Token-Ablauf, `maintain`, Halbwertszeit; Reviewer-Tests als`n  `crates/core/tests/review_phase1_v2.rs` übernommen.

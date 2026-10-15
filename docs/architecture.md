@@ -118,7 +118,7 @@ Config values that hold credentials are `SecretRef`s (`credman:`, `vault:`, `env
 else is rejected as a probable pasted secret. `scry_secrets::Secrets::resolve` reads them when an
 integration needs them; a sealed or unreachable Vault fails only the references to Vault.
 Resolved values are `SecretString`s (wiped on drop, no `Display`, redacted `Debug`); intermediate
-buffers of the Credential Manager and the Vault sign-in are wiped too. `scry_net::Http` knows the
+buffers of the Credential Manager are wiped too (buffers inside the HTTP stack are not). `scry_net::Http` knows the
 secrets of its connection and removes them from every error, together with the URL (query
 parameters) of failed requests.
 

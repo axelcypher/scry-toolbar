@@ -114,7 +114,9 @@ pub fn load_str(text: &str) -> Loaded {
         Ok(t) => t,
         Err(e) => {
             let line = e.span().map(|s| line_of(text, s.start));
-            let message = e.message().trim().to_owned();
+            // The parser quotes the offending value; it may be a secret typed into the wrong
+            // place, so quoted literals are left out.
+            let message = strip_quoted(e.message().trim());
             return Loaded {
                 config: Config::default(),
                 diagnostics: vec![Diagnostic {
@@ -500,6 +502,23 @@ fn line_of(text: &str, offset: usize) -> usize {
         .filter(|b| **b == b'\n')
         .count()
         + 1
+}
+
+/// Replaces `…` literals in a parser message.
+fn strip_quoted(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut inside = false;
+    for ch in message.chars() {
+        if ch == '`' {
+            if !inside {
+                out.push_str("`…`");
+            }
+            inside = !inside;
+        } else if !inside {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Rewrites serde's messages into something a person can act on.

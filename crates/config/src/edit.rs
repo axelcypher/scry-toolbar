@@ -34,11 +34,23 @@ pub struct EditOp {
 
 impl EditOp {
     pub fn set(path: &[&str], value: serde_json::Value) -> Self {
-        Self { path: path.iter().map(|k| PathSegment::Key((*k).to_owned())).collect(), value: Some(value) }
+        Self {
+            path: path
+                .iter()
+                .map(|k| PathSegment::Key((*k).to_owned()))
+                .collect(),
+            value: Some(value),
+        }
     }
 
     pub fn remove(path: &[&str]) -> Self {
-        Self { path: path.iter().map(|k| PathSegment::Key((*k).to_owned())).collect(), value: None }
+        Self {
+            path: path
+                .iter()
+                .map(|k| PathSegment::Key((*k).to_owned()))
+                .collect(),
+            value: None,
+        }
     }
 }
 
@@ -52,7 +64,10 @@ pub enum EditError {
     #[error("the change would make the configuration invalid")]
     Invalid(Vec<Diagnostic>),
     #[error("cannot write {path}: {source}")]
-    Io { path: String, source: std::io::Error },
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
 }
 
 fn render(path: &[PathSegment]) -> String {
@@ -74,12 +89,20 @@ fn render(path: &[PathSegment]) -> String {
 /// Applies the operations to TOML text and returns the new text.
 pub fn apply(text: &str, ops: &[EditOp]) -> Result<String, EditError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| EditError::Parse(e.message().to_owned()))?;
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| EditError::Parse(e.message().to_owned()))?;
     for op in ops {
         if op.path.is_empty() {
-            return Err(EditError::Path { path: String::new(), message: "empty path".to_owned() });
+            return Err(EditError::Path {
+                path: String::new(),
+                message: "empty path".to_owned(),
+            });
         }
-        let err = |message: &str| EditError::Path { path: render(&op.path), message: message.to_owned() };
+        let err = |message: &str| EditError::Path {
+            path: render(&op.path),
+            message: message.to_owned(),
+        };
         match op.value.as_ref().filter(|v| !v.is_null()) {
             Some(value) => set(doc.as_item_mut(), &op.path, value, 0).map_err(|m| err(&m))?,
             None => remove(doc.as_item_mut(), &op.path).map_err(|m| err(&m))?,
@@ -96,12 +119,22 @@ pub fn save(path: &Path, ops: &[EditOp]) -> Result<Loaded, EditError> {
     let current = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(source) => return Err(EditError::Io { path: path.display().to_string(), source }),
+        Err(source) => {
+            return Err(EditError::Io {
+                path: path.display().to_string(),
+                source,
+            });
+        }
     };
     let before = load_str(&current);
     let text = apply(&current, ops)?;
     let after = load_str(&text);
-    let errors = |l: &Loaded| l.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
+    let errors = |l: &Loaded| {
+        l.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count()
+    };
     if after.fatal || errors(&after) > errors(&before) {
         return Err(EditError::Invalid(after.diagnostics));
     }
@@ -110,7 +143,10 @@ pub fn save(path: &Path, ops: &[EditOp]) -> Result<Loaded, EditError> {
 }
 
 fn write_atomic(path: &Path, previous: &str, text: &str) -> Result<(), EditError> {
-    let io = |source| EditError::Io { path: path.display().to_string(), source };
+    let io = |source| EditError::Io {
+        path: path.display().to_string(),
+        source,
+    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
@@ -124,14 +160,22 @@ fn write_atomic(path: &Path, previous: &str, text: &str) -> Result<(), EditError
 }
 
 fn sibling(path: &Path, ext: &str) -> PathBuf {
-    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     name.push(format!(".{ext}"));
     path.with_file_name(name)
 }
 
 /// Sets `value` at `path` below `item`. `depth` counts table levels from the root (for choosing
 /// between `[table]` and inline tables).
-fn set(item: &mut Item, path: &[PathSegment], value: &serde_json::Value, depth: usize) -> Result<(), String> {
+fn set(
+    item: &mut Item,
+    path: &[PathSegment],
+    value: &serde_json::Value,
+    depth: usize,
+) -> Result<(), String> {
     let Some((first, rest)) = path.split_first() else {
         merge(item, value, depth);
         return Ok(());
@@ -141,7 +185,9 @@ fn set(item: &mut Item, path: &[PathSegment], value: &serde_json::Value, depth: 
             if item.is_none() {
                 *item = Item::Table(implicit_table());
             }
-            let table = item.as_table_like_mut().ok_or_else(|| format!("`{key}` is inside a value that is not a table"))?;
+            let table = item
+                .as_table_like_mut()
+                .ok_or_else(|| format!("`{key}` is inside a value that is not a table"))?;
             if table.get(key).is_none() {
                 if rest.is_empty() {
                     table.insert(key, new_item(value, depth + 1));
@@ -157,7 +203,9 @@ fn set(item: &mut Item, path: &[PathSegment], value: &serde_json::Value, depth: 
                 };
                 table.insert(key, fresh);
             }
-            let child = table.get_mut(key).ok_or_else(|| format!("cannot create `{key}`"))?;
+            let child = table
+                .get_mut(key)
+                .ok_or_else(|| format!("cannot create `{key}`"))?;
             set(child, rest, value, depth + 1)
         }
         PathSegment::Index(i) => match item {
@@ -229,7 +277,9 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
         _ => {}
     }
     match (&mut *item, value) {
-        (Item::ArrayOfTables(array), serde_json::Value::Array(values)) if values.iter().all(serde_json::Value::is_object) => {
+        (Item::ArrayOfTables(array), serde_json::Value::Array(values))
+            if values.iter().all(serde_json::Value::is_object) =>
+        {
             while array.len() > values.len() {
                 array.remove(array.len() - 1);
             }
@@ -272,13 +322,21 @@ fn new_item(value: &serde_json::Value, depth: usize) -> Item {
             for (k, v) in map {
                 if !v.is_null() {
                     // Nested objects of a section become inline tables (`tls = { … }`).
-                    let item = if v.is_object() { Item::Value(to_value(v)) } else { new_item(v, depth + 1) };
+                    let item = if v.is_object() {
+                        Item::Value(to_value(v))
+                    } else {
+                        new_item(v, depth + 1)
+                    };
                     t.insert(k, item);
                 }
             }
             Item::Table(t)
         }
-        serde_json::Value::Array(values) if !values.is_empty() && values.iter().all(serde_json::Value::is_object) && depth <= 2 => {
+        serde_json::Value::Array(values)
+            if !values.is_empty()
+                && values.iter().all(serde_json::Value::is_object)
+                && depth <= 2 =>
+        {
             let mut array = ArrayOfTables::new();
             for v in values {
                 if let Item::Table(t) = new_item(v, depth + 1) {
@@ -321,7 +379,9 @@ fn to_value(value: &serde_json::Value) -> Value {
 }
 
 fn remove(item: &mut Item, path: &[PathSegment]) -> Result<(), String> {
-    let Some((first, rest)) = path.split_first() else { return Ok(()) };
+    let Some((first, rest)) = path.split_first() else {
+        return Ok(());
+    };
     if rest.is_empty() {
         match first {
             PathSegment::Key(k) => {
@@ -376,7 +436,11 @@ mod tests {
 
     #[test]
     fn set_scalar_keeps_comments() {
-        let out = apply(BASE, &ops(json!([{"path": ["general", "hotkey"], "value": "Ctrl+Space"}]))).unwrap();
+        let out = apply(
+            BASE,
+            &ops(json!([{"path": ["general", "hotkey"], "value": "Ctrl+Space"}])),
+        )
+        .unwrap();
         assert!(out.contains("# keep this comment"));
         assert!(out.contains("hotkey = \"Ctrl+Space\" # trailing"), "{out}");
         assert!(out.contains("# my launcher"));
@@ -407,9 +471,17 @@ mod tests {
         let out = apply(&out, &ops(json!([
             {"path": ["integrations", "services", 1], "value": {"name": "git", "url": "https://git.example.internal"}}
         ]))).unwrap();
-        assert_eq!(load_str(&out).config.integrations.services.len(), 2, "{out}");
+        assert_eq!(
+            load_str(&out).config.integrations.services.len(),
+            2,
+            "{out}"
+        );
         // Remove the first.
-        let out = apply(&out, &ops(json!([{"path": ["integrations", "services", 0]}]))).unwrap();
+        let out = apply(
+            &out,
+            &ops(json!([{"path": ["integrations", "services", 0]}])),
+        )
+        .unwrap();
         let l = load_str(&out);
         assert_eq!(l.config.integrations.services.len(), 1);
         assert_eq!(l.config.integrations.services[0].name, "git");
@@ -420,18 +492,34 @@ mod tests {
     #[test]
     fn remove_nested_keys_and_missing_paths() {
         let text = "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example\"\ntls = { insecure_skip_verify = true }\n";
-        let out = apply(text, &ops(json!([{"path": ["integrations", "services", 0, "tls"]}]))).unwrap();
+        let out = apply(
+            text,
+            &ops(json!([{"path": ["integrations", "services", 0, "tls"]}])),
+        )
+        .unwrap();
         assert!(!out.contains("tls"), "{out}");
         // Removing something absent is fine.
-        apply(text, &ops(json!([{"path": ["vault", "url"]}, {"path": ["nope", 3]}]))).unwrap();
+        apply(
+            text,
+            &ops(json!([{"path": ["vault", "url"]}, {"path": ["nope", 3]}])),
+        )
+        .unwrap();
     }
 
     #[test]
     fn floats_stay_floats() {
-        let out = apply("[appearance]\nfont_scale = 1.2\n", &ops(json!([{"path": ["appearance", "font_scale"], "value": 1}]))).unwrap();
+        let out = apply(
+            "[appearance]\nfont_scale = 1.2\n",
+            &ops(json!([{"path": ["appearance", "font_scale"], "value": 1}])),
+        )
+        .unwrap();
         assert!(out.contains("font_scale = 1.0"), "{out}");
         // A new float key written as integer still loads (serde accepts integers for floats).
-        let out = apply("", &ops(json!([{"path": ["appearance", "font_scale"], "value": 1}]))).unwrap();
+        let out = apply(
+            "",
+            &ops(json!([{"path": ["appearance", "font_scale"], "value": 1}])),
+        )
+        .unwrap();
         assert!(load_str(&out).diagnostics.is_empty(), "{out}");
     }
 
@@ -440,19 +528,41 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("scry.toml");
         std::fs::write(&path, BASE).unwrap();
-        let loaded = save(&path, &ops(json!([{"path": ["general", "autostart"], "value": false}]))).unwrap();
+        let loaded = save(
+            &path,
+            &ops(json!([{"path": ["general", "autostart"], "value": false}])),
+        )
+        .unwrap();
         assert!(!loaded.config.general.autostart);
-        assert_eq!(std::fs::read_to_string(dir.path().join("scry.toml.bak")).unwrap(), BASE);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("scry.toml.bak")).unwrap(),
+            BASE
+        );
         assert!(!dir.path().join("scry.toml.tmp").exists());
 
         let before = std::fs::read_to_string(&path).unwrap();
-        let err = save(&path, &ops(json!([{"path": ["general", "hotkey"], "value": "Banana"}]))).unwrap_err();
-        assert!(matches!(err, EditError::Invalid(ref d) if d.iter().any(|d| d.path == "general.hotkey")), "{err:?}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "nothing written");
+        let err = save(
+            &path,
+            &ops(json!([{"path": ["general", "hotkey"], "value": "Banana"}])),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, EditError::Invalid(ref d) if d.iter().any(|d| d.path == "general.hotkey")),
+            "{err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "nothing written"
+        );
 
         // A new file is created.
         let fresh = dir.path().join("new").join("scry.toml");
-        save(&fresh, &ops(json!([{"path": ["search", "frecency"], "value": false}]))).unwrap();
+        save(
+            &fresh,
+            &ops(json!([{"path": ["search", "frecency"], "value": false}])),
+        )
+        .unwrap();
         assert!(fresh.exists());
     }
 

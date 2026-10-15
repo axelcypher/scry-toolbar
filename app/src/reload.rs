@@ -41,7 +41,11 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
     let config = state.config();
     let ui = appearance::ui_state(state);
     let providers: Vec<Arc<dyn Provider>> = vec![
-        Arc::new(CommandsProvider::new(app.clone(), ui.language, &state.paths)),
+        Arc::new(CommandsProvider::new(
+            app.clone(),
+            ui.language,
+            &state.paths,
+        )),
         Arc::new(HelpProvider::new(state.providers.clone(), ui.language)),
     ];
     state.engine.set_providers(providers, &config.providers);
@@ -52,7 +56,10 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
 pub fn register_hotkey(state: &Arc<AppState>) {
     let hotkey = state.config().general.hotkey;
     let error = match state.hotkeys.lock().as_ref() {
-        Some(manager) => manager.register(HOTKEY_LAUNCHER, hotkey).err().map(|e| e.to_string()),
+        Some(manager) => manager
+            .register(HOTKEY_LAUNCHER, hotkey)
+            .err()
+            .map(|e| e.to_string()),
         None => Some("the hotkey service is not running".to_owned()),
     };
     if let Some(e) = &error {
@@ -77,7 +84,9 @@ pub fn watch(app: &AppHandle, state: &Arc<AppState>) {
                 *state.diagnostics.write() = loaded.diagnostics;
                 let _ = handle.emit("config-changed", &appearance::ui_state(&state));
             }
-            scry_config::ReloadEvent::ReadFailed(e) => tracing::warn!(error = %e, "cannot read the configuration"),
+            scry_config::ReloadEvent::ReadFailed(e) => {
+                tracing::warn!(error = %e, "cannot read the configuration")
+            }
         }
     });
     match watcher {

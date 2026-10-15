@@ -35,11 +35,15 @@ pub fn run_app_command(app: &AppHandle, cmd: AppCommand) -> Result<ActionOutcome
             Ok(ActionOutcome::closed())
         }
         AppCommand::Reload => {
-            let loaded = scry_config::load_file(&state.paths.config_file()).map_err(|e| e.to_string())?;
+            let loaded =
+                scry_config::load_file(&state.paths.config_file()).map_err(|e| e.to_string())?;
             let message = if loaded.fatal {
                 "The configuration file is invalid; the previous settings stay active".to_owned()
             } else {
-                format!("Configuration reloaded ({} notes)", loaded.diagnostics.len())
+                format!(
+                    "Configuration reloaded ({} notes)",
+                    loaded.diagnostics.len()
+                )
             };
             if !loaded.fatal {
                 reload::apply(app, &state, loaded);
@@ -53,7 +57,9 @@ pub fn run_app_command(app: &AppHandle, cmd: AppCommand) -> Result<ActionOutcome
             Ok(ActionOutcome::message("History cleared"))
         }
         AppCommand::Quit => {
-            state.quitting.store(true, std::sync::atomic::Ordering::SeqCst);
+            state
+                .quitting
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             app.exit(0);
             Ok(ActionOutcome::closed())
         }
@@ -78,7 +84,11 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> Result<(), Strin
     };
     let state = app.state::<Arc<AppState>>();
     let ui = crate::appearance::ui_state(&state);
-    let title = if ui.language == "de" { "Scry – Einstellungen" } else { "Scry – Settings" };
+    let title = if ui.language == "de" {
+        "Scry – Einstellungen"
+    } else {
+        "Scry – Settings"
+    };
     let w = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(1000.0, 720.0)

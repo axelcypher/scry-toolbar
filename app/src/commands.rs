@@ -50,7 +50,10 @@ pub async fn execute(
     confirmation: Option<String>,
     query: String,
 ) -> Result<ActionOutcome, ExecError> {
-    let outcome = state.engine.execute(&item_id, &action_id, confirmation.as_deref(), &query).await?;
+    let outcome = state
+        .engine
+        .execute(&item_id, &action_id, confirmation.as_deref(), &query)
+        .await?;
     if outcome.close {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || launcher::hide(&handle));
@@ -113,10 +116,22 @@ pub struct AutostartDto {
 fn autostart_dto() -> AutostartDto {
     use scry_win::autostart::{AutostartState, state};
     match state() {
-        Ok(AutostartState::Off) => AutostartDto { state: "off", error: None },
-        Ok(AutostartState::On { .. }) => AutostartDto { state: "on", error: None },
-        Ok(AutostartState::DisabledByUser) => AutostartDto { state: "disabled-by-user", error: None },
-        Err(e) => AutostartDto { state: "off", error: Some(e) },
+        Ok(AutostartState::Off) => AutostartDto {
+            state: "off",
+            error: None,
+        },
+        Ok(AutostartState::On { .. }) => AutostartDto {
+            state: "on",
+            error: None,
+        },
+        Ok(AutostartState::DisabledByUser) => AutostartDto {
+            state: "disabled-by-user",
+            error: None,
+        },
+        Err(e) => AutostartDto {
+            state: "off",
+            error: Some(e),
+        },
     }
 }
 
@@ -157,7 +172,9 @@ pub fn settings_save(app: AppHandle, state: S<'_>, ops: Vec<EditOp>) -> SaveResu
             SaveResult::Saved { diagnostics }
         }
         Err(EditError::Invalid(diagnostics)) => SaveResult::Invalid { diagnostics },
-        Err(e) => SaveResult::Failed { message: e.to_string() },
+        Err(e) => SaveResult::Failed {
+            message: e.to_string(),
+        },
     }
 }
 
@@ -178,7 +195,10 @@ pub fn secrets_list(state: S<'_>, prefix: Option<String>) -> Result<Vec<Credenti
 #[tauri::command]
 pub async fn secrets_set(state: S<'_>, target: String, value: String) -> Result<(), String> {
     let secret = SecretString::new(value);
-    state.store.write(&target, &secret, Some("Scry")).map_err(|e| e.to_string())?;
+    state
+        .store
+        .write(&target, &secret, Some("Scry"))
+        .map_err(|e| e.to_string())?;
     if let Some(v) = state.secrets().vault() {
         v.clear().await;
     }
@@ -194,7 +214,9 @@ pub fn secrets_delete(state: S<'_>, target: String) -> Result<bool, String> {
 #[tauri::command]
 pub async fn vault_health(state: S<'_>) -> Result<scry_secrets::VaultHealth, String> {
     let secrets = state.secrets();
-    let vault = secrets.vault().ok_or_else(|| "Vault is not configured".to_owned())?;
+    let vault = secrets
+        .vault()
+        .ok_or_else(|| "Vault is not configured".to_owned())?;
     vault.health().await.map_err(|e| e.to_string())
 }
 
@@ -202,13 +224,18 @@ pub async fn vault_health(state: S<'_>) -> Result<scry_secrets::VaultHealth, Str
 #[tauri::command]
 pub async fn certificate_inspect(url: String) -> Result<scry_net::CertificateInfo, String> {
     let url = url::Url::parse(&url).map_err(|e| e.to_string())?;
-    scry_net::inspect(&url, std::time::Duration::from_secs(15)).await.map_err(|e| e.to_string())
+    scry_net::inspect(&url, std::time::Duration::from_secs(15))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn audit_entries(state: S<'_>, limit: Option<usize>) -> Result<Vec<AuditEntry>, String> {
-    let Some(h) = &state.history else { return Ok(Vec::new()) };
-    h.audit_entries(limit.unwrap_or(200).min(5000)).map_err(|e| e.to_string())
+    let Some(h) = &state.history else {
+        return Ok(Vec::new());
+    };
+    h.audit_entries(limit.unwrap_or(200).min(5000))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -234,7 +261,11 @@ pub fn open_location(state: S<'_>, which: String) -> Result<(), String> {
     if which == "config" && !path.exists() {
         // Create an empty file so the editor opens something.
         std::fs::create_dir_all(&state.paths.config_dir).map_err(|e| e.to_string())?;
-        std::fs::write(&path, "# Scry configuration, see docs/configuration.md\nversion = 1\n").map_err(|e| e.to_string())?;
+        std::fs::write(
+            &path,
+            "# Scry configuration, see docs/configuration.md\nversion = 1\n",
+        )
+        .map_err(|e| e.to_string())?;
     }
     scry_core::Platform::open(state.platform.as_ref(), &path.display().to_string())
 }

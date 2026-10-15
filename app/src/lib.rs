@@ -79,7 +79,12 @@ pub fn run() -> Result<(), StartError> {
     });
 
     let level = loaded.config.general.log_level.clone();
-    match init_logging(&LogOptions { dir: Some(&paths.log_dir), level: &level, stderr: cfg!(debug_assertions), max_files: 14 }) {
+    match init_logging(&LogOptions {
+        dir: Some(&paths.log_dir),
+        level: &level,
+        stderr: cfg!(debug_assertions),
+        max_files: 14,
+    }) {
         Ok(Some(guard)) => *LOG_GUARD.lock() = Some(guard),
         Ok(None) => {}
         Err(e) => eprintln!("logging is not available: {e}"),
@@ -91,15 +96,25 @@ pub fn run() -> Result<(), StartError> {
     }));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Scry starting");
 
-    let history = match History::open(&paths.data_dir.join("history.sqlite3"), loaded.config.search.frecency_half_life.get()) {
+    let history = match History::open(
+        &paths.data_dir.join("history.sqlite3"),
+        loaded.config.search.frecency_half_life.get(),
+    ) {
         Ok(h) => Some(Arc::new(h)),
         Err(e) => {
             tracing::error!(error = %e, "history unavailable; using memory only");
-            History::in_memory(loaded.config.search.frecency_half_life.get()).ok().map(Arc::new)
+            History::in_memory(loaded.config.search.frecency_half_life.get())
+                .ok()
+                .map(Arc::new)
         }
     };
-    let platform: Arc<dyn Platform> = Arc::new(scry_win::WinPlatform::new().map_err(StartError::Platform)?);
-    let engine = Engine::new(platform.clone(), history.clone(), EngineConfig::from(&loaded.config));
+    let platform: Arc<dyn Platform> =
+        Arc::new(scry_win::WinPlatform::new().map_err(StartError::Platform)?);
+    let engine = Engine::new(
+        platform.clone(),
+        history.clone(),
+        EngineConfig::from(&loaded.config),
+    );
     let store: Arc<dyn scry_secrets::CredentialStore> = Arc::from(scry_secrets::platform_store());
     let secrets = Secrets::new(store.clone(), loaded.config.vault.as_ref());
     let args = parse_args(std::env::args());
@@ -126,10 +141,13 @@ pub fn run() -> Result<(), StartError> {
             // A second start shows this instance instead (with its query or settings).
             let args = parse_args(argv);
             if args.settings {
-                let _ = commands_app::run_app_command(app, commands_app::AppCommand::Settings(None));
+                let _ =
+                    commands_app::run_app_command(app, commands_app::AppCommand::Settings(None));
             } else {
                 let handle = app.clone();
-                let _ = app.run_on_main_thread(move || launcher::show(&handle, ShowReason::Explicit, args.query));
+                let _ = app.run_on_main_thread(move || {
+                    launcher::show(&handle, ShowReason::Explicit, args.query)
+                });
             }
         }))
         .manage(state.clone())
@@ -188,7 +206,10 @@ pub fn run() -> Result<(), StartError> {
             tray::create(&handle)?;
 
             if args.settings {
-                let _ = commands_app::run_app_command(&handle, commands_app::AppCommand::Settings(None));
+                let _ = commands_app::run_app_command(
+                    &handle,
+                    commands_app::AppCommand::Settings(None),
+                );
             } else if !args.autostart {
                 // Started by hand: show the launcher once so the user sees it is running.
                 launcher::show(&handle, ShowReason::Explicit, args.query.clone());
@@ -233,12 +254,16 @@ pub fn run() -> Result<(), StartError> {
 fn sync_autostart(state: &AppState) {
     use scry_win::autostart::{AutostartState, set, state as current};
     let wanted = state.config().general.autostart;
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let result = match current() {
         Ok(AutostartState::DisabledByUser) => return,
         Ok(AutostartState::Off) if wanted => set(true, &exe),
         Ok(AutostartState::On { .. }) if !wanted => set(false, &exe),
-        Ok(AutostartState::On { command }) if command != scry_win::autostart::command_for(&exe) => set(true, &exe),
+        Ok(AutostartState::On { command }) if command != scry_win::autostart::command_for(&exe) => {
+            set(true, &exe)
+        }
         Ok(_) => return,
         Err(e) => Err(e),
     };

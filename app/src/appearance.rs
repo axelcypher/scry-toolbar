@@ -34,7 +34,12 @@ const DEFAULT_ACCENT: &str = "#7c5cff";
 pub fn ui_state(state: &AppState) -> UiState {
     let config = state.config();
     let system = scry_win::theme::system_appearance();
-    resolve(&config, &system, state.hotkey_error.read().clone(), state.diagnostics.read().clone())
+    resolve(
+        &config,
+        &system,
+        state.hotkey_error.read().clone(),
+        state.diagnostics.read().clone(),
+    )
 }
 
 pub fn resolve(
@@ -84,7 +89,12 @@ mod tests {
     use scry_win::theme::SystemAppearance;
 
     fn system(light: bool) -> SystemAppearance {
-        SystemAppearance { light, accent: Some("#0078d4".into()), animations: true, language: "de" }
+        SystemAppearance {
+            light,
+            accent: Some("#0078d4".into()),
+            animations: true,
+            language: "de",
+        }
     }
 
     #[test]
@@ -107,8 +117,14 @@ mod tests {
         let mut s = system(true);
         s.animations = false;
         let ui = resolve(&c, &s, Some("in use".into()), Vec::new());
-        assert_eq!((ui.theme, ui.language, ui.accent.as_str()), ("dark", "en", "#ff0000"));
-        assert!(!ui.animations, "the system setting can switch animations off");
+        assert_eq!(
+            (ui.theme, ui.language, ui.accent.as_str()),
+            ("dark", "en", "#ff0000")
+        );
+        assert!(
+            !ui.animations,
+            "the system setting can switch animations off"
+        );
         assert_eq!(ui.hotkey_error.as_deref(), Some("in use"));
     }
 }

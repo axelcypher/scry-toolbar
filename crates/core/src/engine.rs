@@ -40,6 +40,8 @@ pub struct EngineConfig {
     pub audit: bool,
     pub audit_retention: Duration,
     pub frecency_half_life: Duration,
+    /// How long a confirmation token stays valid.
+    pub confirmation_ttl: Duration,
     /// Keyword of the providers asked when nothing else matched; empty disables it.
     pub fallback: String,
 }
@@ -61,6 +63,7 @@ impl From<&scry_config::Config> for EngineConfig {
             audit: c.actions.audit_log,
             audit_retention: c.actions.audit_retention.get(),
             frecency_half_life: c.search.frecency_half_life.get(),
+            confirmation_ttl: CONFIRMATION_TTL,
             fallback: c.search.fallback.to_lowercase(),
         }
     }
@@ -187,7 +190,11 @@ impl Serialize for ExecError {
         map.serialize_entry("error", self.code())?;
         map.serialize_entry("message", &self.to_string())?;
         match self {
-            Self::ConfirmationRequired { risk, prompt, token } => {
+            Self::ConfirmationRequired {
+                risk,
+                prompt,
+                token,
+            } => {
                 map.serialize_entry("risk", risk)?;
                 map.serialize_entry("prompt", prompt)?;
                 map.serialize_entry("token", token)?;
@@ -377,7 +384,7 @@ impl Engine {
     /// Actions that need confirmation under the policy run in two steps: the first call returns
     /// [`ExecError::ConfirmationRequired`] with a token, and nothing happens; the second call
     /// passes that token. A token is bound to the item and the action, can be used once and
-    /// expires after [`CONFIRMATION_TTL`]. `query` is the text the user typed, for frecency.
+    /// expires after `EngineConfig::confirmation_ttl` ([`CONFIRMATION_TTL`] by default). `query` is the text the user typed, for frecency.
     pub async fn execute(
         &self,
         item_id: &str,
@@ -397,7 +404,7 @@ impl Engine {
             .providers
             .read()
             .iter()
-            .find(|r| r.info.id == provider_id)
+            .find(|r| r.info.id == provider_id && r.enabled)
             .cloned()
             .ok_or(ExecError::UnknownItem)?;
 
@@ -466,7 +473,8 @@ impl Engine {
 
     fn issue_confirmation(&self, item_id: &str, action_id: &str) -> String {
         let mut pending = self.inner.confirmations.lock();
-        pending.retain(|_, c| c.issued.elapsed() < CONFIRMATION_TTL);
+        let ttl = self.inner.config.read().confirmation_ttl;
+        pending.retain(|_, c| c.issued.elapsed() < ttl);
         let token = new_token();
         pending.insert(
             token.clone(),
@@ -487,7 +495,7 @@ impl Engine {
             Some(c) => {
                 c.item_id == item_id
                     && c.action_id == action_id
-                    && c.issued.elapsed() < CONFIRMATION_TTL
+                    && c.issued.elapsed() < self.inner.config.read().confirmation_ttl
             }
             None => false,
         }
@@ -518,7 +526,7 @@ impl Engine {
         let platform = &self.inner.platform;
         match &action.kind {
             ActionKind::Open { target } => platform
-                .open(target)
+                .open(&open_target(&registered.info, target))
                 .map(|()| ActionOutcome::closed())
                 .map_err(ExecError::Platform),
             ActionKind::Launch {
@@ -606,8 +614,7 @@ impl Engine {
             return Ok(None);
         }
         let Some(h) = &self.inner.history else {
-            tracing::warn!("audit log enabled but no history database is available");
-            return Ok(None);
+            return Err("the audit log is enabled but no history database is available".to_owned());
         };
         let entry = self.audit_entry(provider, item, action, AuditOutcome::Started, None);
         h.audit(&entry).map(Some).map_err(|e| e.to_string())
@@ -679,6 +686,18 @@ fn new_token() -> String {
     let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
     h2.write_u64(a);
     format!("{a:016x}{:016x}", h2.finish())
+}
+
+/// The address handed to the shell: for remote providers the normalised, percent-encoded URL
+/// that [`action_allowed`] checked (no surrounding whitespace, quotes or control characters that
+/// a URL handler could take as extra arguments); for local providers the target unchanged.
+fn open_target(info: &ProviderInfo, target: &str) -> String {
+    if info.remote
+        && let Ok(u) = url::Url::parse(target)
+    {
+        return u.into();
+    }
+    target.to_owned()
 }
 
 /// Which actions a provider may offer. Results of remote providers come from data of other

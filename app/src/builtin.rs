@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 use scry_core::{
-    Action, ActionKind, ActionOutcome, Icon, Item, Provider, ProviderError, ProviderInfo, ProviderSummary, Query, Risk,
-    async_trait,
+    Action, ActionKind, ActionOutcome, Icon, Item, Provider, ProviderError, ProviderInfo,
+    ProviderSummary, Query, Risk, async_trait,
 };
 use tauri::AppHandle;
 
@@ -39,31 +39,112 @@ impl CommandsProvider {
     fn items(&self) -> Vec<Item> {
         let l = self.language;
         let invoke = |id: &str, title: &str, risk: Risk| {
-            Action::new("run", title.to_owned(), risk, ActionKind::Invoke { command: id.to_owned(), args: serde_json::Value::Null })
+            Action::new(
+                "run",
+                title.to_owned(),
+                risk,
+                ActionKind::Invoke {
+                    command: id.to_owned(),
+                    args: serde_json::Value::Null,
+                },
+            )
         };
         let item = |id: &str, title: &str, subtitle: &str, icon: &str, keywords: &[&str]| {
-            let mut it = Item::new(id, title).subtitle(subtitle).icon(Icon::Builtin(icon.to_owned()));
+            let mut it = Item::new(id, title)
+                .subtitle(subtitle)
+                .icon(Icon::Builtin(icon.to_owned()));
             it.keywords = keywords.iter().map(|k| (*k).to_owned()).collect();
             it
         };
         vec![
-            item("settings", tr(l, "Einstellungen", "Settings"), tr(l, "Scry konfigurieren", "Configure Scry"), "settings", &["settings", "einstellungen", "preferences", "options"])
-                .action(invoke("settings", tr(l, "Öffnen", "Open"), Risk::Safe)),
-            item("reload", tr(l, "Konfiguration neu laden", "Reload configuration"), "scry.toml", "refresh", &["reload", "neu laden"])
-                .action(invoke("reload", tr(l, "Neu laden", "Reload"), Risk::Safe)),
-            item("config-file", tr(l, "Konfigurationsdatei öffnen", "Open configuration file"), &self.config_file, "file", &["config", "toml"])
-                .action(Action::open(self.config_file.clone()))
-                .action(Action::new("reveal", tr(l, "Im Explorer zeigen", "Show in Explorer"), Risk::Safe, ActionKind::Reveal { path: self.config_file.clone().into() })),
-            item("config-folder", tr(l, "Konfigurationsordner öffnen", "Open configuration folder"), &self.config_dir, "folder", &["config"])
-                .action(Action::open(self.config_dir.clone())),
-            item("logs", tr(l, "Protokolle öffnen", "Open logs"), &self.log_dir, "folder", &["logs", "protokolle"])
-                .action(Action::open(self.log_dir.clone())),
-            item("audit", tr(l, "Audit-Log anzeigen", "Show audit log"), tr(l, "Ausgeführte Aktionen", "Actions that changed systems"), "list", &["audit", "log"])
-                .action(invoke("audit", tr(l, "Öffnen", "Open"), Risk::Safe)),
-            item("clear-history", tr(l, "Verlauf löschen", "Clear history"), tr(l, "Zuletzt verwendet und Rangfolge zurücksetzen", "Reset recent results and ranking"), "trash", &["history", "verlauf"])
-                .action(invoke("clear-history", tr(l, "Löschen", "Clear"), Risk::Change)),
-            item("quit", tr(l, "Scry beenden", "Quit Scry"), tr(l, "Hotkey und Statusanzeige stoppen", "Stops the hotkey and status updates"), "power", &["quit", "exit", "beenden"])
-                .action(invoke("quit", tr(l, "Beenden", "Quit"), Risk::Change)),
+            item(
+                "settings",
+                tr(l, "Einstellungen", "Settings"),
+                tr(l, "Scry konfigurieren", "Configure Scry"),
+                "settings",
+                &["settings", "einstellungen", "preferences", "options"],
+            )
+            .action(invoke("settings", tr(l, "Öffnen", "Open"), Risk::Safe)),
+            item(
+                "reload",
+                tr(l, "Konfiguration neu laden", "Reload configuration"),
+                "scry.toml",
+                "refresh",
+                &["reload", "neu laden"],
+            )
+            .action(invoke("reload", tr(l, "Neu laden", "Reload"), Risk::Safe)),
+            item(
+                "config-file",
+                tr(l, "Konfigurationsdatei öffnen", "Open configuration file"),
+                &self.config_file,
+                "file",
+                &["config", "toml"],
+            )
+            .action(Action::open(self.config_file.clone()))
+            .action(Action::new(
+                "reveal",
+                tr(l, "Im Explorer zeigen", "Show in Explorer"),
+                Risk::Safe,
+                ActionKind::Reveal {
+                    path: self.config_file.clone().into(),
+                },
+            )),
+            item(
+                "config-folder",
+                tr(
+                    l,
+                    "Konfigurationsordner öffnen",
+                    "Open configuration folder",
+                ),
+                &self.config_dir,
+                "folder",
+                &["config"],
+            )
+            .action(Action::open(self.config_dir.clone())),
+            item(
+                "logs",
+                tr(l, "Protokolle öffnen", "Open logs"),
+                &self.log_dir,
+                "folder",
+                &["logs", "protokolle"],
+            )
+            .action(Action::open(self.log_dir.clone())),
+            item(
+                "audit",
+                tr(l, "Audit-Log anzeigen", "Show audit log"),
+                tr(l, "Ausgeführte Aktionen", "Actions that changed systems"),
+                "list",
+                &["audit", "log"],
+            )
+            .action(invoke("audit", tr(l, "Öffnen", "Open"), Risk::Safe)),
+            item(
+                "clear-history",
+                tr(l, "Verlauf löschen", "Clear history"),
+                tr(
+                    l,
+                    "Zuletzt verwendet und Rangfolge zurücksetzen",
+                    "Reset recent results and ranking",
+                ),
+                "trash",
+                &["history", "verlauf"],
+            )
+            .action(invoke(
+                "clear-history",
+                tr(l, "Löschen", "Clear"),
+                Risk::Change,
+            )),
+            item(
+                "quit",
+                tr(l, "Scry beenden", "Quit Scry"),
+                tr(
+                    l,
+                    "Hotkey und Statusanzeige stoppen",
+                    "Stops the hotkey and status updates",
+                ),
+                "power",
+                &["quit", "exit", "beenden"],
+            )
+            .action(invoke("quit", tr(l, "Beenden", "Quit"), Risk::Change)),
         ]
     }
 }
@@ -71,14 +152,22 @@ impl CommandsProvider {
 #[async_trait]
 impl Provider for CommandsProvider {
     fn info(&self) -> ProviderInfo {
-        ProviderInfo::local("scry", "Scry").keyword(">").weight(0.9).icon(Icon::Builtin("scry".to_owned()))
+        ProviderInfo::local("scry", "Scry")
+            .keyword(">")
+            .weight(0.9)
+            .icon(Icon::Builtin("scry".to_owned()))
     }
 
     async fn search(&self, _query: &Query) -> Result<Vec<Item>, ProviderError> {
         Ok(self.items())
     }
 
-    async fn execute(&self, _item: &str, command: &str, _args: &serde_json::Value) -> Result<ActionOutcome, ProviderError> {
+    async fn execute(
+        &self,
+        _item: &str,
+        command: &str,
+        _args: &serde_json::Value,
+    ) -> Result<ActionOutcome, ProviderError> {
         let cmd = match command {
             "settings" => AppCommand::Settings(None),
             "audit" => AppCommand::Settings(Some("audit".to_owned())),
@@ -99,14 +188,19 @@ pub struct HelpProvider {
 
 impl HelpProvider {
     pub fn new(providers: Arc<RwLock<Vec<ProviderSummary>>>, language: &'static str) -> Self {
-        Self { providers, language }
+        Self {
+            providers,
+            language,
+        }
     }
 }
 
 #[async_trait]
 impl Provider for HelpProvider {
     fn info(&self) -> ProviderInfo {
-        ProviderInfo::local("help", tr(self.language, "Hilfe", "Help")).keyword("?").global(false)
+        ProviderInfo::local("help", tr(self.language, "Hilfe", "Help"))
+            .keyword("?")
+            .global(false)
     }
 
     async fn search(&self, _query: &Query) -> Result<Vec<Item>, ProviderError> {
@@ -118,14 +212,35 @@ impl Provider for HelpProvider {
             .filter(|p| p.enabled && p.info.id != "help")
             .filter_map(|p| {
                 let keyword = p.keyword.clone()?;
-                let fill = if scry_core::query::is_symbol_keyword(&keyword) { keyword.clone() } else { format!("{keyword} ") };
-                let scope = if p.global { tr(l, "auch ohne Keyword", "also without keyword") } else { tr(l, "nur mit Keyword", "keyword only") };
+                let fill = if scry_core::query::is_symbol_keyword(&keyword) {
+                    keyword.clone()
+                } else {
+                    format!("{keyword} ")
+                };
+                let scope = if p.global {
+                    tr(l, "auch ohne Keyword", "also without keyword")
+                } else {
+                    tr(l, "nur mit Keyword", "keyword only")
+                };
                 Some(
-                    Item::new(format!("kw/{}", p.info.id), format!("{keyword}  {}", p.info.name))
-                        .subtitle(scope)
-                        .keyword(p.info.name.clone())
-                        .icon(p.info.icon.clone().unwrap_or(Icon::Builtin("search".to_owned())))
-                        .action(Action::new("use", tr(l, "Verwenden", "Use"), Risk::Safe, ActionKind::SetQuery { text: fill })),
+                    Item::new(
+                        format!("kw/{}", p.info.id),
+                        format!("{keyword}  {}", p.info.name),
+                    )
+                    .subtitle(scope)
+                    .keyword(p.info.name.clone())
+                    .icon(
+                        p.info
+                            .icon
+                            .clone()
+                            .unwrap_or(Icon::Builtin("search".to_owned())),
+                    )
+                    .action(Action::new(
+                        "use",
+                        tr(l, "Verwenden", "Use"),
+                        Risk::Safe,
+                        ActionKind::SetQuery { text: fill },
+                    )),
                 )
             })
             .collect();

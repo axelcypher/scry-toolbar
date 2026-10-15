@@ -65,8 +65,14 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
         tracing::debug!("hotkey ignored: a fullscreen application is in front");
         return;
     }
-    let avoid = if policy == FullscreenPolicy::OtherMonitor && reason == ShowReason::Hotkey { fullscreen } else { None };
-    let Some(monitor) = scry_win::monitor::choose(config.general.position, avoid) else { return };
+    let avoid = if policy == FullscreenPolicy::OtherMonitor && reason == ShowReason::Hotkey {
+        fullscreen
+    } else {
+        None
+    };
+    let Some(monitor) = scry_win::monitor::choose(config.general.position, avoid) else {
+        return;
+    };
     if avoid.is_some() && avoid == Some(monitor.handle) {
         tracing::debug!("hotkey ignored: no monitor without a fullscreen application");
         return;
@@ -74,15 +80,25 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
 
     // Size in physical pixels of the target monitor, so the window is centred correctly before
     // Windows rescales it for the monitor's DPI.
-    let height_logical = w.inner_size().ok().zip(w.scale_factor().ok()).map_or(MIN_HEIGHT, |(s, f)| f64::from(s.height) / f);
+    let height_logical = w
+        .inner_size()
+        .ok()
+        .zip(w.scale_factor().ok())
+        .map_or(MIN_HEIGHT, |(s, f)| f64::from(s.height) / f);
     let width = f64::from(config.appearance.width);
     #[allow(clippy::cast_possible_truncation)]
-    let (pw, ph) = ((width * monitor.scale).round() as i32, (height_logical * monitor.scale).round() as i32);
+    let (pw, ph) = (
+        (width * monitor.scale).round() as i32,
+        (height_logical * monitor.scale).round() as i32,
+    );
     let (x, y) = scry_win::monitor::place(&monitor, pw, ph);
     let _ = w.set_size(LogicalSize::new(width, height_logical));
     let _ = w.set_position(PhysicalPosition::new(x, y));
 
-    let reset = state.last_hidden.lock().is_none_or(|t| t.elapsed() > KEEP_QUERY_FOR);
+    let reset = state
+        .last_hidden
+        .lock()
+        .is_none_or(|t| t.elapsed() > KEEP_QUERY_FOR);
     let _ = w.show();
     let _ = w.set_focus();
     if let Some(h) = own {
@@ -90,7 +106,13 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
             tracing::debug!("could not bring the launcher to the foreground");
         }
     }
-    let _ = w.emit("launcher-shown", Shown { reset: reset || query.is_some(), query });
+    let _ = w.emit(
+        "launcher-shown",
+        Shown {
+            reset: reset || query.is_some(),
+            query,
+        },
+    );
 }
 
 /// Hides the launcher and cancels the running search.
@@ -111,7 +133,11 @@ pub fn resize(app: &AppHandle, height: f64) {
     let Some(w) = window(app) else { return };
     let state = app.state::<Arc<AppState>>();
     let width = f64::from(state.config().appearance.width);
-    let height = if height.is_finite() { height.clamp(MIN_HEIGHT, MAX_HEIGHT) } else { MIN_HEIGHT };
+    let height = if height.is_finite() {
+        height.clamp(MIN_HEIGHT, MAX_HEIGHT)
+    } else {
+        MIN_HEIGHT
+    };
     let _ = w.set_size(LogicalSize::new(width, height));
 }
 
@@ -123,11 +149,20 @@ pub fn style(w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
         Backdrop::Acrylic => Some(Effect::Acrylic),
         Backdrop::Blur => Some(Effect::Blur),
     };
-    let effects = effect.map(|e| EffectsBuilder::new().effect(e).state(EffectState::Active).build());
+    let effects = effect.map(|e| {
+        EffectsBuilder::new()
+            .effect(e)
+            .state(EffectState::Active)
+            .build()
+    });
     if let Err(e) = w.set_effects(effects) {
         tracing::debug!(error = %e, "window effects not available");
     }
-    let _ = w.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
+    let _ = w.set_theme(Some(if dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }));
     if let Some(h) = hwnd(w) {
         scry_win::window::round_corners(h);
     }

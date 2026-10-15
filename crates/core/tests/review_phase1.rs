@@ -140,7 +140,7 @@ fn http(port: u16) -> Http {
             base_delay: Duration::from_millis(5),
             max_delay: Duration::from_millis(20),
         },
-        timeout: Duration::from_secs(5),
+        timeout: Duration::from_secs(30),
         ..HttpOptions::default()
     };
     Http::new("Review", base, &options).unwrap()
@@ -154,13 +154,24 @@ const UNAVAILABLE: &str =
 // fertig werden.
 // ---------------------------------------------------------------------------------------------
 
+/// Waits until the test server has counted `expected` requests (or a little longer), so the
+/// assertions do not depend on scheduling under load. Extra requests still show up: after
+/// reaching the count it waits a moment more.
+async fn settle(count: &std::sync::atomic::AtomicUsize, expected: usize) {
+    let start = std::time::Instant::now();
+    while count.load(Ordering::SeqCst) < expected && start.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
 #[tokio::test]
 async fn net_get_is_retried_on_503() {
     let (port, count) = raw_server(UNAVAILABLE).await;
     let h = http(port);
     let e = h.send(h.get("x").unwrap()).await.unwrap_err();
     println!("GET: {e}");
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    settle(&count, 3).await;
     assert_eq!(e.kind(), scry_net::ErrorKind::Server);
     assert_eq!(count.load(Ordering::SeqCst), 3, "GET: drei Versuche");
 }
@@ -175,7 +186,7 @@ async fn net_non_idempotent_methods_are_sent_exactly_once() {
             .await
             .unwrap_err();
         println!("{method}: {err}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        settle(&count, 1).await;
         assert_eq!(
             count.load(Ordering::SeqCst),
             1,
@@ -199,7 +210,7 @@ async fn net_post_is_not_retried_after_a_connection_drop() {
     });
     let h = http(port);
     let _ = h.send(h.post("deploy").unwrap()).await.unwrap_err();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    settle(&count, 1).await;
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
 
