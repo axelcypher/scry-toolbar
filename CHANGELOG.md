@@ -8,7 +8,8 @@
   a worse state twice before reporting it, reports recovery at once, keeps a short history and
   sends snapshots to the app; a refresh when the launcher opens (at most every 5 seconds).
 - `scry-integrations`: one module per system with a search provider and a status source, cached
-  inventories that keep the last answer while a system is away, health checks without retries:
+  inventories (the search falls back on the last answer for up to ten times the cache time when
+  a fetch fails), health checks without retries:
   web applications with HTTP checks (`services`), Proxmox VE, Proxmox Backup Server, Komodo,
   Docker through a read-only socket proxy (log links with `{name}`, `{id}`, `{short_id}`),
   Glances, Kubernetes (nodes, namespaces, workloads, pods with problems, ingresses; rollout
@@ -37,6 +38,28 @@
   reference local files for icons or previews.
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
+
+### Phase 4 – review round 1 (8.0) fixed
+
+- PBS reads the backup groups per datastore: an unreadable datastore (not mounted, maintenance,
+  no rights) is reported with its reason, the others stay searchable and checked. Kubernetes and
+  Komodo keep the lists that answered; a forbidden namespace or a failing list is an "unknown"
+  check of its own.
+- Integrations that cannot be set up (for example an invalid CA file) appear as diagnostics in
+  the launcher and the settings, on the card of their entry; every card has "Check connection",
+  which asks the saved entry once and words the result or the error.
+- Status polls fetch anew without retries but no longer throw away the search's fallback; the
+  search keeps the last inventory after a failed poll and marks such results as stale.
+- Proxmox: the bare token secret is redacted as well; node CPU and memory load (degraded from
+  90 %) and guests HA should run are checked.
+- Komodo: deploying a running stack or deployment is dangerous (it recreates the containers);
+  `unhealthy` is degraded in Docker and Komodo alike.
+- Less load: Argo CD asks only for the fields it reads, Kubernetes no longer lists finished pods.
+- Shared helpers in `common`, no dead code; docs: status confirmation, `expect_status`, the
+  defaults of `services`, Komodo rights for actions, `!` and the integration keywords in the
+  launcher guide, a phase 4 section in `SECURITY.md`.
+- Reviewer tests adopted (`crates/integrations/tests/review_phase4_v1.rs`,
+  `ui/src/review/phase-4-attempt-1.test.ts`).
 
 ### Phase 3 – review round 2 (8.7) and phase 2 follow-up (8.9) fixed
 
