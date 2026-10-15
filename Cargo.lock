@@ -3806,6 +3806,7 @@ dependencies = [
 name = "scry-local"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "notify",
  "parking_lot",
  "proptest",

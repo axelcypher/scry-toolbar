@@ -13,6 +13,7 @@ authors.workspace = true
 scry-common.workspace = true
 scry-config.workspace = true
 scry-core.workspace = true
+chrono.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
