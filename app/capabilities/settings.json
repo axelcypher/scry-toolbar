@@ -15,6 +15,7 @@
     "allow-secrets-set",
     "allow-secrets-delete",
     "allow-vault-health",
+    "allow-integration-check",
     "allow-certificate-inspect",
     "allow-audit-entries",
     "allow-history-clear",

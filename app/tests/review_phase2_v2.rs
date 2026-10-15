@@ -217,6 +217,7 @@ fn every_command_is_granted_only_where_it_is_needed() {
         "secrets_set",
         "secrets_delete",
         "vault_health",
+        "integration_check",
         "certificate_inspect",
         "audit_entries",
         "history_clear",
