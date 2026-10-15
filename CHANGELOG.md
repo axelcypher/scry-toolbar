@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Phase 4 – Infrastructure
+
+- `scry-status`: status hub that polls every source on its own schedule (with jitter), confirms
+  a worse state twice before reporting it, reports recovery at once, keeps a short history and
+  sends snapshots to the app; a refresh when the launcher opens (at most every 5 seconds).
+- `scry-integrations`: one module per system with a search provider and a status source, cached
+  inventories that keep the last answer while a system is away, health checks without retries:
+  web applications with HTTP checks (`services`), Proxmox VE, Proxmox Backup Server, Komodo,
+  Docker through a read-only socket proxy (log links with `{name}`, `{id}`, `{short_id}`),
+  Glances, Kubernetes (nodes, namespaces, workloads, pods with problems, ingresses; rollout
+  restart, scale, delete pod) and Argo CD (applications; sync, refresh).
+- `scry-config`: `[[integrations.<type>]]` tables for every system, with `mode = "read-only"`.
+- App: status line in the launcher and the tray tooltip, all integration types on the settings
+  page "Integrations".
+- Docs: `docs/integrations.md` (every system, the rights its account needs) and the keys in
+  `docs/configuration.md`.
+
 ### Phase 3 – Local sources
 
 - `scry-local`: applications (Start menu and Apps folder, with icons, run as administrator,

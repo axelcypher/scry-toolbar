@@ -165,12 +165,16 @@ tls = { ca_file = 'C:\ProgramData\scry\k3s-ca.pem' }   # or fingerprint_sha256
 ```
 
 Scry uses only the API server address, the bearer token and the `tls` table; it never reads a
-kubeconfig. Finds nodes (by name, role and internal IP), Deployments, StatefulSets and DaemonSets
-(by name, namespace and kind) and ingresses (by name, namespace, host and class). With the
-keyword, pods with a problem are listed too: a container in `CrashLoopBackOff`, `ImagePullBackOff`
-or a similar state, a failed pod, a pod pending for more than 5 minutes, or more than 5 restarts
-with the last one within the hour. Ingresses open their hosts (`https://` when the host is listed
-under `tls`); workloads and pods copy their name or a `kubectl -n <namespace> logs …` command.
+kubeconfig: those files often hold administrator client certificates, and Scry keeps credentials
+only in its secret stores (a service account token, see below, is the way in). Finds nodes (by
+name, role and internal IP), Deployments, StatefulSets and DaemonSets (by name, namespace and
+kind) and ingresses (by name, namespace, host and class). With the keyword, pods with a problem
+are listed too: a container in `CrashLoopBackOff`, `ImagePullBackOff` or a similar state, a
+failed pod, a pod pending for more than 5 minutes, or more than 5 restarts with the last one
+within the hour. The namespaces are results then as well, with their number of workloads and
+ingresses and a badge for pods with problems; Enter steps into one (`k8s apps `). Ingresses open
+their hosts (`https://` when the host is listed under `tls`); workloads and pods copy their name
+or a `kubectl -n <namespace> logs …` command.
 
 Actions: rollout restart of a workload (dangerous, like `kubectl rollout restart`), scaling a
 Deployment or StatefulSet by one (down is dangerous, never below 0), and deleting a pod with a

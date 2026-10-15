@@ -4,7 +4,8 @@
 //! parallel and cached together, so typing does not ask the API server on every key. With
 //! `namespaces` set, the namespaced lists are asked per namespace (`…/namespaces/<ns>/…`); nodes
 //! are always the cluster's. Ingresses open their hosts; workloads and pods copy their name or a
-//! `kubectl logs` command. Actions patch a workload (rollout restart, scale) or delete a pod for
+//! `kubectl logs` command. With the keyword, the namespaces of these lists are results as well
+//! (what is in them, pods with problems) and lead to their objects (`k8s <namespace> `). Actions patch a workload (rollout restart, scale) or delete a pod for
 //! its controller to replace; they are refused in read-only mode, and the account needs no more
 //! than `get`/`list` without them. Status: node readiness, workloads with fewer ready replicas
 //! than wanted, and pods with problems.
@@ -1240,6 +1241,60 @@ impl Kubernetes {
         item.preview(Preview::Table(rows))
     }
 
+    /// The namespaces of the lists at hand (no request of their own), each with what is in it
+    /// and a step into its objects: the query `<keyword> <namespace> `.
+    fn namespace_items(&self, inv: &Inventory, keyword: &str, now: DateTime<Utc>) -> Vec<Item> {
+        let ctx = &self.ctx;
+        // Workloads, ingresses, pods with a problem.
+        let mut counts: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
+        for w in &inv.workloads {
+            counts.entry(&w.namespace).or_default().0 += 1;
+        }
+        for i in &inv.ingresses {
+            counts.entry(&i.namespace).or_default().1 += 1;
+        }
+        for p in &inv.pods {
+            let entry = counts.entry(&p.namespace).or_default();
+            if p.problem(now).is_some() {
+                entry.2 += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(ns, (workloads, ingresses, bad))| {
+                let mut parts = vec![
+                    "Namespace".to_owned(),
+                    format!("{workloads} {}", ctx.tr("Workloads", "workloads")),
+                ];
+                if ingresses > 0 {
+                    parts.push(format!("{ingresses} Ingress"));
+                }
+                let mut item = Item::new(format!("namespace/{ns}"), ns.to_owned())
+                    .subtitle(parts.join(" · "))
+                    .icon(Icon::Builtin("folder".to_owned()))
+                    .keyword("namespace")
+                    .action(Action::new(
+                        "show",
+                        ctx.tr("Inhalt zeigen", "Show contents"),
+                        Risk::Safe,
+                        ActionKind::SetQuery {
+                            text: format!("{keyword} {ns} "),
+                        },
+                    ))
+                    .action(self.copy_name(ns));
+                if bad > 0 {
+                    let text = if ctx.german {
+                        format!("{bad} Pods mit Problemen")
+                    } else {
+                        format!("{bad} pods with problems")
+                    };
+                    item = item.badge(Badge::new(text, Tone::Warning));
+                }
+                item
+            })
+            .collect()
+    }
+
     /// The workload an action is for, checked against the inventory.
     fn workload<'a>(
         inv: &'a Inventory,
@@ -1384,14 +1439,16 @@ impl Provider for KubernetesProvider {
         out.extend(inv.nodes.iter().map(|n| k.node_item(n)));
         out.extend(inv.workloads.iter().map(|w| k.workload_item(w)));
         out.extend(inv.ingresses.iter().map(|i| k.ingress_item(i)));
-        // Pods come and go; only those with a problem, and only when the cluster is asked.
-        if query.keyword.is_some() {
+        // Pods come and go; only those with a problem, and only when the cluster is asked. The
+        // namespaces as well, to step into one.
+        if let Some(keyword) = &query.keyword {
             let now = (k.clock)();
             out.extend(
                 inv.pods
                     .iter()
                     .filter_map(|p| p.problem(now).map(|pr| k.pod_item(p, &pr))),
             );
+            out.extend(k.namespace_items(&inv, keyword, now));
         }
         Ok(out)
     }
@@ -1812,6 +1869,30 @@ mod tests {
             ["copy-name", "copy-logs-command"],
             "nothing would replace a pod without controller"
         );
+
+        // The namespaces of the lists, with a step into each.
+        let namespaces: Vec<_> = items
+            .iter()
+            .filter(|i| i.id.starts_with("namespace/"))
+            .collect();
+        assert_eq!(
+            namespaces.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["apps", "data", "kube-system"]
+        );
+        let apps = namespaces[0];
+        assert_eq!(
+            apps.subtitle.as_deref(),
+            Some("Namespace · 4 workloads · 3 Ingress")
+        );
+        assert_eq!(apps.badges[0].text, "4 pods with problems");
+        assert_eq!(action_ids(apps), ["show", "copy-name"]);
+        assert_eq!(
+            apps.actions[0].kind,
+            ActionKind::SetQuery {
+                text: "k8s apps ".into()
+            }
+        );
+        assert!(namespaces[1].badges.is_empty(), "no problems in data");
     }
 
     #[tokio::test]

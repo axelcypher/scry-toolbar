@@ -24,7 +24,7 @@ Taken from the owner's homelab documentation. Concrete hosts live only in the us
 | Komodo | REST (`/read`, `/execute`), API key | servers, stacks, deployments, procedures | deploy, start, stop, restart stack; run procedure | server and stack state |
 | Docker socket proxy | Docker Engine API (read-only) | containers per host | open logs in browser link | container health |
 | Glances | REST v4 | hosts | open | CPU, memory, disk thresholds |
-| Kubernetes (k3s) | API server, bearer token / kubeconfig | nodes, namespaces, deployments, pods, ingresses | rollout restart, scale, open ingress | node readiness, failing pods |
+| Kubernetes (k3s) | API server, service account token (no kubeconfig files) | nodes, namespaces, deployments, statefulsets, daemonsets, pods with problems, ingresses | rollout restart, scale, delete pod, open ingress | node readiness, workload replicas, failing pods |
 | Argo CD | REST, token | applications | sync, refresh, open | sync and health state |
 | Home Assistant | REST + WebSocket, long-lived token | entities, areas, scripts, scenes, automations | toggle, turn on/off, brightness, run script/scene, set temperature | selected entities, updates, repairs |
 | OPNsense | REST, key + secret | interfaces, gateways, services | restart service, open | gateways, firmware updates |
