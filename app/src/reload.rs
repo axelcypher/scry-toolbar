@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::appearance::HotkeyProblem;
 use crate::builtin::{CommandsProvider, HelpProvider};
+use crate::commands_app::{SETTINGS_LABEL, settings_title};
 use crate::state::{AppState, HOTKEY_LAUNCHER};
 use crate::{appearance, autostart, launcher, tray};
 
@@ -102,25 +103,28 @@ pub fn sync_autostart(state: &AppState, config: &Config) {
     *state.autostart_status.write() = status;
 }
 
-/// Sends the resolved appearance to both windows and restyles them; the tray follows the
-/// language. Called after a reload and when Windows changes theme, accent or language.
+/// Restyles both windows, then sends them the resolved appearance; the tray menu and the title of
+/// the settings window follow the language. Called after a reload and when Windows changes theme,
+/// accent or language.
 pub fn refresh_appearance(app: &AppHandle, state: &Arc<AppState>) {
-    let ui = appearance::ui_state(state);
     let handle = app.clone();
-    let for_windows = ui.clone();
-    let _ = app.run_on_main_thread(move || {
+    let queued = app.run_on_main_thread(move || {
         let state = handle.state::<Arc<AppState>>().inner().clone();
+        let ui = appearance::ui_state(&state);
         for (_, w) in handle.webview_windows() {
-            launcher::style(
-                &state,
-                &w,
-                for_windows.backdrop,
-                for_windows.theme == "dark",
-            );
+            launcher::style(&state, &w, ui.backdrop, ui.theme == "dark");
         }
-        tray::relabel(&handle, for_windows.language);
+        if let Some(w) = handle.get_webview_window(SETTINGS_LABEL) {
+            let _ = w.set_title(&settings_title(ui.language));
+        }
+        tray::relabel(&handle, ui.language);
+        // Resolved again: Windows may just have refused the backdrop, and the windows then need
+        // their opaque background.
+        let _ = handle.emit("config-changed", &appearance::ui_state(&state));
     });
-    let _ = app.emit("config-changed", &ui);
+    if queued.is_err() {
+        let _ = app.emit("config-changed", &appearance::ui_state(state));
+    }
 }
 
 /// Builds the provider list for the current configuration.

@@ -163,7 +163,8 @@ pub fn resize(app: &AppHandle, height: f64) {
 }
 
 /// Applies backdrop, theme and corner style to a window. If Windows refuses the backdrop, the
-/// state remembers it and the user interface switches to an opaque background.
+/// state remembers it and the user interface switches to an opaque background; an effect that
+/// works clears that memory again.
 pub fn style(state: &AppState, w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
     let effect = match backdrop {
         Backdrop::None => None,
@@ -177,14 +178,12 @@ pub fn style(state: &AppState, w: &WebviewWindow, backdrop: Backdrop, dark: bool
             .state(EffectState::Active)
             .build()
     });
-    if let Err(e) = w.set_effects(effects) {
-        tracing::debug!(error = %e, "window effects not available");
-        if backdrop != Backdrop::None {
-            state
-                .effects_failed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-        }
+    let result = w.set_effects(effects);
+    if let Err(e) = &result {
+        tracing::debug!(error = %e, ?backdrop, "window effects not available");
     }
+    let mut refused = state.refused_backdrop.lock();
+    *refused = crate::appearance::after_styling(*refused, backdrop, result.is_ok());
     let _ = w.set_theme(Some(if dark {
         tauri::Theme::Dark
     } else {

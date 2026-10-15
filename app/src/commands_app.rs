@@ -1,9 +1,13 @@
 //! Application-level commands shared by the tray, the built-in provider and the user interface.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use scry_core::ActionOutcome;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use serde::Serialize;
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+};
 
 use crate::reload::{self, Outcome, Source};
 use crate::state::AppState;
@@ -25,6 +29,63 @@ const SETTINGS_SIZE: (f64, f64) = (1000.0, 720.0);
 
 fn tr(language: &str, de: &str, en: &str) -> String {
     if language == "de" { de } else { en }.to_owned()
+}
+
+/// Title of the settings window in `language`.
+pub fn settings_title(language: &str) -> String {
+    tr(language, "Scry – Einstellungen", "Scry – Settings")
+}
+
+/// Payload of `settings-close-requested`: the window asks about unsaved changes before it
+/// closes, or before Scry quits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CloseRequest {
+    pub quit: bool,
+}
+
+/// What "Quit" does first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitStep {
+    /// Quit now.
+    Exit,
+    /// The settings window has unsaved changes: show it and ask (save, discard, cancel); it quits
+    /// through `settings_close` once the user decided.
+    AskFirst,
+}
+
+pub fn quit_step(settings_dirty: bool, settings_open: bool) -> QuitStep {
+    if settings_dirty && settings_open {
+        QuitStep::AskFirst
+    } else {
+        QuitStep::Exit
+    }
+}
+
+/// Ends Scry.
+pub fn quit(app: &AppHandle) {
+    let state = app.state::<Arc<AppState>>();
+    state.quitting.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+/// "Quit", asking first if the settings have unsaved changes. Call on the main thread.
+fn quit_or_ask(app: &AppHandle) {
+    let state = app.state::<Arc<AppState>>().inner().clone();
+    let window = app.get_webview_window(SETTINGS_LABEL);
+    let step = quit_step(
+        state.settings_dirty.load(Ordering::SeqCst),
+        window.is_some(),
+    );
+    match (step, window) {
+        (QuitStep::AskFirst, Some(w)) => {
+            launcher::hide(app);
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+            let _ = w.emit("settings-close-requested", CloseRequest { quit: true });
+        }
+        _ => quit(app),
+    }
 }
 
 /// The message after a reload, in the user's language.
@@ -89,10 +150,14 @@ pub fn run_app_command(app: &AppHandle, cmd: AppCommand) -> Result<ActionOutcome
             )))
         }
         AppCommand::Quit => {
-            state
-                .quitting
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-            app.exit(0);
+            let handle = app.clone();
+            if app
+                .run_on_main_thread(move || quit_or_ask(&handle))
+                .is_err()
+            {
+                // No event loop to ask in any more.
+                quit(app);
+            }
             Ok(ActionOutcome::closed())
         }
     }
@@ -117,18 +182,15 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> Result<(), Strin
     };
     let state = app.state::<Arc<AppState>>();
     let ui = appearance::ui_state(&state);
-    let title = tr(ui.language, "Scry – Einstellungen", "Scry – Settings");
     let w = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App(url.into()))
-        .title(title)
+        .title(settings_title(ui.language))
         .inner_size(SETTINGS_SIZE.0, SETTINGS_SIZE.1)
         .min_inner_size(760.0, 520.0)
         .transparent(true)
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
-    state
-        .settings_dirty
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    state.settings_dirty.store(false, Ordering::SeqCst);
     if let Some(monitor) = scry_win::monitor::choose(state.config().general.position, None) {
         // Physical pixels of the target monitor, as for the launcher.
         #[allow(clippy::cast_possible_truncation)]
@@ -172,5 +234,23 @@ mod tests {
         );
         assert!(reload_message("de", &Outcome::Rejected).contains("ungültig"));
         assert!(reload_message("en", &Outcome::ReadFailed("denied".into())).ends_with("denied"));
+    }
+
+    #[test]
+    fn the_settings_title_follows_the_language() {
+        assert_eq!(settings_title("de"), "Scry – Einstellungen");
+        assert_eq!(settings_title("en"), "Scry – Settings");
+    }
+
+    #[test]
+    fn quitting_asks_about_unsaved_settings_first() {
+        assert_eq!(quit_step(true, true), QuitStep::AskFirst);
+        assert_eq!(quit_step(false, true), QuitStep::Exit);
+        // The flag of a window that no longer exists cannot be answered.
+        assert_eq!(quit_step(true, false), QuitStep::Exit);
+        assert_eq!(
+            serde_json::to_value(CloseRequest { quit: true }).unwrap(),
+            serde_json::json!({"quit": true})
+        );
     }
 }
