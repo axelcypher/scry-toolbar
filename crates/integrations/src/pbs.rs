@@ -17,14 +17,14 @@ use scry_core::{
     Action, ActionKind, Badge, Icon, Item, Preview, Provider, ProviderError, ProviderInfo, Query,
     Risk, Tone,
 };
-use scry_net::{Http, Method};
+use scry_net::{Http, Method, NetError};
 use scry_secrets::SecretString;
 use scry_status::{Check, Health, StatusSource};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Envelope, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Envelope, Kind};
 
 pub const KIND: Kind = Kind {
     key: "pbs",
@@ -87,6 +87,31 @@ pub struct Datastore {
     pub avail: Option<u64>,
     /// Why the server could not read the datastore's usage or its backup groups.
     pub error: Option<String>,
+    /// The error is a chosen state, not an outage: an unmounted removable datastore,
+    /// maintenance mode, or no right on this one store ([`chosen_state`]).
+    pub chosen: bool,
+}
+
+/// Whether a message of the server names a state the administrator chose: PBS's own wording
+/// for an unmounted removable datastore ("datastore 'usb' is not mounted") or one in maintenance
+/// mode. Only the server's message is looked at, never a whole error text (which also holds the
+/// host, the port and the service name).
+fn chosen_message(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("is not mounted") || lower.contains("maintenance")
+}
+
+/// Whether reading a datastore failed because of a chosen state: no right on this store (HTTP
+/// 403) or a client error whose message is one of PBS's (see [`chosen_message`]). Timeouts,
+/// server errors (an unreadable chunk store) and everything else are outages.
+fn chosen_state(e: &NetError) -> bool {
+    match e {
+        NetError::Forbidden { .. } => true,
+        NetError::Status { status, detail, .. } if (400..500).contains(status) => {
+            chosen_message(detail)
+        }
+        _ => false,
+    }
 }
 
 impl Datastore {
@@ -159,6 +184,8 @@ impl BackupGroup {
 pub struct Inventory {
     pub datastores: Vec<Datastore>,
     pub groups: Vec<BackupGroup>,
+    /// When the groups of each datastore (by name) last answered, and which are taken over.
+    pub parts: AnsweredParts,
 }
 
 /// One entry of `/nodes/localhost/tasks`.
@@ -281,17 +308,20 @@ impl Pbs {
                     .iter()
                     .position(|u| u.store == s.store)
                     .map(|i| usage.swap_remove(i));
+                let error = u.as_ref().and_then(|u| u.error.clone());
                 Datastore {
                     comment: s.comment.filter(|c| !c.trim().is_empty()),
                     total: u.as_ref().and_then(|u| u.total),
                     used: u.as_ref().and_then(|u| u.used),
                     avail: u.as_ref().and_then(|u| u.avail),
-                    error: u.and_then(|u| u.error),
+                    chosen: error.as_deref().is_some_and(chosen_message),
+                    error,
                     store: s.store,
                 }
             })
             .collect();
-        // Each datastore on its own: one that cannot be read keeps its error and has no groups.
+        // Each datastore on its own: one that cannot be read keeps its error and the groups it
+        // had last time (for as long as that answer is not too old).
         let lists = futures::future::join_all(
             datastores
                 .iter()
@@ -299,22 +329,33 @@ impl Pbs {
         )
         .await;
         let mut groups: Vec<BackupGroup> = Vec::new();
+        let mut parts = AnsweredParts::default();
         let previous = self.cache.last();
         for (d, list) in datastores.iter_mut().zip(lists) {
             match list {
-                Ok(list) => groups.extend(list),
+                Ok(list) => {
+                    parts.answered(d.store.clone());
+                    groups.extend(list);
+                }
                 Err(e) => {
                     tracing::debug!(store = %d.store, error = %e, "backup groups not readable; the last answer is kept");
-                    d.error.get_or_insert(e.message);
+                    d.chosen |= chosen_state(&e);
+                    d.error.get_or_insert(ProviderError::from(e).message);
                     // A datastore that fails once keeps its groups (and their overdue backups).
-                    if let Some(p) = &previous {
+                    if let Some(p) = &previous
+                        && parts.carry(&p.parts, &d.store, self.cache.max_age())
+                    {
                         groups.extend(p.groups.iter().filter(|g| g.store == d.store).cloned());
                     }
                 }
             }
         }
         groups.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-        Ok(Inventory { datastores, groups })
+        Ok(Inventory {
+            datastores,
+            groups,
+            parts,
+        })
     }
 
     /// The backup groups of one datastore.
@@ -323,12 +364,18 @@ impl Pbs {
         http: &Http,
         store: &str,
         token: &SecretString,
-    ) -> Result<Vec<BackupGroup>, ProviderError> {
+    ) -> Result<Vec<BackupGroup>, NetError> {
         let mut url = http.url("api2/json/admin/datastore")?;
         url.path_segments_mut()
-            .map_err(|()| ProviderError::config("the PBS address cannot take a path"))?
+            .map_err(|()| NetError::Config("the PBS address cannot take a path".to_owned()))?
             .extend([store, "groups"]);
-        let mut groups: Vec<BackupGroup> = self.get(http, url, token).await?;
+        let req = http.secret_header(
+            http.request_url(Method::GET, url),
+            "Authorization",
+            token.expose(),
+        )?;
+        let env: Envelope<Vec<BackupGroup>> = http.json(req).await?;
+        let mut groups = env.data;
         for g in &mut groups {
             g.store = store.to_owned();
         }
@@ -537,17 +584,7 @@ impl Pbs {
         if let Some(e) = &d.error {
             // An unmounted removable datastore, maintenance mode or a missing right on this one
             // store are chosen states, not outages: nothing is known about the datastore.
-            let lower = e.to_lowercase();
-            let chosen = [
-                "not mounted",
-                "maintenance",
-                "permission",
-                "forbidden",
-                "403",
-            ]
-            .iter()
-            .any(|w| lower.contains(w));
-            let health = if chosen {
+            let health = if d.chosen {
                 Health::Unknown
             } else {
                 Health::Down
@@ -722,7 +759,10 @@ impl Provider for PbsProvider {
                 p.datastore_item(d, groups)
             })
             .collect();
-        items.extend(inv.groups.iter().map(|g| p.group_item(g, now)));
+        // Groups of a datastore taken over from an earlier answer are stale.
+        items.extend(inv.groups.iter().map(|g| {
+            common::mark_stale_one(p.group_item(g, now), inv.parts.is_carried(&g.store), &p.ctx)
+        }));
         Ok(common::mark_stale(items, p.cache.stale(), &p.ctx))
     }
 }
@@ -768,7 +808,19 @@ impl StatusSource for Pbs {
                 );
             }
         }
-        out.extend(self.backup_checks(&inv.groups, now));
+        // The groups of a datastore in a chosen state are not judged: an unmounted removable
+        // datastore keeps its old list, whose backups only seem to age.
+        let judged: Vec<BackupGroup> = inv
+            .groups
+            .iter()
+            .filter(|g| {
+                !inv.datastores
+                    .iter()
+                    .any(|d| d.chosen && d.store == g.store)
+            })
+            .cloned()
+            .collect();
+        out.extend(self.backup_checks(&judged, now));
         out.push(self.task_check(tasks));
         Ok(out)
     }

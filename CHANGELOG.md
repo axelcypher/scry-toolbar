@@ -67,6 +67,20 @@
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
 
+### Phase 4 – follow-up review (8.7) fixed
+
+- P4v3-M1: a list taken over from an earlier answer keeps the time of its last real answer
+  (`common::AnsweredParts`), so carrying it again does not make it younger; after ten times the
+  cache time only its gap is reported. Results from such a list carry the badge *stale*
+  (Kubernetes, Komodo, PBS). PBS does not judge the groups of a datastore in a chosen state
+  (unmounted, maintenance, no right): an old list does not turn into overdue backups.
+- P4v3-N1: PBS recognises a chosen state by the kind of error (HTTP 403) and PBS's own message
+  ("is not mounted", maintenance), no longer by words anywhere in the error text (a port with
+  "403", "Permission denied" of an unreadable chunk store are outages again).
+- P4v3-N3: Kubernetes resolves the deployment of a pod after the carry-over, so new pods of a
+  namespace whose deployment list failed once still show their deployment.
+- Reviewer tests adopted: `crates/integrations/tests/review_phase4_v3.rs`.
+
 ### Phase 4 – review round 2 (8.6) fixed
 
 - A list that fails once (Kubernetes pods of a namespace, a Komodo list, the backup groups of a

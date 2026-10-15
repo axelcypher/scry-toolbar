@@ -48,7 +48,10 @@ problems with the worst one; a click lists the problems (`!`). `!` alone lists w
 attention (problems, and checks or systems whose state is unknown), `! *` every check with the
 problems first, `! text` searches every check. The tray tooltip names the number of problems.
 When one part of a system fails to answer once, what it held last time stays in place (marked as
-not readable), so its confirmed problems do not vanish with a single failed request.
+not readable), so its confirmed problems do not vanish with a single failed request. A part is
+taken over only for up to ten times the system's cache time after its last real answer (taking
+it over again does not make it younger); after that only the gap is reported. Search results
+from such a part carry the badge *stale*.
 
 When one part of a system cannot be read (a datastore that is not mounted, a Kubernetes
 namespace the account may not see, one of Komodo's lists), that part is reported as a check of
@@ -124,9 +127,12 @@ Finds datastores (with their use and number of backup groups) and backup groups 
 the PBS web interface; further actions copy the name or the group ID. PBS has no actions that
 change something. The status reports datastores from 90 % use or with an error, backup groups
 whose newest snapshot is older than `max_backup_age`, and the tasks that failed in the last
-24 hours. The backup groups are read per datastore: one that cannot be read (a removable
-datastore that is not mounted, maintenance mode, no rights on it) is down with the server's
-reason, and the other datastores and their groups stay as they are.
+24 hours. The backup groups are read per datastore: one that cannot be read is down with the
+server's reason, and the other datastores and their groups stay as they are. A state chosen on
+purpose is unknown instead of down: no right on this datastore (HTTP 403), or PBS's own message
+for a removable datastore that is not mounted or for maintenance mode (only the server's
+message counts, not the rest of the error). The groups such a datastore had last time stay
+searchable (marked *stale*) but are not judged: an old list does not turn into overdue backups.
 
 **Token.** Create an API token (Configuration → Access Control → API Token) and give it the role
 `Audit` on `/` (or `DatastoreAudit` on the datastores plus `Audit` on `/system/tasks`).

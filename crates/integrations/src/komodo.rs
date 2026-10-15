@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::common::{self, Cache, Ctx, Kind, nullable, present};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, nullable, present};
 
 pub const KIND: Kind = Kind {
     key: "komodo",
@@ -233,13 +233,20 @@ pub struct Inventory {
     pub procedures: Vec<Procedure>,
     /// Lists that could not be read: the request (`ListStacks`) and why.
     pub failed: Vec<(&'static str, String)>,
+    /// When each list last answered (by request), and which ones are taken over.
+    pub parts: AnsweredParts,
 }
 
 impl Inventory {
     /// Takes the lists that could not be read from `previous` (see `kubernetes::Inventory`):
-    /// a list that fails once does not make its resources and their problems vanish.
-    fn carry_over(&mut self, previous: &Inventory) {
+    /// a list that fails once does not make its resources and their problems vanish. A list is
+    /// taken over only while its last real answer is younger than `limit`; its resources are
+    /// stale in the search.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
         for (request, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, request, limit) {
+                continue;
+            }
             match *request {
                 "ListServers" => self.servers = previous.servers.clone(),
                 "ListStacks" => self.stacks = previous.stacks.clone(),
@@ -543,12 +550,14 @@ impl Komodo {
             self.read::<Vec<Procedure>>(http, &keys, "ListProcedures"),
         );
         let mut failed: Vec<(&'static str, ProviderError)> = Vec::new();
+        let mut parts = AnsweredParts::default();
         let mut inv = Inventory {
-            servers: part("ListServers", servers, &mut failed),
-            stacks: part("ListStacks", stacks, &mut failed),
-            deployments: part("ListDeployments", deployments, &mut failed),
-            procedures: part("ListProcedures", procedures, &mut failed),
+            servers: part("ListServers", servers, &mut failed, &mut parts),
+            stacks: part("ListStacks", stacks, &mut failed, &mut parts),
+            deployments: part("ListDeployments", deployments, &mut failed, &mut parts),
+            procedures: part("ListProcedures", procedures, &mut failed, &mut parts),
             failed: Vec::new(),
+            parts,
         };
         if failed.len() == 4 {
             let (_, e) = failed.swap_remove(0);
@@ -559,7 +568,7 @@ impl Komodo {
         }
         inv.failed = failed.into_iter().map(|(r, e)| (r, e.message)).collect();
         if let Some(previous) = self.cache.last() {
-            inv.carry_over(&previous);
+            inv.carry_over(&previous, self.cache.max_age());
         }
         // Without an id nothing can be opened or run.
         inv.servers.retain(|r| !r.id.is_empty());
@@ -856,11 +865,18 @@ fn part<T>(
     request: &'static str,
     list: Result<Vec<T>, ProviderError>,
     failed: &mut Vec<(&'static str, ProviderError)>,
+    parts: &mut AnsweredParts,
 ) -> Vec<T> {
-    list.unwrap_or_else(|e| {
-        failed.push((request, e));
-        Vec::new()
-    })
+    match list {
+        Ok(list) => {
+            parts.answered(request);
+            list
+        }
+        Err(e) => {
+            failed.push((request, e));
+            Vec::new()
+        }
+    }
 }
 
 /// Now as Unix time in milliseconds.
@@ -907,11 +923,37 @@ impl Provider for KomodoProvider {
         let mut out = Vec::with_capacity(
             inv.servers.len() + inv.stacks.len() + inv.deployments.len() + inv.procedures.len(),
         );
-        out.extend(inv.servers.iter().map(|s| k.server_item(s)));
-        out.extend(inv.stacks.iter().map(|s| k.stack_item(&inv, s)));
-        out.extend(inv.deployments.iter().map(|d| k.deployment_item(&inv, d)));
-        out.extend(inv.procedures.iter().map(|p| k.procedure_item(p, now)));
-        Ok(common::mark_stale(out, k.cache.stale(), &k.ctx))
+        let stale = k.cache.stale();
+        // Resources of a list taken over from an earlier answer are stale as well.
+        let mark = |request: &str| {
+            let stale = stale || inv.parts.is_carried(request);
+            move |item: Item| common::mark_stale_one(item, stale, &k.ctx)
+        };
+        out.extend(
+            inv.servers
+                .iter()
+                .map(|s| k.server_item(s))
+                .map(mark("ListServers")),
+        );
+        out.extend(
+            inv.stacks
+                .iter()
+                .map(|s| k.stack_item(&inv, s))
+                .map(mark("ListStacks")),
+        );
+        out.extend(
+            inv.deployments
+                .iter()
+                .map(|d| k.deployment_item(&inv, d))
+                .map(mark("ListDeployments")),
+        );
+        out.extend(
+            inv.procedures
+                .iter()
+                .map(|p| k.procedure_item(p, now))
+                .map(mark("ListProcedures")),
+        );
+        Ok(out)
     }
 
     async fn execute(

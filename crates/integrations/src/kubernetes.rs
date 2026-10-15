@@ -33,7 +33,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
 
 pub const KIND: Kind = Kind {
     key: "kubernetes",
@@ -764,14 +764,30 @@ pub struct Inventory {
     pub ingresses: Vec<Ingress>,
     /// Lists that failed while others answered.
     pub gaps: Vec<Gap>,
+    /// When each list last answered ([`part_key`]), and which ones are taken over.
+    pub parts: AnsweredParts,
+}
+
+/// The key of a list in [`Inventory::parts`]: `pods@apps`, `nodes@*` for the whole cluster.
+fn part_key(resource: &str, namespace: Option<&str>) -> String {
+    format!("{resource}@{}", namespace.unwrap_or("*"))
 }
 
 impl Inventory {
     /// Takes what the lists that did not answer held last time from `previous`: a list that
-    /// fails once does not make its objects (and their confirmed problems) vanish. The gaps
-    /// stay, so the status still says that this part is not current.
-    fn carry_over(&mut self, previous: &Inventory) {
+    /// fails once does not make its objects (and their confirmed problems) vanish. A list is
+    /// taken over only while its last real answer is younger than `limit` (carrying it again
+    /// does not make it younger); its objects are stale in the search. The gaps stay, so the
+    /// status still says that this part is not current.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
         for g in &self.gaps {
+            if !self.parts.carry(
+                &previous.parts,
+                &part_key(g.resource, g.namespace.as_deref()),
+                limit,
+            ) {
+                continue;
+            }
             let here = |namespace: &str| g.namespace.as_deref().is_none_or(|n| n == namespace);
             match g.resource {
                 "nodes" => self.nodes = previous.nodes.clone(),
@@ -795,6 +811,13 @@ impl Inventory {
             }
         }
     }
+
+    /// Whether the objects of `resource` in `namespace` come from a list taken over from an
+    /// earlier answer.
+    fn carried(&self, resource: &str, namespace: &str) -> bool {
+        self.parts.is_carried(&part_key(resource, None))
+            || self.parts.is_carried(&part_key(resource, Some(namespace)))
+    }
 }
 
 /// The answers of one list, each with the namespace it was asked in (`None`: the cluster).
@@ -806,6 +829,7 @@ struct Parts {
     answered: usize,
     gaps: Vec<Gap>,
     first_error: Option<NetError>,
+    times: AnsweredParts,
 }
 
 impl Parts {
@@ -816,6 +840,8 @@ impl Parts {
             match result {
                 Ok(list) => {
                     self.answered += 1;
+                    self.times
+                        .answered(part_key(resource, namespace.as_deref()));
                     out.extend(list);
                 }
                 Err(e) => {
@@ -1028,12 +1054,11 @@ impl Kubernetes {
                     .filter_map(|w| Workload::from_raw(kind, w)),
             );
         }
-        let mut pods: Vec<Pod> = parts
+        let pods: Vec<Pod> = parts
             .take("pods", pods)
             .into_iter()
             .filter_map(Pod::from_raw)
             .collect();
-        resolve_owners(&mut pods, &workloads);
         let ingresses = parts
             .take("ingresses", ingresses)
             .into_iter()
@@ -1053,10 +1078,14 @@ impl Kubernetes {
             pods,
             ingresses,
             gaps: parts.gaps,
+            parts: parts.times,
         };
         if let Some(previous) = self.cache.last() {
-            inventory.carry_over(&previous);
+            inventory.carry_over(&previous, self.cache.max_age());
         }
+        // After the carry-over: new pods of a namespace whose deployments were taken over
+        // still show their deployment.
+        resolve_owners(&mut inventory.pods, &inventory.workloads);
         Ok(inventory)
     }
 
@@ -1597,22 +1626,37 @@ impl Provider for KubernetesProvider {
         }
         let k = &self.0;
         let inv = k.inventory().await?;
+        let stale = k.cache.stale();
+        // Objects of a list taken over from an earlier answer are stale as well.
+        let mark = |item: Item, carried: bool| common::mark_stale_one(item, carried, &k.ctx);
         let mut out: Vec<Item> = Vec::new();
-        out.extend(inv.nodes.iter().map(|n| k.node_item(n)));
-        out.extend(inv.workloads.iter().map(|w| k.workload_item(w)));
-        out.extend(inv.ingresses.iter().map(|i| k.ingress_item(i)));
+        out.extend(
+            inv.nodes
+                .iter()
+                .map(|n| mark(k.node_item(n), inv.carried("nodes", ""))),
+        );
+        out.extend(inv.workloads.iter().map(|w| {
+            mark(
+                k.workload_item(w),
+                inv.carried(w.kind.resource(), &w.namespace),
+            )
+        }));
+        out.extend(
+            inv.ingresses
+                .iter()
+                .map(|i| mark(k.ingress_item(i), inv.carried("ingresses", &i.namespace))),
+        );
         // Pods come and go; only those with a problem, and only when the cluster is asked. The
         // namespaces as well, to step into one.
         if let Some(keyword) = &query.keyword {
             let now = (k.clock)();
-            out.extend(
-                inv.pods
-                    .iter()
-                    .filter_map(|p| p.problem(now).map(|pr| k.pod_item(p, &pr))),
-            );
+            out.extend(inv.pods.iter().filter_map(|p| {
+                p.problem(now)
+                    .map(|pr| mark(k.pod_item(p, &pr), inv.carried("pods", &p.namespace)))
+            }));
             out.extend(k.namespace_items(&inv, keyword, now));
         }
-        Ok(common::mark_stale(out, k.cache.stale(), &k.ctx))
+        Ok(common::mark_stale(out, stale, &k.ctx))
     }
 
     async fn execute(

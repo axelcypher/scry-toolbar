@@ -1,6 +1,7 @@
 //! What every integration needs: its HTTP client, its provider description, a cache for its
 //! inventory and the mapping of errors.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -181,7 +182,7 @@ impl<T> std::fmt::Debug for Cache<T> {
 }
 
 /// How much older than its time to live a value may be when a fetch fails.
-const STALE_FACTOR: u32 = 10;
+pub const STALE_FACTOR: u32 = 10;
 
 impl<T: Send + Sync> Cache<T> {
     pub fn new(ttl: Duration) -> Self {
@@ -262,8 +263,15 @@ impl<T: Send + Sync> Cache<T> {
         }
     }
 
+    /// How old an answer may be when it is still served in place of a failed one: ten times
+    /// the time to live. Also the limit for parts taken over with [`AnsweredParts::carry`].
+    pub fn max_age(&self) -> Duration {
+        self.ttl * STALE_FACTOR
+    }
+
     /// The value of the last successful fetch (at most ten times the time to live old): what a
-    /// fetch takes over for the parts it could not read this time.
+    /// fetch takes over for the parts it could not read this time. The value may itself hold
+    /// parts taken over from before; their own age is in [`AnsweredParts`], not here.
     pub fn last(&self) -> Option<Arc<T>> {
         self.value
             .lock()
@@ -284,6 +292,75 @@ impl<T: Send + Sync> Cache<T> {
     }
 }
 
+/// When the system last answered for each part of an inventory (one list of several: a
+/// namespace's pods, one of Komodo's lists, a datastore's backup groups, an owner's
+/// repositories), and which parts a fetch took over from the previous inventory because it
+/// could not read them this time.
+///
+/// A fetch records each part that answered with [`AnsweredParts::answered`]. For a part that
+/// failed, [`AnsweredParts::carry`] takes over the time of its last real answer from the
+/// previous inventory, so carrying a part again and again does not make it any younger: once
+/// that answer is older than the limit (ten times the cache time, [`Cache::max_age`]) the part
+/// is no longer carried, and only its gap is reported. Results from a carried part are stale
+/// ([`AnsweredParts::is_carried`], [`stale_badge`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnsweredParts {
+    at: BTreeMap<String, Instant>,
+    carried: BTreeSet<String>,
+}
+
+impl AnsweredParts {
+    /// The system answered for `part` just now.
+    pub fn answered(&mut self, part: impl Into<String>) {
+        let part = part.into();
+        self.carried.remove(&part);
+        self.at.insert(part, Instant::now());
+    }
+
+    /// Whether `part`, which did not answer this time, may be taken over from `previous`: it
+    /// may when its last real answer is younger than `limit`. Then the part keeps that time
+    /// and counts as carried.
+    pub fn carry(&mut self, previous: &AnsweredParts, part: &str, limit: Duration) -> bool {
+        match previous.at.get(part) {
+            Some(at) if at.elapsed() < limit => {
+                self.at.insert(part.to_owned(), *at);
+                self.carried.insert(part.to_owned());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `part` was taken over from an earlier answer.
+    pub fn is_carried(&self, part: &str) -> bool {
+        self.carried.contains(part)
+    }
+
+    /// Whether any part was taken over.
+    pub fn any_carried(&self) -> bool {
+        !self.carried.is_empty()
+    }
+
+    /// When the system last answered for `part`.
+    pub fn answered_at(&self, part: &str) -> Option<Instant> {
+        self.at.get(part).copied()
+    }
+}
+
+/// The badge of a result that shows what the system said before (*stale*).
+pub fn stale_badge(ctx: &Ctx) -> Badge {
+    Badge::new(ctx.tr("veraltet", "stale"), Tone::Warning)
+}
+
+/// Marks a result as stale when `stale` is set (once, even if asked twice).
+pub fn mark_stale_one(item: Item, stale: bool, ctx: &Ctx) -> Item {
+    let badge = stale_badge(ctx);
+    if !stale || item.badges.contains(&badge) {
+        return item;
+    }
+    item.badge(badge)
+}
+
 /// Marks results that come from a stale inventory ([`Cache::stale`]): they show what the
 /// system said before it stopped answering.
 pub fn mark_stale(items: Vec<Item>, stale: bool, ctx: &Ctx) -> Vec<Item> {
@@ -292,7 +369,7 @@ pub fn mark_stale(items: Vec<Item>, stale: bool, ctx: &Ctx) -> Vec<Item> {
     }
     items
         .into_iter()
-        .map(|i| i.badge(Badge::new(ctx.tr("veraltet", "stale"), Tone::Warning)))
+        .map(|i| mark_stale_one(i, true, ctx))
         .collect()
 }
 
@@ -414,6 +491,34 @@ mod tests {
         assert_eq!(*cache.get(|| async { Ok(9) }).await.unwrap(), 2);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn carried_parts_keep_the_time_of_their_last_answer() {
+        let limit = Duration::from_secs(100);
+        let mut first = AnsweredParts::default();
+        first.answered("pods");
+        first.answered("nodes");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        // The pods fail; the nodes answer.
+        let mut second = AnsweredParts::default();
+        second.answered("nodes");
+        assert!(second.carry(&first, "pods", limit));
+        assert!(second.is_carried("pods") && !second.is_carried("nodes"));
+        assert!(second.any_carried());
+        assert_eq!(second.answered_at("pods"), first.answered_at("pods"));
+        tokio::time::advance(Duration::from_secs(39)).await;
+        let mut third = AnsweredParts::default();
+        assert!(third.carry(&second, "pods", limit), "99 s after the answer");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let mut fourth = AnsweredParts::default();
+        assert!(
+            !fourth.carry(&third, "pods", limit),
+            "carrying again does not make it younger"
+        );
+        assert!(!fourth.carry(&third, "never", limit));
+        fourth.answered("pods");
+        assert!(!fourth.is_carried("pods"));
+    }
+
     #[test]
     fn stale_results_get_a_badge() {
         let ctx = Ctx {
@@ -425,6 +530,8 @@ mod tests {
         let marked = mark_stale(items, true, &ctx);
         assert_eq!(marked[0].badges[0].text, "veraltet");
         assert_eq!(marked[0].badges[0].tone, Tone::Warning);
+        let twice = mark_stale(marked, true, &ctx);
+        assert_eq!(twice[0].badges.len(), 1, "once");
     }
 
     #[test]
