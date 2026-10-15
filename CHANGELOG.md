@@ -30,6 +30,38 @@
 - Docs: a section per system in `docs/integrations.md` (rights of the account or token, how to
   create it) and the keys in `docs/configuration.md`.
 
+### Phase 5 – review round 1 (8.2) fixed
+
+- P5-H1: a password DSM rejects is no longer sent on every search and poll
+  (`common::SignInGuard`): the remembered error is returned at once for a minute, then twice as
+  long after each further rejection (up to 30 minutes), or until the password changes; a failed
+  sign-in no longer asks the storage with the same password. The same for a token Home Assistant
+  rejects (401). "Check connection" tries once.
+- P5-M1: Home Assistant, OPNsense, UniFi, Synology and Vault ask once per poll, without retries
+  (`common::clients`, `Cache::get_fresh`); the search keeps the last answer after a failed poll,
+  marked *stale*.
+- P5-M2: a part that fails once keeps its last answer (for up to ten times the cache time,
+  `common::AnsweredParts`) and is a check of its own: OPNsense interfaces, services, gateways
+  and the firmware check, UniFi clients, Synology shares and storage, authentik applications and
+  outposts (and an outpost's health), Uptime Kuma pages, Traefik routers and services, Gitea and
+  GitHub owners (and a repository's runs). Results from such a part are *stale* in the search.
+  Tests through the hub: `tests/partial_failures.rs`.
+- P5-N1: Home Assistant binary sensors map by device class (closed doors and quiet motion
+  sensors are fine; open openings and unlocked locks degraded; `off` is down only for
+  connectivity, power, plug, running and presence).
+- P5-N2: a Traefik rule with any negation gives no address.
+- P5-N3: GitHub's secondary rate limit as a plain 403 pauses like a used-up limit.
+- P5-N4: no "repairs" promise in the configuration docs and schema, UniFi wording, one
+  "Homelab integrations" section in `SECURITY.md` with the true origin of the check links.
+- P5-N5: OPNsense polls only gateways and firmware, UniFi only the devices; GitHub keeps at
+  most 128 answers and 4 MiB for conditional requests; failed Home Assistant area fetches are
+  not repeated for five minutes.
+- P5-N6: Traefik routers with the host of a `services` bookmark are not listed again; routers
+  get no HTTP/TLS check of their own (documented).
+- Risky API assumptions made safer: the DSM sign-in falls back to `webapi/auth.cgi` (DSM 6);
+  OPNsense services are read with `rowCount=-1`.
+- Reviewer tests adopted: `crates/integrations/tests/review_phase5_v1.rs`.
+
 ### Phase 4 – Infrastructure
 
 - `scry-status`: status hub that polls every source on its own schedule (with jitter), confirms

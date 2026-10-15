@@ -39,19 +39,21 @@ audit log before they run.
 
 The status of every system is polled in the background, each on its own interval
 (`poll_interval`, at least 10 s), and again when the launcher opens. A poll asks the system
-once, without retries, and always fetches anew. A change to worse counts only when two polls in
-a row see it, so a single slow answer is no outage; that holds as well for a check that only
-appears with a problem (a restarting container, a pod in `CrashLoopBackOff`, an overdue backup
-group) once the system has answered before. A recovery counts at once. The launcher shows a
-status line under the search box (`appearance.status_line`): everything fine, or the number of
-problems with the worst one; a click lists the problems (`!`). `!` alone lists what needs
-attention (problems, and checks or systems whose state is unknown), `! *` every check with the
-problems first, `! text` searches every check. The tray tooltip names the number of problems.
-When one part of a system fails to answer once, what it held last time stays in place (marked as
-not readable), so its confirmed problems do not vanish with a single failed request. A part is
-taken over only for up to ten times the system's cache time after its last real answer (taking
-it over again does not make it younger); after that only the gap is reported. Search results
-from such a part carry the badge *stale*.
+once, without retries, and always fetches anew what the status needs (OPNsense and UniFi leave
+the lists only the search needs, such as services or clients, to the search). A change to worse
+counts only when two polls in a row see it, so a single slow answer is no outage; that holds as
+well for a check that only appears with a problem (a restarting container, a pod in
+`CrashLoopBackOff`, an overdue backup group) once the system has answered before. A recovery
+counts at once. The launcher shows a status line under the search box
+(`appearance.status_line`): everything fine, or the number of problems with the worst one; a
+click lists the problems (`!`). `!` alone lists what needs attention (problems, and checks or
+systems whose state is unknown), `! *` every check with the problems first, `! text` searches
+every check. The tray tooltip names the number of problems. When one part of a system fails to
+answer once, what it held last time stays in place (marked as not readable), so its confirmed
+problems do not vanish with a single failed request. A part is taken over only for up to ten
+times the system's cache time after its last real answer (taking it over again does not make it
+younger); after that only the gap is reported. Search results from such a part carry the badge
+*stale*.
 
 When one part of a system cannot be read (a datastore that is not mounted, a Kubernetes
 namespace the account may not see, one of Komodo's lists), that part is reported as a check of
@@ -60,6 +62,12 @@ system unreachable.
 
 The search keeps the last answer of a system for up to ten times its cache time while the
 system does not answer, also after a failed status poll; such results carry the badge *stale*.
+
+A password or token the system rejects is not sent again on every search and poll (Synology
+DSM, Home Assistant): the error is shown at once, without asking the system, for a minute and
+then twice as long after each further rejection, up to 30 minutes, or until the credential
+changes. Systems that block an address after failed sign-ins would otherwise lock the computer
+out.
 
 An entry that cannot be set up (for example a `tls.ca_file` that holds no valid certificate) is
 left out; the reason is shown on its card in the settings (*Integrations*), under *Diagnostics*
@@ -511,8 +519,10 @@ health (`/api/v3/outposts/instances/<uuid>/health/`, one entry per running insta
 instance connected is down, an instance with another version than the server (outdated) is
 degraded, otherwise ok. Outposts without providers serve nothing and are left out; at most 25
 outposts are asked per poll. Search results of outposts show what the last poll found. A list
-that cannot be read (for example the outposts without permission) is a check of its own; the
-rest stays searchable.
+that cannot be read (for example the outposts without permission) is a check of its own and
+keeps what it held last time (marked *stale* in the search), so a confirmed outpost problem
+does not vanish; the rest stays searchable. An outpost whose health cannot be read once keeps
+its last health ("not readable now").
 
 **Token.** Create a user for Scry (Directory → Users; a service account works too) and give it,
 through a role (Directory → Roles), the permissions to view applications and outposts
@@ -547,9 +557,10 @@ The status has one check per monitor, from its newest heartbeat:
 | down | down |
 | none yet | unknown |
 
-A page that cannot be read (wrong slug, not published) is an unknown check of its own; only
-when no page answers is the instance unreachable. Uptime Kuma caches the heartbeats of a page
-for about a minute, so the status is polled every 60 s.
+A page that cannot be read (wrong slug, not published) is an unknown check of its own, and its
+monitors keep their last state (marked *stale* in the search) so their confirmed problems do
+not vanish; only when no page answers is the instance unreachable. Uptime Kuma caches the
+heartbeats of a page for about a minute, so the status is polled every 60 s.
 
 **Page.** Create a status page (Status Pages → New Status Page) with the monitors that should
 appear in Scry; Scry sees nothing that is not on one of the configured pages.
@@ -568,8 +579,9 @@ password = "credman:scry/traefik"
 Lists the HTTP routers (`/api/http/routers`, page by page) as a catalogue of services, by name,
 host, service and provider. The web address of a router comes from its rule: every plain
 `Host(…)` with a literal host name counts (Traefik v2 allows several), `https://` when the router
-has TLS, else `http://`. Rules with only `HostRegexp`, wildcards, placeholders or a negated
-`!Host` give no address; such routers open the dashboard only. Enter opens the address; further
+has TLS, else `http://`. Rules with only `HostRegexp`, wildcards or placeholders, and every rule
+with a negation (`!Host(…)`, `!(Host(…) || …)`, `… && !PathPrefix(…)`), give no address; such
+routers open the dashboard only. Enter opens the address; further
 actions open the router in the dashboard (`/dashboard/#/http/routers/<name>`) and copy the
 address and the rule. Traefik's own routers (`@internal`) are left out, and a plain HTTP router
 for the same host as a TLS router (the usual redirect) is not listed twice. With
@@ -577,11 +589,20 @@ for the same host as a TLS router (the usual redirect) is not listed twice. With
 checked). TCP and UDP routers are not listed, and the port of an entry point is not added to
 the address. Nothing in Traefik is changed.
 
+**Routers and bookmarks.** The routers complement the bookmarks of `[[integrations.services]]`:
+a router whose address has the host of a bookmark is not listed, so an application is found
+once (as its bookmark, with its health check). Routers have no HTTP or TLS check of their own:
+Traefik reports only whether it could set a router up and whether the servers behind it pass
+their health checks. To check an application's reachability and certificate, add it as a
+service.
+
 The status has one check for the routers ("12 of 13 enabled"), one per router Traefik could not
 set up (`warning`: degraded, `disabled`: down, with Traefik's error, e.g. a missing middleware)
 and one per service whose health check fails (`/api/http/services`: some servers down is
 degraded, all down is down). Services report server health only when a health check is
-configured for them. Services that cannot be read are a check of their own.
+configured for them. Routers or services that cannot be read are a check of their own
+(`list/routers`, `list/services`) and keep what they held last time (routers marked *stale* in
+the search), so a confirmed problem does not vanish with one failed request.
 
 **Access.** The API must be enabled (`api: {}` in the static configuration) and reachable
 through a router to `api@internal`, best over HTTPS with a `basicAuth` middleware (create the
@@ -613,9 +634,12 @@ some (not archived, no mirror, no fork, Actions not switched off): the newest 20
 each workflow the newest run on the default branch that succeeded or failed counts (cancelled,
 skipped and running ones are passed over); one failed workflow makes the repository's check
 degraded ("ci failed (#42)", linked to the run where the server names it), otherwise it is ok.
-A repository without any run is left alone for an hour. An owner that does not exist and runs
-that cannot be read are unknown checks of their own; a token that may not read the runs is one
-check "Actions". Search results show what the last poll found ("workflow failed").
+A repository without any run is left alone for an hour. An owner that does not exist or cannot
+be read is an unknown check of its own; its repositories from the last answer stay (marked
+*stale* in the search) together with their checks. A repository whose runs cannot be read keeps
+its last check ("not readable now") and is unknown only when there is none or it is older than
+ten poll intervals; a token that may not read the runs is one check "Actions". Search results
+show what the last poll found ("workflow failed").
 
 **Token.** Create an access token (Settings → Applications → Generate New Token) with the scope
 **repository: Read** (older versions without scopes: any token of the user). The token sees
@@ -644,10 +668,13 @@ The status checks the runs on the default branch of the ten most recently pushed
 (not archived, no fork), the newest 20 each, one request after the other, judged as with Gitea.
 Requests are conditional (`If-None-Match` with the answer's `ETag`): an unchanged answer does
 not count against the rate limit, and the default poll interval is 5 minutes. When the rate
-limit is used up (`x-ratelimit-remaining: 0`, or a 403 or 429 that says so, GitHub's secondary
-limits included), Scry sends no request until it is renewed (`x-ratelimit-reset`,
-`Retry-After`, else one minute): the search shows the last list (marked *stale*), the status
-keeps the last checks and adds a degraded check "rate limit" that says when requests resume.
+limit is used up (`x-ratelimit-remaining: 0`, a 403 or 429 that says so, or a 403 whose message
+names a rate limit, as GitHub's secondary limit may come without headers), Scry sends no
+request until it is renewed (`x-ratelimit-reset`, `Retry-After`, else one minute): the search
+shows the last list (marked *stale*), the status keeps the last checks and adds a degraded
+check "rate limit" that says when requests resume. The answers kept for conditional requests
+are bounded (128, 4 MiB in all). Owners and runs that cannot be read once are handled as with
+Gitea.
 
 **Token.** Create a fine-grained personal access token (Settings → Developer settings →
 Personal access tokens → Fine-grained tokens) for the owner (your account or an organisation),

@@ -33,18 +33,6 @@ Its design rules:
 - **AI tools** are used only through their official command line programs with the user's own
   login; Scry never reads, copies or stores their credentials.
 
-## Homelab integrations
-
-- **Session credentials stay out of addresses.** Synology DSM is the one system Scry signs in to
-  with a password: account and password go in a `POST` body, the session id it returns is kept in
-  memory as a secret, sent only in `POST` bodies and removed from every error; when DSM ends the
-  session, Scry signs in again once. API keys and tokens of the other systems go in headers.
-- **Risky actions are marked as such.** Restarting an OPNsense service or a UniFi device,
-  opening a Home Assistant cover (a garage door) and unlocking a lock are dangerous and always
-  ask; `mode = "read-only"` hides every action that changes something.
-- **Health checks without credentials where possible.** The Vault seal state is read from
-  `sys/health`, which needs no token.
-
 ## Local sources
 
 - **Icons through the `scry-icon` protocol.** The web views load icons from
@@ -72,6 +60,18 @@ Its design rules:
 
 ## Homelab integrations
 
+- **Session credentials stay out of addresses.** Synology DSM is the one system Scry signs in to
+  with a password: account and password go in a `POST` body, the session id it returns is kept in
+  memory as a secret, sent only in `POST` bodies and removed from every error; when DSM ends the
+  session, Scry signs in again once. A password DSM rejects is not sent again on every search
+  and poll (a wait of one minute that doubles up to 30 minutes, or until the password changes),
+  so DSM's "Auto Block" does not lock the computer out; the same holds for a Home Assistant token
+  that is rejected (`ip_ban_enabled`). API keys and tokens of the other systems go in headers.
+- **Risky actions are marked as such.** Restarting an OPNsense service or a UniFi device,
+  opening a Home Assistant cover (a garage door) and unlocking a lock are dangerous and always
+  ask; `mode = "read-only"` hides every action that changes something.
+- **Health checks without credentials where possible.** The Vault seal state is read from
+  `sys/health`, which needs no token.
 - **Docker only through a read-only socket proxy.** Scry never talks to the Docker socket
   itself (access to it equals root on the host). The `docker` integration expects a socket proxy
   such as `tecnativa/docker-socket-proxy` that allows only reading containers (`CONTAINERS=1`,
@@ -83,9 +83,10 @@ Its design rules:
   with `applications, get`, an authentik user that may view applications and outposts, a Gitea
   token with `repository: Read`, a fine-grained GitHub token with Metadata and Actions: Read).
   Uptime Kuma is read only through public status pages, without any credential; authentik,
-  Uptime Kuma, Traefik, Gitea and GitHub offer no action that changes something. Rights for actions (Proxmox `VM.PowerMgmt`, Komodo Execute,
-  Kubernetes `patch`/`delete`, Argo CD `sync`) are added only where Scry should act. Kubernetes
-  never reads a kubeconfig, which often holds administrator certificates.
+  Uptime Kuma, Traefik, Gitea and GitHub offer no action that changes something. Rights for
+  actions (Proxmox `VM.PowerMgmt`, Komodo Execute, Kubernetes `patch`/`delete`, Argo CD `sync`)
+  are added only where Scry should act. Kubernetes never reads a kubeconfig, which often holds
+  administrator certificates.
 - **Read-only mode per instance.** `mode = "read-only"` on an entry hides every action that
   changes something and makes the engine refuse it, whatever the user interface sends. Actions
   that interrupt a system (shut down, restart, stop, deploying a running stack, scaling down,
@@ -94,7 +95,9 @@ Its design rules:
 - **Status data is foreign text.** Names, details and error messages of checks come from other
   machines. The integrations put them into titles, subtitles and tables, which are shown as
   plain text, never as HTML or Markdown. The links of checks are built from the configured
-  address of the instance (or `logs_url`), results of remote systems may only open http(s)
+  address of the instance (or `logs_url`), except the checks of failed workflows of Gitea and
+  GitHub, which link the run page the answer names (http(s) only, without user name and
+  password, see below); results of remote systems may only open http(s)
   addresses, and repository links from the answers (Komodo, Argo CD) are dropped unless they are
   http(s); Argo CD's lose any user name and password. The same holds for authentik's launch
   addresses, the addresses Uptime Kuma pages show, and the web, clone and run addresses of
