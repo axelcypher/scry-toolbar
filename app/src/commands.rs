@@ -52,6 +52,12 @@ pub fn ui_state_get(state: S<'_>) -> UiState {
     ui_state(&state)
 }
 
+/// The health of the homelab for the status line (also sent as `status-changed`).
+#[tauri::command]
+pub fn status_get(state: S<'_>) -> crate::status::StatusLine {
+    crate::status::line(&state.status.snapshot(), ui_state(&state).language == "de")
+}
+
 /// Starts a search; updates arrive as `search-update` events on the launcher window.
 #[tauri::command]
 pub fn search(app: AppHandle, state: S<'_>, query: String) {

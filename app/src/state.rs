@@ -55,6 +55,10 @@ pub struct AppState {
     pub windows_build: Option<u32>,
     /// Texts copied through Scry, for "recently copied".
     pub copies: Arc<scry_local::CopyLog>,
+    /// Polls the homelab systems.
+    pub status: Arc<scry_status::Hub>,
+    /// Integration instances that could not be set up: (provider id, reason).
+    pub integration_failures: RwLock<Vec<(String, String)>>,
     /// Local sources with a background index, kept across reloads.
     pub local_sources: Mutex<crate::sources::LocalSources>,
     /// Renders shell icons for the `scry-icon` protocol (absent if its thread did not start).

@@ -136,6 +136,19 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
         )),
         Arc::new(HelpProvider::new(state.providers.clone(), ui.language)),
     ];
+    let german = ui.language == "de";
+    let ctx = scry_integrations::Ctx {
+        secrets: state.secrets(),
+        german,
+    };
+    let built = scry_integrations::build(&config.integrations, &ctx, Some(state.status.clone()));
+    providers.extend(built.providers);
+    providers.push(Arc::new(scry_status::StatusProvider::new(
+        (*state.status).clone(),
+        german,
+    )));
+    state.status.set_sources(built.sources);
+    *state.integration_failures.write() = built.failed;
     providers.extend(crate::sources::local_providers(
         &state.local_sources,
         &state.copies,

@@ -145,6 +145,20 @@ export interface UiState {
   diagnostics: Diagnostic[];
 }
 
+export type Health = 'ok' | 'unknown' | 'degraded' | 'down';
+
+/** The homelab's health for the launcher's status line. */
+export interface StatusLine {
+  empty: boolean;
+  worst: Health | null;
+  ok: number;
+  degraded: number;
+  down: number;
+  unknown: number;
+  problems: { source: string; title: string; health: Health; detail: string | null }[];
+  text: string;
+}
+
 /** Why the launcher hotkey is not registered. */
 export interface HotkeyProblem {
   code: 'in-use' | 'invalid' | 'unavailable' | 'failed';

@@ -77,6 +77,13 @@ export const fields: Record<string, Entry> = {
   'ObsidianVault.path': { label: L('Ordner', 'Folder'), help: L('Ordner des Vaults.', 'Folder of the vault.') },
   'ObsidianVault.name': { label: L('Name', 'Name'), help: L('Name des Vaults in Obsidian; leer: der Ordnername.', 'Name of the vault in Obsidian; empty: the folder name.') },
 
+  'Integrations.proxmox': { label: L('Proxmox VE', 'Proxmox VE'), help: L('Cluster und Knoten: VMs, Container, Speicher.', 'Clusters and nodes: VMs, containers, storage.') },
+  'Integrations.pbs': { label: L('Proxmox Backup Server', 'Proxmox Backup Server'), help: L('Datastores und Backup-Gruppen.', 'Datastores and backup groups.') },
+  'Integrations.komodo': { label: L('Komodo', 'Komodo'), help: L('Server, Stacks, Deployments und Prozeduren.', 'Servers, stacks, deployments and procedures.') },
+  'Integrations.docker': { label: L('Docker', 'Docker'), help: L('Container über einen nur lesenden Socket-Proxy.', 'Containers through a read-only socket proxy.') },
+  'Integrations.glances': { label: L('Glances', 'Glances'), help: L('Auslastung von Hosts.', 'Load of hosts.') },
+  'Integrations.kubernetes': { label: L('Kubernetes', 'Kubernetes'), help: L('Knoten, Workloads, Pods und Ingresses.', 'Nodes, workloads, pods and ingresses.') },
+  'Integrations.argocd': { label: L('Argo CD', 'Argo CD'), help: L('Applications mit Sync- und Health-Status.', 'Applications with sync and health state.') },
   'Integrations.services': { label: L('Webanwendungen', 'Web applications'), help: L('Lesezeichen mit Erreichbarkeitsprüfung.', 'Bookmarks with a health check.') },
 
   'ServiceConfig.name': { label: L('Name', 'Name'), help: L('Eindeutig innerhalb der Liste (Buchstaben, Ziffern, - _ .).', 'Unique within the list (letters, digits, - _ .).') },
@@ -92,6 +99,49 @@ export const fields: Record<string, Entry> = {
   'ServiceConfig.timeout': { label: L('Zeitlimit', 'Timeout'), help: L('Für jede Anfrage; leer: Voreinstellung.', 'For every request; empty: default.') },
   'ServiceConfig.tls': { label: L('TLS', 'TLS'), help: L('Zertifikatsprüfung der Verbindung.', 'Certificate check of the connection.') },
   'ServiceConfig.health': { label: L('Erreichbarkeitsprüfung', 'Health check'), help: L('Welche Adresse und welche Antworten als „erreichbar“ gelten.', 'Which address and which answers count as "healthy".') },
+
+  // Fields every integration entry has (see `integration!` in scry-config); a type's own entry
+  // wins over these.
+  'Integration.name': { label: L('Name', 'Name'), help: L('Eindeutig innerhalb des Typs (Buchstaben, Ziffern, - _ .); erscheint in den Ergebnissen.', 'Unique within the type (letters, digits, - _ .); shown in results.') },
+  'Integration.enabled': { label: L('Aktiv', 'Enabled'), help: L('Ausgeschaltet bleibt der Eintrag erhalten, wird aber nicht verwendet.', 'Switched off, the entry is kept but not used.') },
+  'Integration.url': { label: L('Adresse', 'Address'), help: L('Adresse des Systems, z. B. https://pve.example.internal:8006.', 'Address of the system, e.g. https://pve.example.internal:8006.') },
+  'Integration.keyword': { label: L('Keyword', 'Keyword'), help: L('Ersetzt das Keyword des Typs für diese Instanz.', 'Replaces the type\'s keyword for this instance.') },
+  'Integration.mode': { label: L('Modus', 'Mode'), help: L('„Nur lesen“ blendet alle ändernden Aktionen aus und verweigert sie.', '"Read-only" hides and refuses every action that changes something.') },
+  'Integration.poll_interval': { label: L('Prüfintervall', 'Check interval'), help: L('Wie oft der Status abgefragt wird; leer: Voreinstellung des Typs.', 'How often the status is checked; empty: the type\'s default.') },
+  'Integration.timeout': { label: L('Zeitlimit', 'Timeout'), help: L('Für jede Anfrage; leer: Voreinstellung des Typs.', 'For every request; empty: the type\'s default.') },
+  'Integration.tls': { label: L('TLS', 'TLS'), help: L('Zertifikatsprüfung: eigene Zertifizierungsstelle oder Fingerabdruck für selbstsignierte Zertifikate.', 'Certificate check: an own CA or a fingerprint for self-signed certificates.') },
+
+  'ProxmoxConfig.url': { label: L('Adresse', 'Address'), help: L('Weboberfläche, z. B. https://pve.example.internal:8006.', 'Web interface, e.g. https://pve.example.internal:8006.') },
+  'ProxmoxConfig.token_id': { label: L('Token-ID', 'Token ID'), help: L('„benutzer@realm!token“, angelegt unter Rechenzentrum → Berechtigungen → API-Token.', '"user@realm!token", created under Datacenter → Permissions → API Tokens.') },
+  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens, z. B. im Credential Manager unter scry/proxmox.', 'The token\'s secret, e.g. in the Credential Manager as scry/proxmox.') },
+  'ProxmoxConfig.include_templates': { label: L('Vorlagen zeigen', 'Show templates'), help: L('Auch VM- und Container-Vorlagen auflisten.', 'Also list VM and container templates.') },
+
+  'PbsConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://pbs.example.internal:8007.', 'e.g. https://pbs.example.internal:8007.') },
+  'PbsConfig.token_id': { label: L('Token-ID', 'Token ID'), help: L('„benutzer@realm!token“ (Konfiguration → Zugriffskontrolle → API-Token).', '"user@realm!token" (Configuration → Access Control → API Token).') },
+  'PbsConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens.', 'The token\'s secret.') },
+  'PbsConfig.datastores': { label: L('Datastores', 'Datastores'), help: L('Nur diese zeigen; leer: alle.', 'Show only these; empty: all.') },
+  'PbsConfig.max_backup_age': { label: L('Backup überfällig nach', 'Backup overdue after'), help: L('Ist das letzte Backup einer Gruppe älter, meldet der Status es.', 'If the newest backup of a group is older, the status reports it.') },
+
+  'KomodoConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://komodo.example.internal.', 'e.g. https://komodo.example.internal.') },
+  'KomodoConfig.api_key': { label: L('API-Schlüssel', 'API key'), help: L('Unter Einstellungen → API-Schlüssel in Komodo anlegen.', 'Create it under Settings → API keys in Komodo.') },
+  'KomodoConfig.api_secret': { label: L('API-Secret', 'API secret'), help: L('Das Secret zum Schlüssel.', 'The secret belonging to the key.') },
+
+  'DockerConfig.url': { label: L('Adresse', 'Address'), help: L('Der nur lesende Socket-Proxy, z. B. http://docker-01.example.internal:2375.', 'The read-only socket proxy, e.g. http://docker-01.example.internal:2375.') },
+  'DockerConfig.logs_url': { label: L('Log-Adresse', 'Logs address'), help: L('Seite mit den Logs eines Containers, mit {name} oder {id}, z. B. eine Dozzle-Adresse.', 'Page with a container\'s logs, with {name} or {id}, e.g. a Dozzle address.') },
+
+  'GlancesConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. http://nas.example.internal:61208.', 'e.g. http://nas.example.internal:61208.') },
+  'GlancesConfig.username': { label: L('Benutzer', 'User name'), help: L('Nur wenn Glances mit Passwort läuft.', 'Only if Glances runs with a password.') },
+  'GlancesConfig.password': { label: L('Passwort', 'Password'), help: L('Nur wenn Glances mit Passwort läuft.', 'Only if Glances runs with a password.') },
+  'GlancesConfig.cpu_warn': { label: L('CPU-Schwelle (%)', 'CPU threshold (%)'), help: L('Ab dieser Last meldet der Status „beeinträchtigt“.', 'From this load the status reports "degraded".') },
+  'GlancesConfig.memory_warn': { label: L('Speicher-Schwelle (%)', 'Memory threshold (%)'), help: L('Ab dieser Belegung des Arbeitsspeichers.', 'From this use of memory.') },
+  'GlancesConfig.disk_warn': { label: L('Platten-Schwelle (%)', 'Disk threshold (%)'), help: L('Ab dieser Belegung eines Dateisystems.', 'From this use of a file system.') },
+
+  'KubernetesConfig.url': { label: L('API-Server', 'API server'), help: L('z. B. https://k3s.example.internal:6443.', 'e.g. https://k3s.example.internal:6443.') },
+  'KubernetesConfig.token': { label: L('Token', 'Token'), help: L('Bearer-Token eines Service-Accounts (Rechte siehe Doku).', 'Bearer token of a service account (permissions: see the docs).') },
+  'KubernetesConfig.namespaces': { label: L('Namespaces', 'Namespaces'), help: L('Nur diese zeigen; leer: alle.', 'Show only these; empty: all.') },
+
+  'ArgoCdConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://argocd.example.internal.', 'e.g. https://argocd.example.internal.') },
+  'ArgoCdConfig.token': { label: L('Token', 'Token'), help: L('API-Token eines Accounts mit apiKey-Berechtigung.', 'API token of an account with the apiKey capability.') },
 
   'Tls.ca_file': { label: L('CA-Datei', 'CA file'), help: L('PEM-Datei mit einer zusätzlichen Zertifizierungsstelle (z. B. der eigenen); der Windows-Zertifikatsspeicher gilt immer.', 'PEM file with an additional CA (e.g. your own); the Windows certificate store always applies.') },
   'Tls.fingerprint_sha256': { label: L('Zertifikat-Fingerabdruck', 'Certificate fingerprint'), help: L('Genau diesem Zertifikat vertrauen (auch selbstsigniert).', 'Trust exactly this certificate (also self-signed).') },
@@ -129,12 +179,17 @@ const options: Record<string, Text> = {
   'AccessMode.read-only': L('Nur lesen', 'Read-only'),
 };
 
+/** The entry of a field: its type's own, else the common one of integration entries. */
+function entry(type: string, key: string): Entry | undefined {
+  return fields[`${type}.${key}`] ?? (type.endsWith('Config') ? fields[`Integration.${key}`] : undefined);
+}
+
 export function fieldLabel(type: string, key: string, lang: Lang): string {
-  return fields[`${type}.${key}`]?.label[lang] ?? key.replaceAll('_', ' ');
+  return entry(type, key)?.label[lang] ?? key.replaceAll('_', ' ');
 }
 
 export function fieldHelp(type: string, key: string, lang: Lang, fallback?: string): string | undefined {
-  const own = fields[`${type}.${key}`]?.help?.[lang];
+  const own = entry(type, key)?.help?.[lang];
   if (own) return own;
   // Schema descriptions are English: never mixed into the German interface.
   return lang === 'en' ? fallback : undefined;

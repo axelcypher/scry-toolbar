@@ -3,6 +3,7 @@
 
 const COMMANDS: &[&str] = &[
     "ui_state_get",
+    "status_get",
     "search",
     "execute",
     "forget",
