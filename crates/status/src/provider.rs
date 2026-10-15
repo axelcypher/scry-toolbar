@@ -9,6 +9,9 @@ use scry_core::{
 use crate::hub::Hub;
 use crate::model::{CheckStatus, Health, SourceStatus};
 
+/// The search text that lists every check (`! *`).
+const ALL: &str = "*";
+
 /// Searches the state of the status hub.
 pub struct StatusProvider {
     hub: Hub,
@@ -38,6 +41,11 @@ impl StatusProvider {
     }
 
     fn check_item(&self, source: &SourceStatus, c: &CheckStatus, order: f32) -> Item {
+        // The texts and links come from the systems; only web addresses are opened.
+        let web = |u: &str| {
+            let lower = u.to_ascii_lowercase();
+            lower.starts_with("https://") || lower.starts_with("http://")
+        };
         let de = self.german;
         let subtitle = match &c.detail {
             Some(d) => format!("{} · {d}", source.name),
@@ -49,7 +57,7 @@ impl StatusProvider {
             .badge(health_badge(c.health, de))
             .keyword(source.name.clone())
             .relevance(order);
-        if let Some(url) = &c.url {
+        if let Some(url) = c.url.as_ref().filter(|u| web(u)) {
             item = item.action(Action::new(
                 "open",
                 if de { "Öffnen" } else { "Open" },
@@ -75,6 +83,19 @@ impl StatusProvider {
             if de { "Text kopieren" } else { "Copy text" },
             text,
         ))
+    }
+
+    fn waiting_item(&self, source: &SourceStatus) -> Item {
+        let de = self.german;
+        Item::new(format!("{}/waiting", source.id), source.name.clone())
+            .subtitle(if de {
+                "Noch keine Antwort"
+            } else {
+                "No answer yet"
+            })
+            .icon(Icon::Builtin("activity".to_owned()))
+            .badge(health_badge(Health::Unknown, de))
+            .relevance(0.6)
     }
 
     fn source_error_item(&self, source: &SourceStatus, error: &str) -> Item {
@@ -103,11 +124,12 @@ impl Provider for StatusProvider {
             .unaudited()
     }
 
-    /// `!` alone lists what needs attention (or a single "all fine"), `!text` searches every
-    /// check.
+    /// `!` alone lists what needs attention (or a single "all fine"), `! *` every check, worst
+    /// first, and `!text` searches every check.
     async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
         let snap = self.hub.snapshot();
         let de = self.german;
+        let all = query.text.trim() == ALL;
         let only_problems = query.is_empty();
         let mut out = Vec::new();
         for source in &snap.sources {
@@ -115,19 +137,24 @@ impl Provider for StatusProvider {
                 out.push(self.source_error_item(source, e));
                 continue;
             }
+            if source.last_success.is_none() {
+                out.push(self.waiting_item(source));
+                continue;
+            }
             for c in &source.checks {
                 if only_problems && c.health < Health::Degraded {
                     continue;
                 }
-                // Problems first, then by the search engine's matching.
+                // Problems first (in `!` and `! *`); with search text the engine matches and
+                // ranks the titles.
                 let order = match c.health {
                     Health::Down => 0.95,
                     Health::Degraded => 0.9,
-                    _ => 0.5,
+                    Health::Unknown => 0.6,
+                    Health::Ok => 0.5,
                 };
                 let mut item = self.check_item(source, c, order);
-                if !only_problems {
-                    // With search text the engine matches titles; problems still rank higher.
+                if !only_problems && !all {
                     item.relevance = None;
                 }
                 out.push(item);
@@ -160,7 +187,7 @@ impl Provider for StatusProvider {
                         if de { "Alle zeigen" } else { "Show all" },
                         Risk::Safe,
                         ActionKind::SetQuery {
-                            text: "! ".to_owned(),
+                            text: format!("! {ALL}"),
                         },
                     )),
             );
@@ -245,8 +272,37 @@ mod tests {
         assert_eq!(items[0].title, "Everything is fine");
         assert_eq!(
             items[0].actions[0].kind,
-            ActionKind::SetQuery { text: "! ".into() }
+            ActionKind::SetQuery { text: "! *".into() }
         );
+        // `! *` lists every check, problems first, without filtering by text.
+        let items = p.search(&q("*")).await.unwrap();
+        let titles: Vec<_> = items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, ["web", "pve1"]);
+        assert!(items.iter().all(|i| i.relevance.is_some()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_system_that_has_not_answered_is_no_all_fine_and_links_must_be_web() {
+        let hub = Hub::new(tokio::runtime::Handle::current());
+        hub.set_sources(vec![Arc::new(Fixed(Err(ProviderError::failed("slow"))))]);
+        let items = StatusProvider::new(hub, false)
+            .search(&q(""))
+            .await
+            .unwrap();
+        assert_eq!(items[0].title, "Proxmox");
+        assert_eq!(items[0].subtitle.as_deref(), Some("No answer yet"));
+        let hub = hub_with(
+            Ok(vec![
+                Check::new("a", "a", Health::Down).url("file:///C:/Windows"),
+            ]),
+            1,
+        )
+        .await;
+        let items = StatusProvider::new(hub, false)
+            .search(&q(""))
+            .await
+            .unwrap();
+        assert!(items[0].find_action("open").is_none(), "no local targets");
     }
 
     #[tokio::test(start_paused = true)]

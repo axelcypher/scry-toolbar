@@ -376,7 +376,13 @@
       aria-label={t('status.show')}
     >
       <span class="dot" aria-hidden="true"></span>
-      <span>{problems === 0 ? t('status.fine') : t('status.problems', { count: problems })}</span>
+      <span>
+        {problems > 0
+          ? t('status.problems', { count: problems })
+          : status.unknown > 0
+            ? t('status.unknown', { count: status.unknown })
+            : t('status.fine')}
+      </span>
       {#if problems > 0 && status.problems[0]}
         <span class="first">{status.problems[0].title}{status.problems[0].detail ? ` – ${status.problems[0].detail}` : ''}</span>
       {/if}

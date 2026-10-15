@@ -17,8 +17,10 @@ use crate::model::{
 
 /// Shortest interval a source may ask for.
 pub const MIN_INTERVAL: Duration = Duration::from_secs(10);
-/// Longest time one poll may take.
-const POLL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest time one poll may take, unless the source says otherwise
+/// ([`StatusSource::poll_timeout`]): a safety net above the timeouts and retries of the
+/// sources' own requests (up to 120 s, three tries).
+pub const POLL_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 /// Consecutive bad observations before a change to worse (or a failure) is reported. A change
 /// to better is reported at once.
 const CONFIRM: u32 = 2;
@@ -35,9 +37,12 @@ fn unix(t: SystemTime) -> u64 {
 struct Tracked {
     check: Check,
     since: SystemTime,
-    /// A different health seen in a row, not confirmed yet.
+    /// A worse health seen in a row, not confirmed yet: the better of the bad states seen
+    /// during the streak, and how many polls the streak is long.
     pending: Option<(Health, u32)>,
     history: VecDeque<Transition>,
+    /// A check that appeared with a problem and is not confirmed yet: not shown.
+    hidden: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +69,10 @@ impl SourceState {
 
     /// Merges the result of a successful poll.
     fn observe(&mut self, observed: Vec<Check>, now: SystemTime) {
+        // On the first answer everything counts as it is; after that a check the system did not
+        // report before was ok then (many systems report a container or pod only while it has a
+        // problem), so a new bad check needs confirming like any other change to worse.
+        let first = self.last_success.is_none();
         self.failures = 0;
         self.error = None;
         self.last_success = Some(now);
@@ -75,49 +84,72 @@ impl SourceState {
                 .position(|t| t.check.id == check.id)
                 .map(|i| self.checks.swap_remove(i))
             else {
-                // A new check counts as it is.
-                next.push(Tracked {
-                    check,
-                    since: now,
-                    pending: None,
-                    history: VecDeque::new(),
-                });
+                let bad = check.health >= Health::Degraded;
+                if first || !bad {
+                    next.push(Tracked {
+                        check,
+                        since: now,
+                        pending: None,
+                        history: VecDeque::new(),
+                        hidden: false,
+                    });
+                } else {
+                    let seen = check.health;
+                    next.push(Tracked {
+                        check: Check {
+                            health: Health::Ok,
+                            ..check
+                        },
+                        since: now,
+                        pending: Some((seen, 1)),
+                        history: VecDeque::new(),
+                        hidden: true,
+                    });
+                }
                 continue;
             };
             let confirmed = t.check.health;
             let seen = check.health;
-            let accept = if seen == confirmed {
+            let accepted = if seen == confirmed {
                 t.pending = None;
-                false
+                t.hidden = false;
+                None
             } else if seen < confirmed {
                 // Better: at once.
-                true
+                Some(seen)
             } else {
-                let count = match t.pending {
-                    Some((h, n)) if h == seen => n + 1,
-                    _ => 1,
+                // Worse: counted over the whole streak, even if the bad state changes on the
+                // way (0/2 and 1/2 ready); confirmed is the better of the bad states seen.
+                let (least, count) = match t.pending {
+                    Some((h, n)) => (h.min(seen), n + 1),
+                    None => (seen, 1),
                 };
-                t.pending = Some((seen, count));
-                count >= CONFIRM
+                t.pending = Some((least, count));
+                (count >= CONFIRM).then_some(least)
             };
-            if accept {
-                t.history.push_front(Transition {
-                    at: unix(now),
-                    from: confirmed,
-                    to: seen,
-                });
-                t.history.truncate(HISTORY);
-                t.since = now;
-                t.pending = None;
-                t.check = check;
-            } else {
-                // Same health (or not confirmed yet): keep the confirmed health, take the rest.
-                let health = t.check.health;
-                t.check = Check { health, ..check };
+            match accepted {
+                Some(health) => {
+                    t.history.push_front(Transition {
+                        at: unix(now),
+                        from: confirmed,
+                        to: health,
+                    });
+                    t.history.truncate(HISTORY);
+                    t.since = now;
+                    t.pending = None;
+                    t.hidden = false;
+                    t.check = Check { health, ..check };
+                }
+                // Same health: the rest (detail, title, link) is taken at once.
+                None if t.pending.is_none() => t.check = check,
+                // A change to worse that is not confirmed yet: what is shown stays as it was,
+                // detail included, so the state and its explanation fit together.
+                None => {}
             }
             next.push(t);
         }
-        // Checks the system no longer reports are gone (a deleted VM).
+        // Checks the system no longer reports are gone (a deleted VM, a container that came
+        // back).
         self.checks = next;
     }
 
@@ -131,15 +163,20 @@ impl SourceState {
     fn status(&self, id: &str) -> SourceStatus {
         let health = if self.error.is_some() {
             Health::Down
+        } else if self.last_success.is_none() {
+            // Nothing is known yet (no answer, or a first failure that is not confirmed).
+            Health::Unknown
         } else {
             self.checks
                 .iter()
+                .filter(|t| !t.hidden)
                 .map(|t| t.check.health)
                 .fold(Health::Ok, Health::worst)
         };
         let mut checks: Vec<CheckStatus> = self
             .checks
             .iter()
+            .filter(|t| !t.hidden)
             .map(|t| CheckStatus {
                 id: t.check.id.clone(),
                 title: t.check.title.clone(),
@@ -280,14 +317,23 @@ impl Hub {
 
     /// Asks every source to poll now (when the launcher opens), unless it just did.
     pub fn refresh(&self) {
+        // Never both locks at once here: `set_sources` takes `running`, then `states`; taking
+        // them the other way round could leave both waiting for each other.
+        let targets: Vec<(String, Arc<Notify>)> = self
+            .inner
+            .running
+            .lock()
+            .iter()
+            .map(|r| (r.id.clone(), r.poll_now.clone()))
+            .collect();
         let states = self.inner.states.read();
-        for r in self.inner.running.lock().iter() {
+        for (id, poll_now) in targets {
             let recent = states
-                .get(&r.id)
+                .get(&id)
                 .and_then(|s| s.last_poll)
                 .is_some_and(|t| t.elapsed() < REFRESH_GAP);
             if !recent {
-                r.poll_now.notify_one();
+                poll_now.notify_one();
             }
         }
     }
@@ -316,6 +362,7 @@ async fn poll_loop(
 ) {
     let id = source.id();
     let interval = source.interval().max(MIN_INTERVAL);
+    let limit = source.poll_timeout();
     let mut round = 0u64;
     loop {
         tokio::select! {
@@ -326,7 +373,7 @@ async fn poll_loop(
         round += 1;
         let result = tokio::select! {
             () = cancel.cancelled() => return,
-            r = tokio::time::timeout(POLL_TIMEOUT, source.poll()) => r,
+            r = tokio::time::timeout(limit, source.poll()) => r,
         };
         if cancel.is_cancelled() {
             return;
@@ -344,7 +391,7 @@ async fn poll_loop(
                     tracing::debug!(%id, error = %e, "status poll failed");
                     state.fail(e.message);
                 }
-                Err(_) => state.fail(format!("no answer within {}s", POLL_TIMEOUT.as_secs())),
+                Err(_) => state.fail(format!("no answer within {}s", limit.as_secs())),
             }
         }
         inner.publish();
@@ -554,16 +601,106 @@ mod tests {
             vec![
                 Check::new("b", "b", Health::Ok).detail("fine"),
                 Check::new("c", "c", Health::Down),
+                Check::new("d", "d", Health::Unknown),
             ],
             now,
         );
         let st = s.status("x");
         let ids: Vec<_> = st.checks.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["c", "b"], "worst first");
+        assert_eq!(ids, ["d", "b"], "a new problem waits for its confirmation");
         assert_eq!(
             st.checks[1].detail.as_deref(),
             Some("fine"),
             "details update at once"
         );
+        s.observe(
+            vec![
+                Check::new("b", "b", Health::Ok),
+                Check::new("c", "c", Health::Down),
+            ],
+            now,
+        );
+        let st = s.status("x");
+        let ids: Vec<_> = st.checks.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["c", "b"], "confirmed on the second poll, worst first");
+        assert_eq!(
+            (st.checks[0].history[0].from, st.checks[0].history[0].to),
+            (Health::Ok, Health::Down)
+        );
+    }
+
+    #[test]
+    fn first_answers_count_as_they_are_and_streaks_of_bad_states_confirm() {
+        let mut s = SourceState::new("x".into());
+        let now = SystemTime::now();
+        assert_eq!(s.status("x").health, Health::Unknown, "no answer yet");
+        s.observe(vec![Check::new("a", "a", Health::Down)], now);
+        assert_eq!(
+            s.status("x").health,
+            Health::Down,
+            "the first answer as it is"
+        );
+        let mut s = SourceState::new("x".into());
+        s.observe(vec![Check::new("w", "w", Health::Ok).detail("2/2")], now);
+        s.observe(
+            vec![Check::new("w", "w", Health::Degraded).detail("1/2")],
+            now,
+        );
+        let st = s.status("x");
+        assert_eq!(st.checks[0].health, Health::Ok);
+        assert_eq!(
+            st.checks[0].detail.as_deref(),
+            Some("2/2"),
+            "the shown detail fits the shown state"
+        );
+        s.observe(vec![Check::new("w", "w", Health::Down).detail("0/2")], now);
+        let st = s.status("x");
+        assert_eq!(
+            st.checks[0].health,
+            Health::Degraded,
+            "the better of the bad states"
+        );
+        assert_eq!(st.checks[0].detail.as_deref(), Some("0/2"));
+    }
+
+    #[test]
+    fn refresh_and_set_sources_never_wait_for_each_other() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let hub = Hub::new(rt.handle().clone());
+        let source = Script::new("px", vec![node(Health::Ok)]);
+        hub.set_sources(vec![source.clone()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let opener = {
+            let hub = hub.clone();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for _ in 0..50_000 {
+                    hub.refresh();
+                }
+                let _ = tx.send(());
+            })
+        };
+        let reloader = {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                for _ in 0..5_000 {
+                    hub.set_sources(vec![source.clone()]);
+                }
+                let _ = tx.send(());
+            })
+        };
+        for _ in 0..2 {
+            assert!(
+                rx.recv_timeout(Duration::from_secs(60)).is_ok(),
+                "refresh and set_sources wait for each other"
+            );
+        }
+        opener.join().unwrap();
+        reloader.join().unwrap();
+        hub.stop();
     }
 }
