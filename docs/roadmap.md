@@ -31,8 +31,8 @@ Taken from the owner's homelab documentation. Concrete hosts live only in the us
 | UniFi Network | Integration API (local), API key | devices, clients | restart device, open | device state, offline APs |
 | Synology DSM | Web API, account + password | shares, volumes | open File Station / Storage Manager | volume and disk health |
 | HashiCorp Vault | `sys/health` (no token) | the server | open UI | sealed / standby / ok |
-| Authentik | REST, token | applications, outposts | open | outpost health |
-| Uptime Kuma | status page JSON, metrics | monitors | open | monitor state |
-| Traefik | REST (`/api/http/routers`) | routers → service catalogue | open | router errors |
-| Gitea / GitHub | REST, token | repositories, workflows | open, copy clone URL | failed workflow runs |
+| authentik | REST v3, token | applications, outposts | open launch URL or admin | outpost health (not connected, outdated) |
+| Uptime Kuma | public status page JSON (no login) | monitors of the configured pages | open page or address | monitor state |
+| Traefik | REST (`/api/http/routers`, `/services`) | routers → service catalogue (plain `Host` rules) | open, open dashboard | router errors, failing servers |
+| Gitea / GitHub | REST, token (GitHub: ETag, rate limit) | repositories | open (repository, Actions, issues, PRs), copy clone URL | failed default-branch workflow runs |
 | Service catalogue | HTTP(S) health checks | every bookmarked app | open, copy URL | reachability, TLS expiry |

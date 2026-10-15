@@ -12,10 +12,21 @@
   site; restart a device; device status), Synology DSM (shares and volumes; volume and drive
   health; a session that is renewed when DSM ends it, never in an address) and the seal state of
   HashiCorp Vault servers (`sys/health`, no token).
+- `scry-integrations`: authentik (applications with their launch address, outposts; outpost
+  health: not connected, outdated), Uptime Kuma through public status pages (monitors; one
+  check per monitor: down, pending, maintenance, up), Traefik (HTTP routers as a service
+  catalogue with addresses from plain `Host` rules only; router errors, services with failing
+  servers), Gitea/Forgejo and GitHub (repositories of owners or of the token; open Actions,
+  issues, pull requests, copy clone URLs; failed workflow runs on the default branch). GitHub
+  asks conditionally (`ETag`) and sends nothing while its rate limit is used up; its keyword
+  is `ghub`, `gh` stays the web search.
 - `scry-integrations`: HTTP basic authentication in one place (`common::basic_auth`); read-only
-  entries of the new types checked through the engine (`tests/read_only.rs`).
-- App: the five types on the settings page "Integrations", with German and English labels and
-  help texts (labels for the further phase 5 types as well).
+  entries of all ten types checked through the engine (`tests/read_only.rs`).
+- `scry-net`: a 403 with a used-up quota is a rate limit; `RateLimited` says how long to wait,
+  and such answers are not retried at once. `Http::read_body`/`decode` read an answer after its
+  headers.
+- App: the ten types on the settings page "Integrations", with German and English labels and
+  help texts; a new GitHub entry starts without an address.
 - Docs: a section per system in `docs/integrations.md` (rights of the account or token, how to
   create it) and the keys in `docs/configuration.md`.
 

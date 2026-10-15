@@ -369,8 +369,56 @@ The seal state of a HashiCorp Vault server (no token needed). Keyword `vault`; t
 |---|---|---|
 | `url` | required | Address, e.g. `https://vault.example.internal:8200`. |
 
-Further types (authentik, Uptime Kuma, Traefik, Gitea, GitHub) follow; see the
-[roadmap](roadmap.md).
+### `authentik`
+
+An authentik instance. Keyword `auth`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://auth.example.internal`. |
+| `token` | required | Secret reference of an API token of a user who may view applications and outposts. |
+
+### `uptime_kuma`
+
+An Uptime Kuma instance, read through its public status pages (no credentials). Keyword `kuma`;
+polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://status.example.internal`. |
+| `status_pages` | required | Slugs of the status pages (the last part of `/status/<slug>`); at least one; lower-case letters, digits, `_` and `-`. |
+
+### `traefik`
+
+A Traefik instance through its API. Keyword `traefik`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the API and dashboard, e.g. `https://traefik.example.internal`. |
+| `username` | | User name, if the API is behind basic authentication. |
+| `password` | | Secret reference of the password; only together with `username`. |
+| `entry_points` | `[]` | Entry points whose routers are listed, e.g. `websecure`; all when empty. Empty names are ignored (warning). |
+
+### `gitea`
+
+A Gitea or Forgejo server. Keyword `git`; polled every 120 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://git.example.internal`. |
+| `token` | required | Secret reference of an access token with the scope `repository: Read`. |
+| `owners` | `[]` | Users or organisations whose repositories are listed; all the token sees when empty. Empty names are ignored (warning). |
+
+### `github`
+
+GitHub or a GitHub Enterprise Server. Keyword `ghub` (`gh` is the GitHub web search); polled
+every 300 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | github.com | API address of a GitHub Enterprise Server, e.g. `https://ghe.example.internal/api/v3`. |
+| `token` | required | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`). |
+| `owners` | `[]` | Users or organisations whose repositories are listed; all the token may access when empty. Empty names are ignored (warning). |
 
 ## Secrets
 

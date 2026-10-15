@@ -80,7 +80,10 @@ Its design rules:
 - **Minimal rights per system.** Every system gets its own account or token with the least
   rights it needs; [Homelab integrations](docs/integrations.md) lists them (Proxmox `PVEAuditor`,
   PBS `Audit`, Komodo Read, a Kubernetes `ClusterRole` with `get`/`list`, an Argo CD account
-  with `applications, get`). Rights for actions (Proxmox `VM.PowerMgmt`, Komodo Execute,
+  with `applications, get`, an authentik user that may view applications and outposts, a Gitea
+  token with `repository: Read`, a fine-grained GitHub token with Metadata and Actions: Read).
+  Uptime Kuma is read only through public status pages, without any credential; authentik,
+  Uptime Kuma, Traefik, Gitea and GitHub offer no action that changes something. Rights for actions (Proxmox `VM.PowerMgmt`, Komodo Execute,
   Kubernetes `patch`/`delete`, Argo CD `sync`) are added only where Scry should act. Kubernetes
   never reads a kubeconfig, which often holds administrator certificates.
 - **Read-only mode per instance.** `mode = "read-only"` on an entry hides every action that
@@ -93,7 +96,11 @@ Its design rules:
   plain text, never as HTML or Markdown. The links of checks are built from the configured
   address of the instance (or `logs_url`), results of remote systems may only open http(s)
   addresses, and repository links from the answers (Komodo, Argo CD) are dropped unless they are
-  http(s); Argo CD's lose any user name and password. Error messages pass through the redaction
+  http(s); Argo CD's lose any user name and password. The same holds for authentik's launch
+  addresses, the addresses Uptime Kuma pages show, and the web, clone and run addresses of
+  Gitea and GitHub (SSH clone addresses are only copied, and only when they look like one).
+  Traefik addresses are built from literal host names of `Host` rules only, never from
+  regular expressions. Error messages pass through the redaction
   of the HTTP client, so a system that echoes a token (or a proxy in front of it) does not leak
   it; the bare secret of every token is registered besides the header that carries it.
 - **Connection checks** in the settings window ask only saved entries, with the same client and

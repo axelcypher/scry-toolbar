@@ -24,6 +24,11 @@ or a pinned fingerprint for self-signed certificates, see [TLS](configuration.md
 | `unifi` | `unifi` | devices, clients | open, copy IP or MAC, restart a device | adopted devices |
 | `synology` | `nas` | shares, volumes | open in File Station or Storage Manager, open DSM, copy network path | volumes, drives |
 | `vault` | `vault` | the server | open, copy address | seal state |
+| `authentik` | `auth` | applications, outposts | open the launch address or the admin interface, copy address or name | outpost health |
+| `uptime_kuma` | `kuma` | monitors of public status pages | open the status page or the address, copy | one check per monitor |
+| `traefik` | `traefik` | HTTP routers as a service catalogue | open the address or the dashboard, copy address or rule | router errors, failing servers |
+| `gitea` | `git` | repositories | open repository, Actions, issues, pull requests; copy clone URL | failed workflow runs |
+| `github` | `ghub` | repositories | open repository, Actions, issues, pull requests; copy clone URL | failed workflow runs, rate limit |
 
 Results of these systems come from other machines: they can only open web addresses (no
 programs, no local files, no file icons), and actions that change something follow
@@ -440,3 +445,171 @@ degraded, active and every kind of standby ok.
 
 This is independent of `[vault]`, Scry's own secret store; list the same server here to see
 when it is sealed.
+
+## authentik (`authentik`)
+
+```toml
+[[integrations.authentik]]
+name = "sso"
+url = "https://auth.example.internal"
+token = "credman:scry/authentik"
+```
+
+Finds the applications (by name, slug, group and publisher; with their launch address, group
+and description) and the outposts (by name, type and the providers they serve). An application
+opens its launch address (only an http(s) one; authentik marks applications without one as
+`blank://blank`) or the application in the admin interface (`/if/admin/`), and copies the
+address; an outpost opens the outpost list or copies its name. Nothing in authentik is changed.
+The applications are asked for with `superuser_full_list=true`: an administrator's token sees
+all of them, any other token those its user may open.
+
+The status has one check per outpost that serves at least one provider, from the outpost's
+health (`/api/v3/outposts/instances/<uuid>/health/`, one entry per running instance): no
+instance connected is down, an instance with another version than the server (outdated) is
+degraded, otherwise ok. Outposts without providers serve nothing and are left out; at most 25
+outposts are asked per poll. Search results of outposts show what the last poll found. A list
+that cannot be read (for example the outposts without permission) is a check of its own; the
+rest stays searchable.
+
+**Token.** Create a user for Scry (Directory → Users; a service account works too) and give it,
+through a role (Directory → Roles), the permissions to view applications and outposts
+(`authentik_core.view_application`, `authentik_outposts.view_outpost`); then create a token for
+it (Directory → Tokens and App passwords → Create, intent **API**). A token of an administrator
+works as well, but may change everything.
+
+## Uptime Kuma (`uptime_kuma`)
+
+```toml
+[[integrations.uptime_kuma]]
+name = "kuma"
+url = "https://status.example.internal"
+status_pages = ["homelab", "public"]   # slugs: the last part of /status/<slug>
+```
+
+Scry reads the public status pages exactly as their web page does (`/api/status-page/<slug>`
+for the monitors, `/api/status-page/heartbeat/<slug>` for the latest heartbeats and the
+24-hour uptime). No account or API key is needed and none is used: only what the page shows
+publicly is read. Finds the monitors of the pages (by name, group, type and tags; a monitor on
+several pages once), with state, uptime and response time. Enter opens the status page; when
+the page shows a monitor's address ("Show Clickable Link" in the page's settings; http(s) only),
+it can be opened and copied too. Nothing is changed.
+
+The status has one check per monitor, from its newest heartbeat:
+
+| Heartbeat | Check |
+|---|---|
+| up | ok |
+| maintenance (a planned maintenance window) | ok |
+| pending (failed, retried before it counts as down) | degraded |
+| down | down |
+| none yet | unknown |
+
+A page that cannot be read (wrong slug, not published) is an unknown check of its own; only
+when no page answers is the instance unreachable. Uptime Kuma caches the heartbeats of a page
+for about a minute, so the status is polled every 60 s.
+
+**Page.** Create a status page (Status Pages → New Status Page) with the monitors that should
+appear in Scry; Scry sees nothing that is not on one of the configured pages.
+
+## Traefik (`traefik`)
+
+```toml
+[[integrations.traefik]]
+name = "edge"
+url = "https://traefik.example.internal"   # where the API and the dashboard are served
+entry_points = ["websecure"]               # all when empty
+username = "scry"                          # only if the API is behind basic authentication
+password = "credman:scry/traefik"
+```
+
+Lists the HTTP routers (`/api/http/routers`, page by page) as a catalogue of services, by name,
+host, service and provider. The web address of a router comes from its rule: every plain
+`Host(…)` with a literal host name counts (Traefik v2 allows several), `https://` when the router
+has TLS, else `http://`. Rules with only `HostRegexp`, wildcards, placeholders or a negated
+`!Host` give no address; such routers open the dashboard only. Enter opens the address; further
+actions open the router in the dashboard (`/dashboard/#/http/routers/<name>`) and copy the
+address and the rule. Traefik's own routers (`@internal`) are left out, and a plain HTTP router
+for the same host as a TLS router (the usual redirect) is not listed twice. With
+`entry_points` only routers of those entry points are listed (and only their services are
+checked). TCP and UDP routers are not listed, and the port of an entry point is not added to
+the address. Nothing in Traefik is changed.
+
+The status has one check for the routers ("12 of 13 enabled"), one per router Traefik could not
+set up (`warning`: degraded, `disabled`: down, with Traefik's error, e.g. a missing middleware)
+and one per service whose health check fails (`/api/http/services`: some servers down is
+degraded, all down is down). Services report server health only when a health check is
+configured for them. Services that cannot be read are a check of their own.
+
+**Access.** The API must be enabled (`api: {}` in the static configuration) and reachable
+through a router to `api@internal`, best over HTTPS with a `basicAuth` middleware (create the
+entry with `htpasswd -nB scry`). `api.insecure: true` (port 8080 without any authentication)
+works too, but only in a trusted network. The API only reads.
+
+## Gitea and Forgejo (`gitea`)
+
+```toml
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:scry/gitea"
+owners = ["homelab", "tobias"]   # users or organisations; all the token sees when empty
+```
+
+Finds the repositories (by name, owner, description, topics and language), with description,
+language, stars and badges for private, archived, forks and mirrors. Without `owners` they are
+those the token sees (`/api/v1/repos/search`); with them, each owner's (as a user, else as an
+organisation). Enter opens the repository; further actions open its Actions, issues and pull
+requests (where enabled) and copy the clone address over HTTPS or SSH and the name. Addresses
+are taken from the server's answer only when they are http(s) (SSH clone addresses only when
+they look like one), without user name and password. Nothing on the server is changed. At most
+1000 repositories (20 pages of 50) per list.
+
+The status checks the workflow runs of the ten most recently changed repositories that may have
+some (not archived, no mirror, no fork, Actions not switched off): the newest 20 runs of each
+(`/actions/runs` on Gitea 1.24+ and Forgejo, else `/actions/tasks` on Gitea 1.22 and 1.23). For
+each workflow the newest run on the default branch that succeeded or failed counts (cancelled,
+skipped and running ones are passed over); one failed workflow makes the repository's check
+degraded ("ci failed (#42)", linked to the run where the server names it), otherwise it is ok.
+A repository without any run is left alone for an hour. An owner that does not exist and runs
+that cannot be read are unknown checks of their own; a token that may not read the runs is one
+check "Actions". Search results show what the last poll found ("workflow failed").
+
+**Token.** Create an access token (Settings → Applications → Generate New Token) with the scope
+**repository: Read** (older versions without scopes: any token of the user). The token sees
+what its user sees; a dedicated user with read access to the relevant organisations is the
+safest choice.
+
+## GitHub (`github`)
+
+```toml
+[[integrations.github]]
+name = "github"
+token = "credman:scry/github"
+owners = ["example-org"]   # all the token may access when empty
+# url = "https://ghe.example.internal/api/v3"   # GitHub Enterprise Server only
+```
+
+The keyword is **`ghub`**: `gh` is the built-in GitHub web search (`[web]`). To use `gh` here,
+set `keyword = "gh"` on the entry and rename or remove that engine (otherwise both answer).
+Finds the repositories like Gitea above. Without `owners` they are all the token may access
+(`/user/repos`: own, collaborations, organisations); with them, each organisation's
+(`/orgs/<owner>/repos`, private ones included when the token may read them), the token's own
+account (`/user/repos?affiliation=owner`, with its private repositories) or another user's
+public ones (`/users/<owner>/repos`). At most 1000 per list (10 pages of 100).
+
+The status checks the runs on the default branch of the ten most recently pushed repositories
+(not archived, no fork), the newest 20 each, one request after the other, judged as with Gitea.
+Requests are conditional (`If-None-Match` with the answer's `ETag`): an unchanged answer does
+not count against the rate limit, and the default poll interval is 5 minutes. When the rate
+limit is used up (`x-ratelimit-remaining: 0`, or a 403 or 429 that says so, GitHub's secondary
+limits included), Scry sends no request until it is renewed (`x-ratelimit-reset`,
+`Retry-After`, else one minute): the search shows the last list (marked *stale*), the status
+keeps the last checks and adds a degraded check "rate limit" that says when requests resume.
+
+**Token.** Create a fine-grained personal access token (Settings → Developer settings →
+Personal access tokens → Fine-grained tokens) for the owner (your account or an organisation),
+with access to the repositories Scry should list and the repository permissions **Metadata:
+Read** and **Actions: Read**; nothing else is needed. A classic token needs `repo` for private
+repositories (`public_repo` for public ones only). Without **Actions: Read** the status reports
+one check "Actions" instead of the runs. For GitHub Enterprise Server set `url` to its API
+address (`https://<host>/api/v3`).
