@@ -2,8 +2,8 @@
 //
 // Übernommen aus `review-tests/phase-4-attempt-1.rs` (Bericht: docs/reviews/phase-4-attempt-1.md).
 // Die früheren `befund_`-Tests zu P4-M2, P4-N3 und P4-N5 bestehen seit der Nacharbeit und tragen
-// das Präfix nicht mehr. Die Tests zum Status-Hub (P4-H1, P4-M1, P4-N1, P4-N2, P4-N4) fehlen hier
-// noch; sie kommen dazu, sobald der Hub nachgearbeitet ist.
+// das Präfix nicht mehr. Die Tests zum Status-Hub (P4-H1, P4-M1, P4-N1, P4-N2, P4-N4) stehen am Ende
+// der Datei, ebenfalls ohne das Präfix.
 //
 // Kein Test spricht mit einem echten System: alle Server sind wiremock-Instanzen auf 127.0.0.1.
 
@@ -22,7 +22,7 @@ use scry_core::{
 };
 use scry_integrations::Ctx;
 use scry_secrets::{CredentialStore, MemoryStore, SecretString, Secrets};
-use scry_status::{Check, Health, Hub, StatusSource};
+use scry_status::{Check, Health, Hub, StatusProvider, StatusSource};
 use tokio::runtime::Handle;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -44,6 +44,16 @@ impl Script {
             id,
             interval: Duration::from_secs(10),
             results: Mutex::new(results.into()),
+            last: Mutex::new(None),
+            polls: AtomicU32::new(0),
+        })
+    }
+
+    fn slow(id: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            interval: Duration::from_secs(3600),
+            results: Mutex::new(VecDeque::new()),
             last: Mutex::new(None),
             polls: AtomicU32::new(0),
         })
@@ -472,4 +482,162 @@ async fn komodo_errors_never_echo_key_or_secret() {
     let e = ko.poll().await.unwrap_err();
     assert!(!e.message.contains("K-review-0001"), "{}", e.message);
     assert!(!e.message.contains("S-review-0002"), "{}", e.message);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Status-Hub (P4-H1, M1, N1, N2, N4), nach der Behebung im Hub übernommen
+// ---------------------------------------------------------------------------------------------
+
+/// P4-H1: `Hub::refresh` (Launcher öffnet) nimmt erst `states` (lesen), dann `running`;
+/// `Hub::set_sources` (Neuladen der Konfiguration) erst `running`, dann `states` (schreiben).
+/// Laufen beide gleichzeitig, warten sie für immer aufeinander.
+#[test]
+fn refresh_and_reload_at_the_same_time_do_not_deadlock() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let hub = Hub::new(rt.handle().clone());
+    let source = Script::slow("px");
+    hub.set_sources(vec![source.clone()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let opener = {
+        let hub = hub.clone();
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for _ in 0..200_000 {
+                hub.refresh();
+            }
+            let _ = tx.send("refresh");
+        })
+    };
+    let reloader = {
+        let hub = hub.clone();
+        let source = source.clone();
+        std::thread::spawn(move || {
+            for _ in 0..20_000 {
+                hub.set_sources(vec![source.clone()]);
+            }
+            let _ = tx.send("reload");
+        })
+    };
+    let mut done = Vec::new();
+    for _ in 0..2 {
+        match rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(who) => done.push(who),
+            Err(_) => {
+                // Die hängenden Threads blockieren auch die Laufzeit; nicht aufräumen.
+                std::mem::forget(rt);
+                std::mem::forget(opener);
+                std::mem::forget(reloader);
+                panic!("Verklemmung: nach 60 s fertig nur {done:?}");
+            }
+        }
+    }
+    opener.join().unwrap();
+    reloader.join().unwrap();
+    hub.stop();
+}
+
+/// P4-M1: Eine Prüfung, die erst erscheint, wenn etwas schiefgeht (Container „restarting“,
+/// Pod mit Problem, HA-Fehler, überfällige Backup-Gruppe), wird ohne Bestätigung gemeldet.
+/// Laut `docs/integrations.md` zählt eine Verschlechterung erst nach zwei Abfragen.
+#[tokio::test(start_paused = true)]
+async fn a_check_that_appears_bad_is_confirmed_like_any_other() {
+    let ok = || Check::new("containers", "Container", Health::Ok);
+    let s = Script::new(
+        "docker.d1",
+        vec![
+            Ok(vec![ok()]),
+            Ok(vec![
+                ok(),
+                Check::new("container/web", "web", Health::Down).detail("Restarting (1)"),
+            ]),
+            Ok(vec![ok()]),
+        ],
+    );
+    let hub = Hub::new(Handle::current());
+    hub.set_sources(vec![s.clone()]);
+    assert_eq!(settle(&hub, &s, 1).await.summary.problems(), 0);
+    let snap = settle(&hub, &s, 2).await;
+    assert_eq!(
+        snap.summary.problems(),
+        0,
+        "ein einzelner Neustart ist noch keine Störung: {:?}",
+        snap.sources[0].checks
+    );
+}
+
+/// P4-N1: Wechselt eine Prüfung zwischen „beeinträchtigt“ und „gestört“, wird nie etwas
+/// bestätigt, obwohl sie seit vier Abfragen schlecht ist.
+#[tokio::test(start_paused = true)]
+async fn alternating_bad_states_are_reported() {
+    let node = |h| Ok(vec![Check::new("deploy/apps/web", "apps/web", h)]);
+    let s = Script::new(
+        "kubernetes.k3s",
+        vec![
+            node(Health::Ok),
+            node(Health::Degraded),
+            node(Health::Down),
+            node(Health::Degraded),
+            node(Health::Down),
+        ],
+    );
+    let hub = Hub::new(Handle::current());
+    hub.set_sources(vec![s.clone()]);
+    let snap = settle(&hub, &s, 5).await;
+    assert_ne!(
+        snap.sources[0].checks[0].health,
+        Health::Ok,
+        "vier schlechte Abfragen in Folge"
+    );
+}
+
+/// P4-N2: Vor der ersten Antwort (und nach einer einzelnen, noch nicht bestätigten
+/// Zeitüberschreitung) gilt eine Quelle als „ok“; der Status meldet „Alles in Ordnung“.
+#[tokio::test(start_paused = true)]
+async fn a_source_without_any_answer_is_not_ok() {
+    let s = Script::new(
+        "proxmox.lab",
+        vec![Err(ProviderError::failed("no answer within 10s"))],
+    );
+    let hub = Hub::new(Handle::current());
+    hub.set_sources(vec![s.clone()]);
+    let snap = settle(&hub, &s, 1).await;
+    let items = StatusProvider::new(hub.clone(), true)
+        .search(&q("!", ""))
+        .await
+        .unwrap();
+    assert_ne!(
+        items[0].title, "Alles in Ordnung",
+        "über das System ist nichts bekannt"
+    );
+    assert_ne!(snap.sources[0].health, Health::Ok);
+}
+
+/// P4-M4: „Alle zeigen“ im Ergebnis „Alles in Ordnung“ setzt die Eingabe auf „! “. Die Engine
+/// schneidet den Text ab, die Anfrage ist wieder leer, und es erscheint dasselbe Ergebnis.
+#[tokio::test(start_paused = true)]
+async fn show_all_lists_every_check() {
+    let s = Script::new(
+        "proxmox.lab",
+        vec![Ok(vec![Check::new("node/pve1", "pve1", Health::Ok)])],
+    );
+    let hub = Hub::new(Handle::current());
+    hub.set_sources(vec![s.clone()]);
+    settle(&hub, &s, 1).await;
+    let provider = StatusProvider::new(hub.clone(), false);
+    let first = provider.search(&q("!", "")).await.unwrap();
+    let ActionKind::SetQuery { text } = &first[0].actions[0].kind else {
+        panic!("keine SetQuery-Aktion: {:?}", first[0].actions);
+    };
+    // Die Anfrage so, wie die Engine sie aus der neuen Eingabe bildet.
+    let (keyword, rest) = scry_core::query::split_keyword(text, ["!"]).unwrap();
+    let mut query = Query::new(rest, 2);
+    query.raw = text.clone();
+    query.keyword = Some(keyword);
+    let all = provider.search(&query).await.unwrap();
+    let titles: Vec<&str> = all.iter().map(|i| i.title.as_str()).collect();
+    assert!(titles.contains(&"pve1"), "{titles:?}");
 }
