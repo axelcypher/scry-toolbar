@@ -73,6 +73,10 @@ pub fn reload_from_disk(app: &AppHandle, state: &Arc<AppState>, source: Source) 
         return Outcome::Rejected;
     }
     tracing::info!(?source, "configuration applied");
+    if source == Source::Command {
+        // Asked for explicitly: look for new vaults and programs as well.
+        state.local_sources.lock().forget();
+    }
     let count = loaded.diagnostics.len();
     apply(app, state, loaded);
     Outcome::Applied(count)

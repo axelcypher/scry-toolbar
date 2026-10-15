@@ -3,7 +3,8 @@
 //!
 //! Sources with a background index (Obsidian notes, the application list) are expensive to
 //! start, so they are kept across reloads and only rebuilt when their own settings or the
-//! language change; a theme change does not re-index a vault.
+//! language change; a theme change does not re-index a vault. Reloading on request (`>reload`,
+//! the tray) rebuilds them as well: new vaults and programs are found then.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -39,6 +40,11 @@ impl<K: PartialEq, V: Clone> Cached<K, V> {
             }
         }
     }
+
+    /// Forgets the value: the next [`Cached::get`] builds it again.
+    pub fn clear(&mut self) {
+        self.slot = None;
+    }
 }
 
 impl<K: PartialEq, V: Clone> Default for Cached<K, V> {
@@ -54,6 +60,15 @@ pub struct LocalSources {
     apps: Cached<(scry_config::Apps, bool), Arc<AppsProvider>>,
     /// The connection to Everything (its reply thread) outlives reloads.
     everything: Option<Arc<EverythingIndex>>,
+}
+
+impl LocalSources {
+    /// Drops the indexes, so the next reload reads vaults and programs again (the connection to
+    /// Everything stays).
+    pub fn forget(&mut self) {
+        self.obsidian.clear();
+        self.apps.clear();
+    }
 }
 
 impl std::fmt::Debug for LocalSources {
@@ -133,5 +148,13 @@ mod tests {
         });
         assert_eq!(*fresh, "c");
         assert_eq!(built, 2);
+        // Forgotten values are built again, even for the same key.
+        c.clear();
+        let again = c.get(2, || {
+            built += 1;
+            Arc::new("d".into())
+        });
+        assert_eq!(*again, "d");
+        assert_eq!(built, 3);
     }
 }

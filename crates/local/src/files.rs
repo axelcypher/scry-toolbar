@@ -199,11 +199,23 @@ fn decode_text(bytes: &[u8], cut: bool) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// Whether `path` is on a network share (UNC or a mapped network drive).
+fn on_network(path: &str) -> bool {
+    #[cfg(windows)]
+    {
+        scry_win::icons::is_network_path(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(r"\\")
+    }
+}
+
 /// The beginning of a small local text file; `None` for other files or when it cannot be read.
 fn text_preview(hit: &FileHit) -> Option<String> {
     let path = hit.path.to_string_lossy();
     // Network paths can block for many seconds when the server is away.
-    if hit.folder || path.starts_with(r"\\") || !is_text_file(&path) {
+    if hit.folder || on_network(&path) || !is_text_file(&path) {
         return None;
     }
     let size = match hit.size {
@@ -494,8 +506,10 @@ impl Provider for FilesProvider {
         .map_err(|e| ProviderError::failed(format!("the file search stopped: {e}")))?;
         let de = self.german;
         // With Everything's own syntax (`ext:pdf report`, `*.log`) the text is no pattern the
-        // engine could match file names against: Everything's choice and order stand.
-        let syntax = uses_everything_syntax(text);
+        // engine could match file names against: Everything's choice and order stand. In the
+        // global search only with a search function (`ext:`, `path:`): there `2*3` or `10:30`
+        // are calculations and times, and file names must match the text to show up.
+        let syntax = uses_everything_syntax(text) && (scoped || uses_everything_function(text));
         match found {
             Ok(hits) => Ok(hits
                 .into_iter()
@@ -539,6 +553,18 @@ pub fn uses_everything_syntax(text: &str) -> bool {
         || text.split_whitespace().any(|w| w.starts_with('!'))
 }
 
+/// Whether the search text uses one of Everything's search functions: a word of letters before a
+/// colon (`ext:pdf`, `!path:temp`, `size:>1mb`; a drive like `c:` counts as well).
+pub fn uses_everything_function(text: &str) -> bool {
+    text.split_whitespace().any(|w| {
+        w.trim_start_matches(['!', '<', '('])
+            .split_once(':')
+            .is_some_and(|(name, _)| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic())
+            })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +586,12 @@ mod tests {
         }
         for t in ["report", "annual report 2024", "c++ notes", "don't"] {
             assert!(!uses_everything_syntax(t), "{t}");
+        }
+        for t in ["ext:pdf report", "!path:temp x", "size:>1mb", r"c:\users"] {
+            assert!(uses_everything_function(t), "{t}");
+        }
+        for t in ["2*3", "10:30", "*.log", "a | b", "\"phrase\""] {
+            assert!(!uses_everything_function(t), "{t}");
         }
     }
 

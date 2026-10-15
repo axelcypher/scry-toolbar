@@ -11,6 +11,12 @@ use crate::apps::{App, AppCatalog, ShellEntry, Shortcut, merge};
 pub struct WinApps;
 
 impl AppCatalog for WinApps {
+    fn folders(&self, extra_folders: &[PathBuf]) -> Vec<PathBuf> {
+        let mut folders = start_menu_folders();
+        folders.extend(extra_folders.iter().cloned());
+        folders
+    }
+
     fn load(&self, extra_folders: &[PathBuf]) -> Vec<App> {
         let mut folders = start_menu_folders();
         folders.extend(extra_folders.iter().filter(|f| f.is_dir()).cloned());

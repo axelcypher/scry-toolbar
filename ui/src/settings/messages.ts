@@ -50,6 +50,7 @@ export const diagnosticTexts: Record<string, string> = {
   'entry-timeout-range': 'Muss zwischen 1 s und 120 s liegen; es gilt die Voreinstellung des Typs',
   'invalid-fingerprint': 'Kein gültiger SHA-256-Fingerabdruck (64 Hexadezimalziffern, Doppelpunkte erlaubt)',
   'ca-file-missing': '{file} existiert nicht; vertraut wird nur dem Zertifikatspeicher von Windows',
+  'vault-path-relative': '{path} ist kein vollständiger Pfad (wie C:\\Notizen oder \\\\server\\freigabe\\Notizen); der Vault wird nicht gefunden',
   'tls-insecure':
     'Die Zertifikatsprüfung ist aus: Jeder auf dem Netzweg kann die Zugangsdaten mitlesen; besser fingerprint_sha256 verwenden',
   'health-path-slash': 'health.path „{path}“ sollte mit „/“ beginnen',

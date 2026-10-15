@@ -310,8 +310,11 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
         keep.push(crate::local::WebEngine { keyword, ..e });
     }
     config.web.engines = keep;
+    // Only the form of the path is checked: looking at the folder can take about 20 seconds for a
+    // share that is offline, and loading runs at start-up. The indexer checks the folder in the
+    // background, tries it again later and tells in the search when it cannot be reached.
     for (i, vault) in config.obsidian.vaults.iter().enumerate() {
-        if !vault.path.is_dir() {
+        if !vault.path.is_absolute() {
             ctx.push(
                 Severity::Warning,
                 &[
@@ -320,10 +323,14 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
                     Seg::Index(i),
                     Seg::Key("path"),
                 ],
-                format!(
-                    "{} is not a folder; the vault is ignored",
-                    vault.path.display()
-                ),
+                Text::coded(
+                    "vault-path-relative",
+                    format!(
+                        "{} is not a full path (like C:\\Notes or \\\\server\\share\\Notes); the vault is not found",
+                        vault.path.display()
+                    ),
+                )
+                .arg("path", vault.path.display()),
             );
         }
     }
@@ -770,20 +777,16 @@ mod tests {
     }
 
     #[test]
-    fn missing_vault_folders_are_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let text = format!(
-            "[[obsidian.vaults]]\npath = '{}'\n[[obsidian.vaults]]\npath = 'C:/does/not/exist'\nname = \"Gone\"\n",
-            dir.path().display()
-        );
-        let l = load_str(&text);
-        assert_eq!(
-            l.config.obsidian.vaults.len(),
-            2,
-            "kept; the provider skips it"
-        );
+    fn vault_paths_are_checked_without_touching_the_disk() {
+        // A missing folder is no mistake of the file (a share may be offline); the indexer looks
+        // for it in the background. A relative path is.
+        let text = "[[obsidian.vaults]]\npath = 'C:/does/not/exist'\nname = \"Gone\"\n\
+                    [[obsidian.vaults]]\npath = '\\\\192.0.2.1\\vault'\n\
+                    [[obsidian.vaults]]\npath = 'Notes'\n";
+        let l = load_str(text);
+        assert_eq!(l.config.obsidian.vaults.len(), 3, "kept");
         assert_eq!(l.diagnostics.len(), 1, "{:#?}", l.diagnostics);
-        assert_eq!(l.diagnostics[0].path, "obsidian.vaults[1].path");
+        assert_eq!(l.diagnostics[0].path, "obsidian.vaults[2].path");
         assert_eq!(l.diagnostics[0].severity, Severity::Warning);
     }
 

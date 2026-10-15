@@ -1,14 +1,18 @@
 //! Installed applications: Start menu shortcuts and the entries of the Apps folder (Store apps,
 //! File Explorer, Control Panel).
 //!
-//! The list is read in the background when the provider starts and again when it is older than
-//! [`REFRESH_AFTER`]; searches always use the list at hand, so typing never waits for the disk.
+//! The list is read in the background when the provider starts, again shortly after something
+//! changed in the Start menu folders (a program was installed or removed), and when it is older
+//! than [`REFRESH_AFTER`]; searches always use the list at hand, so typing never waits for the
+//! disk.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use notify::{RecursiveMode, Watcher};
 use parking_lot::{Mutex, RwLock};
 use scry_config::Apps;
 use scry_core::{
@@ -17,9 +21,17 @@ use scry_core::{
 
 /// A list older than this is read again (in the background) on the next search.
 pub const REFRESH_AFTER: Duration = Duration::from_secs(10 * 60);
+/// Pause after the last change in a Start menu folder before the list is read again (installers
+/// create several shortcuts one after the other).
+const SETTLE: Duration = Duration::from_secs(2);
+/// How often the folder watcher looks whether its provider is still in use.
+const TICK: Duration = Duration::from_secs(2);
 
-/// Names that are never offered (uninstallers, read-me files of installers).
-const DEFAULT_EXCLUDE: &[&str] = &["uninstall", "deinstall", "uninst", "readme", "liesmich"];
+/// Words that make a name the uninstaller of another program when the name starts or ends with
+/// them ("Uninstall Foo", "Foo deinstallieren"); uninstaller tools ("Revo Uninstaller") stay.
+const UNINSTALL_WORDS: &[&str] = &["uninstall", "deinstall", "deinstallieren"];
+/// Read-me files that installers put into the Start menu.
+const README_WORDS: &[&str] = &["readme", "read me", "liesmich", "lies mich"];
 /// Shortcut targets that are documents, not programs.
 const DOCUMENT_TARGETS: &[&str] = &[
     "txt", "rtf", "pdf", "chm", "htm", "html", "md", "log", "ini",
@@ -59,6 +71,11 @@ pub struct App {
 /// Reads the installed applications (blocking; the app passes the Windows implementation).
 pub trait AppCatalog: Send + Sync {
     fn load(&self, extra_folders: &[PathBuf]) -> Vec<App>;
+
+    /// Folders whose changes mean the list is out of date (the Start menu and `extra_folders`).
+    fn folders(&self, extra_folders: &[PathBuf]) -> Vec<PathBuf> {
+        extra_folders.to_vec()
+    }
 }
 
 fn extension(p: &Path) -> String {
@@ -68,9 +85,32 @@ fn extension(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn excluded(name: &str, exclude: &[String]) -> bool {
-    let lower = name.to_lowercase();
-    DEFAULT_EXCLUDE.iter().any(|x| lower.contains(x))
+/// Uninstallers of other programs and read-me files, which are never offered.
+fn built_in_excluded(app: &App) -> bool {
+    let name = app.name.to_lowercase();
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let edge = |w: &&str| words.first() == Some(w) || words.last() == Some(w);
+    if UNINSTALL_WORDS.iter().any(edge) || README_WORDS.iter().any(|w| name.contains(w)) {
+        return true;
+    }
+    // Uninstallers by their file name: `unins000.exe` (Inno Setup), `uninst.exe` and
+    // `uninstall.exe` (NSIS and others).
+    app.program
+        .as_deref()
+        .and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .is_some_and(|stem| {
+            stem == "uninst"
+                || stem == "uninstall"
+                || stem
+                    .strip_prefix("unins")
+                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        })
+}
+
+fn excluded(app: &App, exclude: &[String]) -> bool {
+    let lower = app.name.to_lowercase();
+    built_in_excluded(app)
         || exclude
             .iter()
             .any(|x| !x.trim().is_empty() && lower.contains(&x.trim().to_lowercase()))
@@ -124,40 +164,132 @@ struct State {
     loaded_at: Option<Instant>,
 }
 
+/// What the provider shares with its background threads.
+struct Shared {
+    catalog: Arc<dyn AppCatalog>,
+    state: RwLock<State>,
+    /// A reading pass is running.
+    loading: AtomicBool,
+    /// Serialises starting refreshes.
+    refresh: Mutex<()>,
+    extra: Vec<PathBuf>,
+}
+
+impl Shared {
+    fn refresh_in_background(self: &Arc<Self>) {
+        let _one_at_a_time = self.refresh.lock();
+        if self.loading.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shared = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("scry-apps".to_owned())
+            .spawn(move || {
+                let started = Instant::now();
+                let apps = shared.catalog.load(&shared.extra);
+                tracing::info!(
+                    apps = apps.len(),
+                    ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    "applications read"
+                );
+                *shared.state.write() = State {
+                    apps: Arc::new(apps),
+                    loaded_at: Some(Instant::now()),
+                };
+                shared.loading.store(false, Ordering::SeqCst);
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "cannot read the applications");
+            self.loading.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Reads the list again shortly after something changed in `folders`; ends when the provider is
+/// dropped.
+fn watch_folders(shared: Weak<Shared>, folders: Vec<PathBuf>) {
+    let (tx, rx) = mpsc::channel::<()>();
+    let mut watchers = Vec::new();
+    for folder in &folders {
+        let tx = tx.clone();
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(e) = res
+                && !matches!(e.kind, notify::EventKind::Access(_))
+            {
+                let _ = tx.send(());
+            }
+        })
+        .and_then(|mut w| w.watch(folder, RecursiveMode::Recursive).map(|()| w));
+        match watcher {
+            Ok(w) => watchers.push(w),
+            Err(e) => {
+                tracing::debug!(folder = %folder.display(), error = %e, "cannot watch the folder for new programs");
+            }
+        }
+    }
+    drop(tx);
+    if watchers.is_empty() {
+        return;
+    }
+    loop {
+        match rx.recv_timeout(TICK) {
+            Ok(()) => {
+                while rx.recv_timeout(SETTLE).is_ok() {}
+                match shared.upgrade() {
+                    Some(s) => s.refresh_in_background(),
+                    None => return,
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if shared.strong_count() > 0 => {}
+            Err(_) => return,
+        }
+    }
+}
+
 /// Searches the installed applications.
 pub struct AppsProvider {
-    catalog: Arc<dyn AppCatalog>,
-    state: Arc<RwLock<State>>,
-    loading: Arc<AtomicBool>,
-    extra: Vec<PathBuf>,
+    shared: Arc<Shared>,
     exclude: Vec<String>,
     german: bool,
-    /// Serialises refreshes started by searches.
-    refresh: Mutex<()>,
 }
 
 impl std::fmt::Debug for AppsProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppsProvider")
-            .field("apps", &self.state.read().apps.len())
+            .field("apps", &self.shared.state.read().apps.len())
             .finish_non_exhaustive()
     }
 }
 
 impl AppsProvider {
-    /// Starts reading the applications in the background.
+    /// Starts reading the applications in the background and follows changes of the Start menu.
     pub fn start(catalog: Arc<dyn AppCatalog>, settings: &Apps, german: bool) -> Arc<Self> {
-        let p = Arc::new(Self {
-            catalog,
-            state: Arc::new(RwLock::new(State::default())),
-            loading: Arc::new(AtomicBool::new(false)),
-            extra: settings.extra_folders.clone(),
+        let p = Arc::new(Self::new(catalog, State::default(), settings, german));
+        p.shared.refresh_in_background();
+        let folders = p.shared.catalog.folders(&settings.extra_folders);
+        let shared = Arc::downgrade(&p.shared);
+        // Setting up the watchers touches the folders (an extra folder may be on a share).
+        let spawned = std::thread::Builder::new()
+            .name("scry-apps-watch".to_owned())
+            .spawn(move || watch_folders(shared, folders));
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "cannot watch the Start menu; new programs appear later");
+        }
+        p
+    }
+
+    fn new(catalog: Arc<dyn AppCatalog>, state: State, settings: &Apps, german: bool) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                catalog,
+                state: RwLock::new(state),
+                loading: AtomicBool::new(false),
+                refresh: Mutex::new(()),
+                extra: settings.extra_folders.clone(),
+            }),
             exclude: settings.exclude.clone(),
             german,
-            refresh: Mutex::new(()),
-        });
-        p.refresh_in_background();
-        p
+        }
     }
 
     /// For tests: a provider over a fixed list.
@@ -168,49 +300,11 @@ impl AppsProvider {
                 self.0.clone()
             }
         }
-        Self {
-            catalog: Arc::new(Fixed(apps.clone())),
-            state: Arc::new(RwLock::new(State {
-                apps: Arc::new(apps),
-                loaded_at: Some(Instant::now()),
-            })),
-            loading: Arc::new(AtomicBool::new(false)),
-            extra: settings.extra_folders.clone(),
-            exclude: settings.exclude.clone(),
-            german,
-            refresh: Mutex::new(()),
-        }
-    }
-
-    fn refresh_in_background(&self) {
-        let _one_at_a_time = self.refresh.lock();
-        if self.loading.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let catalog = self.catalog.clone();
-        let state = self.state.clone();
-        let loading = self.loading.clone();
-        let extra = self.extra.clone();
-        let spawned = std::thread::Builder::new()
-            .name("scry-apps".to_owned())
-            .spawn(move || {
-                let started = Instant::now();
-                let apps = catalog.load(&extra);
-                tracing::info!(
-                    apps = apps.len(),
-                    ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                    "applications read"
-                );
-                *state.write() = State {
-                    apps: Arc::new(apps),
-                    loaded_at: Some(Instant::now()),
-                };
-                loading.store(false, Ordering::SeqCst);
-            });
-        if let Err(e) = spawned {
-            tracing::error!(error = %e, "cannot read the applications");
-            self.loading.store(false, Ordering::SeqCst);
-        }
+        let state = State {
+            apps: Arc::new(apps.clone()),
+            loaded_at: Some(Instant::now()),
+        };
+        Self::new(Arc::new(Fixed(apps)), state, settings, german)
     }
 
     fn item(&self, app: &App) -> Item {
@@ -306,21 +400,21 @@ impl Provider for AppsProvider {
 
     async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
         let (apps, stale) = {
-            let s = self.state.read();
+            let s = self.shared.state.read();
             (
                 s.apps.clone(),
                 s.loaded_at.is_none_or(|t| t.elapsed() > REFRESH_AFTER),
             )
         };
-        if stale && !self.loading.load(Ordering::SeqCst) {
-            self.refresh_in_background();
+        if stale && !self.shared.loading.load(Ordering::SeqCst) {
+            self.shared.refresh_in_background();
         }
         if query.is_empty() && query.keyword.is_none() {
             return Ok(Vec::new());
         }
         Ok(apps
             .iter()
-            .filter(|a| !excluded(&a.name, &self.exclude))
+            .filter(|a| !excluded(a, &self.exclude))
             .map(|a| self.item(a))
             .collect())
     }
@@ -486,6 +580,65 @@ mod tests {
         assert_eq!(p.info().name, "Applications");
     }
 
+    #[test]
+    fn only_uninstallers_of_other_programs_are_left_out() {
+        let app = |name: &str, program: Option<&str>| App {
+            name: name.into(),
+            target: String::new(),
+            file: None,
+            program: program.map(PathBuf::from),
+            packaged: false,
+        };
+        for hidden in [
+            app("Uninstall Foo", None),
+            app("Foo Uninstall", None),
+            app("Foo deinstallieren", None),
+            app("Foo", Some(r"C:\Foo\unins000.exe")),
+            app("Foo entfernen", Some(r"C:\Foo\Uninstall.exe")),
+            app("Foo Readme", None),
+            app("Lies mich", None),
+        ] {
+            assert!(excluded(&hidden, &[]), "{}", hidden.name);
+        }
+        for shown in [
+            app("Revo Uninstaller Pro", Some(r"C:\Revo\RevoUninPro.exe")),
+            app("Geek Uninstaller", Some(r"C:\Tools\geek.exe")),
+            app("Foo", Some(r"C:\Foo\unins.exe")),
+        ] {
+            assert!(!excluded(&shown, &[]), "{}", shown.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_in_the_start_menu_reads_the_list_again() {
+        use std::sync::atomic::AtomicUsize;
+        struct Watched(AtomicUsize, PathBuf);
+        impl AppCatalog for Watched {
+            fn load(&self, _: &[PathBuf]) -> Vec<App> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Vec::new()
+            }
+            fn folders(&self, _: &[PathBuf]) -> Vec<PathBuf> {
+                vec![self.1.clone()]
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Arc::new(Watched(AtomicUsize::new(0), dir.path().to_path_buf()));
+        let _p = AppsProvider::start(catalog.clone(), &Apps::default(), true);
+        let wait_for = |n: usize| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while catalog.0.load(Ordering::SeqCst) < n && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            catalog.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(wait_for(1), 1);
+        // The watcher needs a moment to start.
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(dir.path().join("New program.lnk"), b"").unwrap();
+        assert_eq!(wait_for(2), 2, "read again after the change");
+    }
+
     #[tokio::test]
     async fn reads_in_the_background_and_refreshes_when_stale() {
         use std::sync::atomic::AtomicUsize;
@@ -511,7 +664,8 @@ mod tests {
             "fresh lists are not read again"
         );
         // An old list is read again on the next search.
-        p.state.write().loaded_at = Some(Instant::now().checked_sub(REFRESH_AFTER * 2).unwrap());
+        p.shared.state.write().loaded_at =
+            Some(Instant::now().checked_sub(REFRESH_AFTER * 2).unwrap());
         let _ = p.search(&q("edi", None)).await.unwrap();
         for _ in 0..100 {
             if catalog.0.load(Ordering::SeqCst) == 2 {

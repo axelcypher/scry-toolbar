@@ -4,7 +4,10 @@ use scry_core::{
     Action, Icon, Item, Preview, Provider, ProviderError, ProviderInfo, Query, async_trait,
 };
 
-use crate::calc::{Answer, Locale, answer, format_number, plain_number};
+use crate::calc::{
+    Answer, Locale, answer, format_number, format_number_to, measure_decimals, plain_number,
+    plain_number_to,
+};
 
 /// Calculator provider.
 #[derive(Debug)]
@@ -19,19 +22,33 @@ impl CalcProvider {
 
     fn item(&self, input: &str) -> Option<Item> {
         let l = self.locale;
-        let (title, copy, subtitle) = match answer(input, l)? {
-            Answer::Number { value, expression } => (
-                format_number(value, l),
-                plain_number(value, l),
-                format!("= {expression}"),
-            ),
-            Answer::Base { text, value } => (text.clone(), text, format!("{value}")),
-            Answer::Conversion(c) => {
-                let result = format_number(c.result, l);
+        let expression = input.trim().trim_start_matches('=').trim();
+        // Title, copied result, subtitle, and the calculation as text ("2*(3+4) = 14").
+        let (title, copy, subtitle, calculation) = match answer(input, l)? {
+            Answer::Number { value, expression } => {
+                let title = format_number(value, l);
+                let calculation = format!("{expression} = {title}");
                 (
-                    format!("{result} {}", c.to),
-                    plain_number(c.result, l),
-                    format!("{} {} → {}", format_number(c.value, l), c.from, c.to),
+                    title,
+                    plain_number(value, l),
+                    format!("= {expression}"),
+                    calculation,
+                )
+            }
+            Answer::Base { text, value } => {
+                let calculation = format!("{expression} = {text}");
+                (text.clone(), text, format!("{value}"), calculation)
+            }
+            Answer::Conversion(c) => {
+                // Measured values: four decimals are plenty (6.2137 mi, not 6.2137119224 mi).
+                let decimals = measure_decimals(c.result);
+                let title = format!("{} {}", format_number_to(c.result, l, decimals), c.to);
+                let from = format!("{} {}", format_number(c.value, l), c.from);
+                (
+                    title.clone(),
+                    plain_number_to(c.result, l, decimals),
+                    format!("{from} → {}", c.to),
+                    format!("{from} = {title}"),
                 )
             }
         };
@@ -51,11 +68,7 @@ impl CalcProvider {
                 .icon(Icon::Builtin("calculator".to_owned()))
                 .relevance(1.0)
                 .action(Action::copy("copy", copy_label, copy))
-                .action(Action::copy(
-                    "copy-calculation",
-                    copy_all,
-                    format!("{} {title}", subtitle.trim_start_matches("= ")),
-                ))
+                .action(Action::copy("copy-calculation", copy_all, calculation))
                 .preview(Preview::Text(format!("{}\n\n{title}", input.trim()))),
         )
     }
@@ -94,6 +107,21 @@ mod tests {
         assert_eq!(items[0].relevance, Some(1.0));
         assert!(p.search(&Query::new("docker", 1)).await.unwrap().is_empty());
         let conv = p.search(&Query::new("10 km in mi", 1)).await.unwrap();
-        assert_eq!(conv[0].title, "6,2137119224 mi");
+        assert_eq!(conv[0].title, "6,2137 mi");
+        let copy = |items: &[Item], id: &str| match &items[0].find_action(id).unwrap().kind {
+            scry_core::ActionKind::Copy { text } => text.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(copy(&conv, "copy"), "6,2137");
+        assert_eq!(copy(&conv, "copy-calculation"), "10 km = 6,2137 mi");
+        // German input with a dot, and the documented example without parentheses.
+        let items = p.search(&Query::new("1.5 * 2", 1)).await.unwrap();
+        assert_eq!(items[0].title, "3");
+        assert_eq!(copy(&items, "copy-calculation"), "1.5 * 2 = 3");
+        let en = CalcProvider::new(Locale::En);
+        let items = en.search(&Query::new("=sqrt 2", 1)).await.unwrap();
+        assert_eq!(items[0].title, "1.4142135624");
+        let items = en.search(&Query::new("255 in hex", 1)).await.unwrap();
+        assert_eq!(copy(&items, "copy-calculation"), "255 in hex = 0xFF");
     }
 }

@@ -6,7 +6,8 @@
 //! 15% of 80          → 12           80 + 15%  → 92
 //! 0xff + 0b101       → 260          255 in hex → 0xFF
 //! 10 km in mi        → 6.2137 mi    20 °C to F → 68 °F
-//! 1,5 * 2            → 3            (German decimal comma)
+//! sqrt 2             → 1.4142135624 (functions of one argument without parentheses)
+//! 1,5 * 2            → 3            (German decimal comma; 1.5 and 1.000 work as well)
 //! ```
 //!
 //! The parser is a small recursive-descent parser over `f64`; it never panics and rejects
@@ -120,9 +121,26 @@ fn trim_fraction(s: &str) -> &str {
     }
 }
 
+/// Decimals for measured values (unit conversions): four, or four significant digits for values
+/// below one (at most 10).
+pub fn measure_decimals(value: f64) -> usize {
+    let abs = value.abs();
+    if abs >= 1.0 || abs == 0.0 || !abs.is_finite() {
+        return 4;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let leading_zeros = -(abs.log10().floor() as i32) - 1;
+    usize::try_from((leading_zeros + 4).clamp(4, 10)).unwrap_or(4)
+}
+
 /// Formats a number for display: up to 10 significant decimals, trailing zeros removed,
 /// thousands separators, scientific notation for very large or small values.
 pub fn format_number(value: f64, locale: Locale) -> String {
+    format_number_to(value, locale, decimals(value))
+}
+
+/// [`format_number`] with at most `max_decimals` decimals.
+pub fn format_number_to(value: f64, locale: Locale, max_decimals: usize) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
     }
@@ -146,7 +164,7 @@ pub fn format_number(value: f64, locale: Locale) -> String {
             out
         };
     }
-    let rounded = format!("{value:.*}", decimals(value));
+    let rounded = format!("{value:.*}", decimals(value).min(max_decimals));
     let rounded = trim_fraction(&rounded);
     let rounded = if rounded == "-0" { "0" } else { rounded };
     let (int_part, frac) = match rounded.split_once('.') {
@@ -175,7 +193,12 @@ pub fn format_number(value: f64, locale: Locale) -> String {
 
 /// The plain value for copying (no thousands separators, `.` or `,` as decimal mark).
 pub fn plain_number(value: f64, locale: Locale) -> String {
-    let s = format!("{value:.*}", decimals(value));
+    plain_number_to(value, locale, decimals(value))
+}
+
+/// [`plain_number`] with at most `max_decimals` decimals.
+pub fn plain_number_to(value: f64, locale: Locale, max_decimals: usize) -> String {
+    let s = format!("{value:.*}", decimals(value).min(max_decimals));
     let s = trim_fraction(&s);
     let s = if s == "-0" { "0" } else { s };
     if locale == Locale::De {
