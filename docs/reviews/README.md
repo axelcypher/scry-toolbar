@@ -40,6 +40,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 | 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
+| 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 
 ## Offene Punkte
 
@@ -131,3 +132,27 @@ Nachtrags-Review):
 - Reviewer-Tests: `review-tests/phase-4-attempt-3.rs` (nach
   `crates/integrations/tests/review_phase4_v3.rs`). Die vier `befund_`-Tests belegen M1 (drei)
   und N1.
+
+**Phase 6 (Stand nach Versuch 1, Note 8.1):** nicht bestanden. Geprüft wurde `7f46027`. Offen:
+
+- Hoch: Antworten können Bilder nachladen und das Launcher-Fenster navigieren (P6-H1).
+  `renderMarkdown` lässt SVG durch (`<image>`, `<feImage>`, SVG-`<a href>`) und dazu
+  `background`-Attribute. Die CSP erlaubt `img-src https:`, eine Navigationssperre gibt es
+  nicht. Die Doku verspricht „no images; links … open nothing“.
+- Mittel:
+  - Codex kann im Sandbox-Modus `read-only` alle Dateien des Nutzers lesen, auch Schlüssel und
+    Anmeldedateien anderer Programme. Das Gelesene geht an den Anbieter; die Doku nennt die
+    Folge nicht (M1).
+  - Eine abgelehnte Rückfrage verschiebt die Zuordnung der Züge in der Oberfläche: Die Antwort
+    erscheint unter der falschen Frage, der Spinner läuft ohne Ende (M2).
+  - Codex lädt die Ausführungsregeln des Nutzers, `--ignore-rules` fehlt (M3).
+- Niedrig:
+  - Claude Code ohne `--no-chrome`; Hooks und Plugins des Nutzers laufen mit (N1).
+  - Der Arbeitsordner der Sitzung wird nicht festgehalten (N2).
+  - Fehler werden an Teilwörtern erkannt (N3).
+  - Die vorige Antwort blitzt unter einer neuen Rückfrage auf (N4).
+  - Wettlauf zwischen Start und Job-Zuordnung (N5).
+  - Kleinigkeiten in Ablauf und Doku (N6).
+- Reviewer-Tests: `review-tests/phase-6-attempt-1.rs` (nach `crates/ai/tests/review_phase6_v1.rs`)
+  und `review-tests/phase-6-attempt-1.test.ts` (nach `ui/src/review/phase-6-attempt-1.test.ts`).
+  Die zehn `befund_`-Tests belegen H1 (drei), M2 (zwei), M3, N1, N2, N3 und N4.
