@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{EntryCheck, Validate};
+use crate::load::Text;
 use crate::types::HttpUrl;
 
 /// HTTP health check of a service.
@@ -57,9 +58,13 @@ impl Validate for ServiceConfig {
         if let Some(path) = &self.health.path
             && !path.starts_with('/')
         {
-            check.warn(
+            check.warn_text(
                 "health",
-                format!("health.path {path:?} should start with '/'"),
+                Text::coded(
+                    "health-path-slash",
+                    format!("health.path {path:?} should start with '/'"),
+                )
+                .arg("path", path),
             );
         }
         if self
@@ -68,9 +73,12 @@ impl Validate for ServiceConfig {
             .iter()
             .any(|s| !(100..=599).contains(s))
         {
-            check.error(
+            check.error_text(
                 "health",
-                "health.expect_status contains a value outside 100–599",
+                Text::coded(
+                    "health-status-range",
+                    "health.expect_status contains a value outside 100–599",
+                ),
             );
         }
         if self
@@ -79,7 +87,10 @@ impl Validate for ServiceConfig {
             .chain(&self.tags)
             .any(|s| s.trim().is_empty())
         {
-            check.warn("aliases", "empty aliases or tags are ignored");
+            check.warn_text(
+                "aliases",
+                Text::coded("empty-aliases", "empty aliases or tags are ignored"),
+            );
         }
     }
 }
