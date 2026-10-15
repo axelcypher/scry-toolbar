@@ -806,7 +806,7 @@
           "description": "Status polling interval (10s–1d); the type's default when unset."
         },
         "status_entities": {
-          "description": "Entities whose state is part of the status (e.g. \"binary_sensor.nas_online\"), besides\npending updates and repairs.",
+          "description": "Entities whose state is part of the status (e.g. \"binary_sensor.nas_online\"), besides\npending updates.",
           "items": {
             "type": "string"
           },
@@ -1850,7 +1850,7 @@
     },
     "UnifiConfig": {
       "additionalProperties": false,
-      "description": "A UniFi Network application (a UniFi OS console or a self-hosted controller).",
+      "description": "A UniFi Network application on a UniFi OS console (local Integration API).",
       "properties": {
         "api_key": {
           "$ref": "#/$defs/SecretRef",

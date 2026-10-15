@@ -40,7 +40,7 @@ integration! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub domains: Vec<String>,
         /// Entities whose state is part of the status (e.g. "binary_sensor.nas_online"), besides
-        /// pending updates and repairs.
+        /// pending updates.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub status_entities: Vec<String>,
     }
@@ -81,7 +81,7 @@ fn default_site() -> String {
 }
 
 integration! {
-    /// A UniFi Network application (a UniFi OS console or a self-hosted controller).
+    /// A UniFi Network application on a UniFi OS console (local Integration API).
     pub struct UnifiConfig: "unifi" {
         /// Address of the console, e.g. "https://unifi.example.internal".
         pub url: HttpUrl,

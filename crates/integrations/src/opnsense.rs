@@ -1,20 +1,24 @@
 //! OPNsense: interfaces, gateways and services of a firewall.
 //!
-//! The API takes the key and secret as HTTP basic authentication. Three lists are fetched at
-//! once and cached briefly: interfaces (`/api/interfaces/overview/interfacesInfo`, OPNsense
-//! 23.1 and later; left out on older versions), gateways (`/api/routes/gateway/status`) and
-//! services (`/api/core/service/search`). Actions restart a running service and start a stopped
-//! one (`POST /api/core/service/<restart|start>/<id>`). Every restart is dangerous: it
+//! The API takes the key and secret as HTTP basic authentication. Three lists are fetched and
+//! cached briefly: interfaces (`/api/interfaces/overview/interfacesInfo`, OPNsense 23.1 and
+//! later; left out on older versions), gateways (`/api/routes/gateway/status`) and services
+//! (`/api/core/service/search`, all rows). Actions restart a running service and start a
+//! stopped one (`POST /api/core/service/<restart|start>/<id>`). Every restart is dangerous: it
 //! interrupts the service, and for DNS (Unbound), DHCP, the firewall or the web interface the
 //! whole network, or Scry's own access, depends on it.
 //! Status: every gateway (down, packet loss, latency) and the result of the last firmware check
 //! (`/api/core/firmware/status`; Scry does not start a check itself, that would change the
-//! firewall's state).
+//! firewall's state). A poll asks for these two only, once and without retries; interfaces and
+//! services are left to the search. The gateways a poll reads are the search's as well. A list
+//! that cannot be read once keeps what it held last time (marked stale in the search; the
+//! firmware check as it was) and is reported as a check of its own.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use scry_config::integrations::OpnsenseConfig;
 use scry_config::{CommonFields, Integration};
 use scry_core::{
@@ -27,9 +31,10 @@ use scry_status::{Check, Health, StatusSource};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, present};
 
 pub const KIND: Kind = Kind {
     key: "opnsense",
@@ -47,11 +52,6 @@ mod page {
     pub const GATEWAYS: &str = "ui/routing/configuration";
     pub const SERVICES: &str = "ui/core/service";
     pub const FIRMWARE: &str = "ui/core/firmware";
-}
-
-/// A text that is set and not blank.
-fn present(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// A value that is set, not blank and not OPNsense's placeholder `~`.
@@ -197,12 +197,32 @@ struct Product {
     product_latest: Option<String>,
 }
 
-/// Interfaces, gateways and services.
+/// Interfaces and services (the lists only the search needs).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Inventory {
+pub struct Lists {
     pub interfaces: Vec<Interface>,
-    pub gateways: Vec<Gateway>,
     pub services: Vec<Service>,
+    /// Lists that could not be read this time (`interfaces`, `services`), with the reason.
+    pub failed: Vec<(&'static str, String)>,
+    /// When each list last answered, and which ones are taken over.
+    pub parts: AnsweredParts,
+}
+
+impl Lists {
+    /// Takes the lists that could not be read from `previous` while their last real answer is
+    /// younger than `limit`.
+    fn carry_over(&mut self, previous: &Lists, limit: Duration) {
+        for (list, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, list, limit) {
+                continue;
+            }
+            match *list {
+                "interfaces" => self.interfaces = previous.interfaces.clone(),
+                "services" => self.services = previous.services.clone(),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A service command: the action id, the API verb, labels, risk and whether it fits.
@@ -238,8 +258,15 @@ const COMMANDS: &[Command] = &[
 pub struct Opnsense {
     cfg: OpnsenseConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
-    cache: Cache<Inventory>,
+    /// The gateways: asked anew by every poll, served to the search.
+    gateways: Cache<Vec<Gateway>>,
+    /// Interfaces and services, for the search.
+    lists: Cache<Lists>,
+    /// The last firmware check that could be read, and when.
+    firmware: Mutex<Option<(Instant, Check)>>,
 }
 
 impl std::fmt::Debug for Opnsense {
@@ -252,12 +279,15 @@ impl std::fmt::Debug for Opnsense {
 
 impl Opnsense {
     pub fn new(cfg: OpnsenseConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
-            cache: Cache::new(KIND.inventory_ttl),
+            gateways: Cache::new(KIND.inventory_ttl),
+            lists: Cache::new(KIND.inventory_ttl),
+            firmware: Mutex::new(None),
         }))
     }
 
@@ -277,10 +307,11 @@ impl Opnsense {
 
     fn auth(
         &self,
+        http: &Http,
         auth: &SecretString,
         builder: RequestBuilder,
     ) -> Result<RequestBuilder, NetError> {
-        self.http.secret_header(
+        http.secret_header(
             builder.header(header::ACCEPT, "application/json"),
             "Authorization",
             auth.expose(),
@@ -289,40 +320,79 @@ impl Opnsense {
 
     async fn get<T: DeserializeOwned>(
         &self,
+        http: &Http,
         auth: &SecretString,
         path: &str,
     ) -> Result<T, NetError> {
-        let req = self.auth(auth, self.http.get(path)?)?;
-        self.http.json(req).await
+        let req = self.auth(http, auth, http.get(path)?)?;
+        http.json(req).await
     }
 
-    /// Interfaces, gateways and services (cached).
-    pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let auth = self.authorization().await?;
-                let (interfaces, gateways, services) = tokio::join!(
-                    self.get::<Rows<Interface>>(&auth, "api/interfaces/overview/interfacesInfo"),
-                    self.get::<Items<Gateway>>(&auth, "api/routes/gateway/status"),
-                    self.get::<Rows<Service>>(&auth, "api/core/service/search"),
-                );
-                // Versions before 23.1 have no interface overview.
-                let interfaces = match interfaces {
-                    Ok(r) => r.rows,
-                    Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-                    Err(e) => return Err(e.into()),
-                };
-                let mut inv = Inventory {
-                    interfaces,
-                    gateways: gateways?.items,
-                    services: services?.rows,
-                };
-                inv.interfaces.retain(|i| !i.identifier.trim().is_empty());
-                inv.gateways.retain(|g| !g.name.trim().is_empty());
-                inv.services.retain(|s| !s.id.trim().is_empty());
-                Ok(inv)
-            })
-            .await
+    /// The gateways (cached; every poll asks anew).
+    pub async fn gateways(&self) -> Result<Arc<Vec<Gateway>>, ProviderError> {
+        self.gateways.get(|| self.fetch_gateways(&self.http)).await
+    }
+
+    async fn fetch_gateways(&self, http: &Http) -> Result<Vec<Gateway>, ProviderError> {
+        let auth = self.authorization().await?;
+        let mut list = self
+            .get::<Items<Gateway>>(http, &auth, "api/routes/gateway/status")
+            .await?
+            .items;
+        list.retain(|g| !g.name.trim().is_empty());
+        Ok(list)
+    }
+
+    /// Interfaces and services (cached).
+    pub async fn lists(&self) -> Result<Arc<Lists>, ProviderError> {
+        self.lists.get(|| self.fetch_lists(&self.http)).await
+    }
+
+    /// Interfaces and services. One that fails keeps its last answer (see
+    /// [`Lists::carry_over`]); only when both fail is the fetch an error.
+    async fn fetch_lists(&self, http: &Http) -> Result<Lists, ProviderError> {
+        let auth = self.authorization().await?;
+        let (interfaces, services) = tokio::join!(
+            self.get::<Rows<Interface>>(http, &auth, "api/interfaces/overview/interfacesInfo"),
+            // `rowCount=-1`: every row, also on versions that answer page by page.
+            self.get::<Rows<Service>>(http, &auth, "api/core/service/search?rowCount=-1"),
+        );
+        let mut lists = Lists::default();
+        let mut errors: Vec<NetError> = Vec::new();
+        match interfaces {
+            Ok(r) => {
+                lists.parts.answered("interfaces");
+                lists.interfaces = r.rows;
+            }
+            // Versions before 23.1 have no interface overview.
+            Err(e) if e.kind() == ErrorKind::NotFound => lists.parts.answered("interfaces"),
+            Err(e) => {
+                lists.failed.push(("interfaces", e.to_string()));
+                errors.push(e);
+            }
+        }
+        match services {
+            Ok(r) => {
+                lists.parts.answered("services");
+                lists.services = r.rows;
+            }
+            Err(e) => {
+                lists.failed.push(("services", e.to_string()));
+                errors.push(e);
+            }
+        }
+        if errors.len() == 2 {
+            return Err(errors.swap_remove(0).into());
+        }
+        for (list, e) in &lists.failed {
+            tracing::debug!(list, error = %e, "OPNsense list not readable; the last answer is kept");
+        }
+        lists.interfaces.retain(|i| !i.identifier.trim().is_empty());
+        lists.services.retain(|s| !s.id.trim().is_empty());
+        if let Some(previous) = self.lists.last() {
+            lists.carry_over(&previous, self.lists.max_age());
+        }
+        Ok(lists)
     }
 
     /// A page of the web interface, with a query if given.
@@ -499,7 +569,9 @@ impl Opnsense {
 
     /// The firmware check: updates pending is degraded, an error unknown.
     async fn firmware_check(&self, auth: &SecretString) -> Result<Check, ProviderError> {
-        let fw: Firmware = self.get(auth, "api/core/firmware/status").await?;
+        let fw: Firmware = self
+            .get(&self.check, auth, "api/core/firmware/status")
+            .await?;
         let ctx = &self.ctx;
         let product = fw.product.unwrap_or_default();
         let version = present(product.product_version.as_deref());
@@ -548,13 +620,35 @@ impl Provider for OpnsenseProvider {
             return Ok(Vec::new());
         }
         let o = &self.0;
-        let inv = o.inventory().await?;
-        let mut out =
-            Vec::with_capacity(inv.interfaces.len() + inv.gateways.len() + inv.services.len());
-        out.extend(inv.interfaces.iter().map(|i| o.interface_item(i)));
-        out.extend(inv.gateways.iter().map(|g| o.gateway_item(g)));
-        out.extend(inv.services.iter().map(|s| o.service_item(s)));
-        Ok(out)
+        let (gateways, lists) = tokio::join!(o.gateways(), o.lists());
+        // One of the two is enough to show something.
+        let (gateways, lists) = match (gateways, lists) {
+            (Err(e), Err(_)) => return Err(e),
+            (g, l) => (g.ok(), l.ok()),
+        };
+        // When the firewall did not answer (a failed poll or fetch), everything shown is what
+        // it said before.
+        let stale = o.gateways.stale() || o.lists.stale();
+        let mark = |item: Item, carried: bool| common::mark_stale_one(item, carried, &o.ctx);
+        let mut out = Vec::new();
+        if let Some(l) = &lists {
+            out.extend(
+                l.interfaces
+                    .iter()
+                    .map(|i| mark(o.interface_item(i), l.parts.is_carried("interfaces"))),
+            );
+        }
+        if let Some(g) = &gateways {
+            out.extend(g.iter().map(|g| o.gateway_item(g)));
+        }
+        if let Some(l) = &lists {
+            out.extend(
+                l.services
+                    .iter()
+                    .map(|s| mark(o.service_item(s), l.parts.is_carried("services"))),
+            );
+        }
+        Ok(common::mark_stale(out, stale, &o.ctx))
     }
 
     async fn execute(
@@ -577,7 +671,7 @@ impl Provider for OpnsenseProvider {
                 "the action does not belong to this service",
             ));
         }
-        let inv = o.inventory().await?;
+        let inv = o.lists().await?;
         let s = inv
             .services
             .iter()
@@ -592,6 +686,7 @@ impl Provider for OpnsenseProvider {
         let auth = o.authorization().await?;
         let url = o.service_url(c.verb, id)?;
         let req = o.auth(
+            &o.http,
             &auth,
             o.http.request_url(Method::POST, url).json(&json!({})),
         )?;
@@ -604,7 +699,7 @@ impl Provider for OpnsenseProvider {
                 s.label()
             )));
         }
-        o.cache.invalidate();
+        o.lists.invalidate();
         let label = s.label();
         let msg = if o.ctx.german {
             format!("{label}: {} angefordert", c.de)
@@ -630,13 +725,31 @@ impl StatusSource for Opnsense {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let inv = self.inventory().await?;
+        // The status asks now (once, without retries) for the gateways and the firmware only;
+        // the search keeps the last gateways when this fails.
+        let auth = self.authorization().await?;
+        let (gateways, firmware) = tokio::join!(
+            self.gateways.get_fresh(|| self.fetch_gateways(&self.check)),
+            self.firmware_check(&auth),
+        );
         let ctx = &self.ctx;
         let url = self.page(page::GATEWAYS, None);
         let mut out = Vec::new();
-        for g in &inv.gateways {
+        let gateways = match gateways {
+            Ok(g) => g,
+            // Nothing answered: the firewall is unreachable (or the key rejected).
+            Err(e) if firmware.is_err() => return Err(e),
+            // The firmware answered: the gateways of before, and their gap.
+            Err(e) => {
+                out.push(
+                    Check::new("list/gateways", "Gateways", Health::Unknown)
+                        .detail(format!("{}: {e}", ctx.tr("nicht lesbar", "not readable")))
+                        .url(url.clone()),
+                );
+                self.gateways.last().unwrap_or_default()
+            }
+        };
+        for g in gateways.iter() {
             let Some(health) = g.health() else { continue };
             let mut detail = vec![self.gateway_badge(g).text];
             if health != Health::Down {
@@ -648,12 +761,15 @@ impl StatusSource for Opnsense {
                     .url(url.clone()),
             );
         }
-        let auth = self.authorization().await?;
-        match self.firmware_check(&auth).await {
-            Ok(c) => out.push(c),
+        match firmware {
+            Ok(c) => {
+                *self.firmware.lock() = Some((Instant::now(), c.clone()));
+                out.push(c);
+            }
             // An account without the firmware privilege still has its gateways.
             Err(e) if e.kind == scry_core::ProviderErrorKind::Unauthorized => {
                 tracing::debug!(error = %e, "OPNsense firmware status not allowed");
+                *self.firmware.lock() = None;
                 out.push(
                     Check::new("firmware", "Firmware", Health::Unknown).detail(ctx.tr(
                         "keine Berechtigung für den Firmware-Status",
@@ -661,7 +777,22 @@ impl StatusSource for Opnsense {
                     )),
                 );
             }
-            Err(e) => return Err(e),
+            // Not readable this time: the last check stays (for up to ten poll intervals), the
+            // gap is a check of its own.
+            Err(e) => {
+                let limit = self.interval() * common::STALE_FACTOR;
+                let last = self
+                    .firmware
+                    .lock()
+                    .clone()
+                    .filter(|(at, _)| at.elapsed() < limit);
+                out.extend(last.map(|(_, c)| c));
+                out.push(
+                    Check::new("list/firmware", "Firmware", Health::Unknown)
+                        .detail(format!("{}: {e}", ctx.tr("nicht lesbar", "not readable")))
+                        .url(self.page(page::FIRMWARE, None)),
+                );
+            }
         }
         Ok(out)
     }
@@ -974,6 +1105,113 @@ mod tests {
         );
         assert_eq!(checks.len(), 4);
         assert_eq!(p.0.id(), "opnsense.fw");
+        // The status asks for the gateways and the firmware only.
+        let asked: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.url.path().to_owned())
+            .collect();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(
+            asked
+                .iter()
+                .all(|p| p == "/api/routes/gateway/status" || p == "/api/core/firmware/status")
+        );
+        // The search uses the gateways of the poll and asks only for the other lists.
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 10);
+        let services = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.url.path() != "/api/core/firmware/status")
+            .collect::<Vec<_>>();
+        assert_eq!(services.len(), 3, "gateways once, interfaces, services");
+        assert!(
+            services
+                .iter()
+                .any(|r| r.url.query() == Some("rowCount=-1")),
+            "every service row"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_list_that_fails_once_keeps_its_last_answer() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 10);
+        // The services fail; the search keeps them (stale), the rest is current.
+        server.reset().await;
+        mock_get(
+            &server,
+            "/api/interfaces/overview/interfacesInfo",
+            INTERFACES,
+        )
+        .await;
+        mock_get(&server, "/api/routes/gateway/status", GATEWAYS).await;
+        Mock::given(method("GET"))
+            .and(path("/api/core/service/search"))
+            .respond_with(ResponseTemplate::new(400).set_body_string("bad request"))
+            .mount(&server)
+            .await;
+        tokio::time::pause();
+        tokio::time::advance(KIND.inventory_ttl * 2).await;
+        tokio::time::resume();
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 10);
+        let stale = |id: &str| {
+            items
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap()
+                .badges
+                .iter()
+                .any(|b| b.text == "stale")
+        };
+        assert!(stale("service/unbound"));
+        assert!(!stale("interface/wan"));
+        assert!(!stale("gateway/WAN_DHCP"));
+    }
+
+    #[tokio::test]
+    async fn gateways_and_the_last_firmware_check_stay_when_the_firmware_status_fails() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/api/core/firmware/status"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"status":"update","status_msg":"4 updates"}"#,
+                "application/json",
+            ))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/core/firmware/status"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let first = p.0.poll().await.unwrap();
+        let fw = |checks: &[Check]| checks.iter().find(|c| c.id == "firmware").map(|c| c.health);
+        assert_eq!(fw(&first), Some(Health::Degraded));
+        let second = p.0.poll().await.unwrap();
+        assert_eq!(fw(&second), Some(Health::Degraded), "the last answer");
+        assert!(second.iter().any(|c| c.id == "list/firmware"));
+        assert!(second.iter().any(|c| c.id == "gateway/VPN_GW"));
+        // Without the gateways, the firmware still answers: the gateways of before.
+        server.reset().await;
+        mock_get(&server, "/api/core/firmware/status", r#"{"status":"none"}"#).await;
+        let third = p.0.poll().await.unwrap();
+        assert!(third.iter().any(|c| c.id == "list/gateways"));
+        assert_eq!(
+            third
+                .iter()
+                .find(|c| c.id == "gateway/VPN_GW")
+                .map(|c| c.health),
+            Some(Health::Down)
+        );
     }
 
     #[tokio::test]

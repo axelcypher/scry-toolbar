@@ -335,15 +335,26 @@ The status has one check for the API (the number of entities), one per entry of
 | any | `unavailable` | | |
 | `binary_sensor` (smoke, gas, moisture, CO, heat, safety) | `on` | | `off` |
 | `binary_sensor` (problem, battery, tamper, update, cold) | | `on` | `off` |
-| other `binary_sensor` (connectivity, power, running, …) | `off` | | `on` |
+| `binary_sensor` (door, garage door, window, opening: `on` is open; lock: `on` is unlocked) | | `on` | `off` |
+| `binary_sensor` (connectivity, power, plug, running, presence) | `off` | | `on` |
+| other `binary_sensor` (motion, occupancy, vibration, sound, no class, …) | | | `on` and `off` |
 | `sensor`, `input_number`, `select`, … | | | any reading |
 | `lock` / `vacuum` / `alarm_control_panel` | `jammed` / `error` / `triggered` | | otherwise |
 | switches, automations and the rest | `error`, `problem` | `off` | otherwise |
 
-`unknown` is unknown, and an entity that does not exist is reported as unknown too. **Updates**:
+The device class decides what `on` means: a closed door or a quiet motion sensor is fine; pick
+the entity's class in Home Assistant (*Show as*) for the right mapping. `unknown` is unknown,
+and an entity that does not exist is reported as unknown too. **Updates**:
 `update.*` entities that are `on` (an update is available and not skipped) make one degraded
 check naming them. Home Assistant lists **repairs** only through its WebSocket API, which Scry
 does not use; they are not part of the status.
+
+A poll asks Home Assistant once, without retries; the search keeps the last list (marked
+*stale*) when a poll fails. A token Home Assistant rejects (HTTP 401) is not sent again on every
+search: Scry returns the error at once for a minute, then for twice as long after each further
+rejection (up to 30 minutes), or until the token in the Credential Manager changes. With
+`ip_ban_enabled` Home Assistant would otherwise block the computer's address. Areas that cannot
+be read are not asked again for five minutes.
 
 **Token.** Create a long-lived access token (your profile → Security → Long-lived access
 tokens), best for a dedicated user. Every Home Assistant user may read and control every entity;
@@ -373,7 +384,13 @@ The status has one check per gateway (online is ok, packet loss or high latency 
 offline down; a gateway marked down on purpose is left out) and one for the firmware: the
 result of the last firmware check, degraded while updates are available. Scry does not start a
 firmware check itself, that would change the firewall's state; OPNsense runs one when the
-dashboard or the firmware page is opened, or on a schedule (System → Settings → Cron).
+dashboard or the firmware page is opened, or on a schedule (System → Settings → Cron). A poll
+asks for the gateways and the firmware status only; interfaces and services are read for the
+search. When the firmware status cannot be read once, the last firmware check stays and the gap
+is a check of its own (`list/firmware`); the same holds for the gateways while the firmware
+answers. In the search, a list that fails once (interfaces or services) keeps its last answer,
+marked *stale*. Services are read with `rowCount=-1`, so versions that answer page by page
+return all of them.
 
 **Key.** Create a user for Scry (System → Access → Users) with the privileges for what it reads:
 the interface overview, the gateways, the services and the firmware status (the API endpoints
@@ -402,7 +419,10 @@ site; further actions copy the IP or MAC address. An online device can be **rest
 
 The status has one check per adopted device: online is ok; updating, getting ready, adopting or
 isolated is degraded; offline or with an interrupted connection is down (an access point that
-is gone shows as "access point · offline"). Devices pending adoption are left out.
+is gone shows as "access point · offline"). Devices pending adoption are left out. A poll asks
+for the site and its devices only; the clients are read for the search (and cached like the
+devices), so a large network is not read in full every minute, and a client list that cannot
+be read leaves the devices and their checks alone.
 
 **Key.** Create an API key in the Network application (Settings → Control Plane →
 Integrations → Create API key). The key may read everything and restart devices; with
@@ -462,7 +482,9 @@ performance standby, 501 not initialised, 503 sealed); Scry asks it to answer 20
 (`standbyok`, `sealedcode`, … in the query) and reads the state from the answer, falling back to
 the code. The server is one result, with its state and version, that opens the web interface
 (`/ui/`) or copies its address. The status has one check: sealed is down, not initialised
-degraded, active and every kind of standby ok.
+degraded, active and every kind of standby ok. Search and status ask without retries; after a
+failed poll the search shows the last state, marked *stale* (or "unreachable" when there is
+none).
 
 This is independent of `[vault]`, Scry's own secret store; list the same server here to see
 when it is sealed.

@@ -3,9 +3,12 @@
 //!
 //! The configured `site` is matched against the sites' internal reference (`default`), name or
 //! id once per inventory. Devices and clients are read page by page (200 per page) and cached
-//! briefly. Action: restart a device (`POST …/devices/<id>/actions` with `{"action":
-//! "RESTART"}`), which is dangerous: everything behind a switch or access point drops off for a
-//! minute. Status: every adopted device; an offline access point or switch is down.
+//! briefly, each list on its own. Action: restart a device (`POST …/devices/<id>/actions` with
+//! `{"action": "RESTART"}`), which is dangerous: everything behind a switch or access point
+//! drops off for a minute. Status: every adopted device; an offline access point or switch is
+//! down. A poll asks for the devices only (once, without retries); the clients are left to the
+//! search, so a large network is not read in full every minute, and a client list that cannot
+//! be read does not touch the devices' checks.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +28,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Ctx, Kind, present};
 
 pub const KIND: Kind = Kind {
     key: "unifi",
@@ -45,11 +48,6 @@ const PAGE: usize = 200;
 const MAX_PAGES: usize = 25;
 
 const RESTART: &str = "device.restart";
-
-/// A text that is set and not blank.
-fn present(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
-}
 
 /// One page of a list.
 #[derive(Debug, Deserialize)]
@@ -191,12 +189,11 @@ impl Client {
     }
 }
 
-/// The site and its devices and clients.
+/// The site and its devices (the clients are cached apart).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inventory {
     pub site: Site,
     pub devices: Vec<Device>,
-    pub clients: Vec<Client>,
 }
 
 impl Inventory {
@@ -210,8 +207,13 @@ impl Inventory {
 pub struct Unifi {
     cfg: UnifiConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
+    /// The site and its devices: asked anew by every poll, served to the search.
     cache: Cache<Inventory>,
+    /// The clients of the site, for the search only.
+    clients: Cache<Vec<Client>>,
 }
 
 impl std::fmt::Debug for Unifi {
@@ -224,12 +226,14 @@ impl std::fmt::Debug for Unifi {
 
 impl Unifi {
     pub fn new(cfg: UnifiConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
+            clients: Cache::new(KIND.inventory_ttl),
         }))
     }
 
@@ -243,10 +247,11 @@ impl Unifi {
 
     fn auth(
         &self,
+        http: &Http,
         key: &SecretString,
         builder: RequestBuilder,
     ) -> Result<RequestBuilder, NetError> {
-        self.http.secret_header(
+        http.secret_header(
             builder.header(header::ACCEPT, "application/json"),
             "X-API-KEY",
             key.expose(),
@@ -265,6 +270,7 @@ impl Unifi {
     /// Every entry of a list, page by page.
     async fn list<T: DeserializeOwned>(
         &self,
+        http: &Http,
         key: &SecretString,
         segments: &[&str],
     ) -> Result<Vec<T>, NetError> {
@@ -274,8 +280,8 @@ impl Unifi {
             url.query_pairs_mut()
                 .append_pair("offset", &(page * PAGE).to_string())
                 .append_pair("limit", &PAGE.to_string());
-            let req = self.auth(key, self.http.request_url(Method::GET, url))?;
-            let p: Page<T> = self.http.json(req).await?;
+            let req = self.auth(http, key, http.request_url(Method::GET, url))?;
+            let p: Page<T> = http.json(req).await?;
             let n = p.data.len();
             out.extend(p.data);
             if n < PAGE || p.total_count.is_some_and(|t| out.len() >= t) {
@@ -285,35 +291,40 @@ impl Unifi {
         Ok(out)
     }
 
-    /// The site, its devices and clients (cached).
+    /// The site and its devices (cached; every poll asks anew).
     pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
-        self.cache
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    async fn fetch(&self, http: &Http) -> Result<Inventory, ProviderError> {
+        let key = self.key().await?;
+        let sites: Vec<Site> = self.list(http, &key, &["sites"]).await?;
+        let site = sites
+            .into_iter()
+            .find(|s| !s.id.is_empty() && s.matches(&self.cfg.site))
+            .ok_or_else(|| {
+                ProviderError::config(format!(
+                    "UniFi has no site {:?} (the first site is \"default\")",
+                    self.cfg.site
+                ))
+            })?;
+        let mut devices: Vec<Device> = self
+            .list(http, &key, &["sites", site.id.as_str(), "devices"])
+            .await?;
+        devices.retain(|d| !d.id.is_empty());
+        Ok(Inventory { site, devices })
+    }
+
+    /// The clients of the site (cached, for the search).
+    pub async fn clients(&self, site: &Site) -> Result<Arc<Vec<Client>>, ProviderError> {
+        self.clients
             .get(|| async {
                 let key = self.key().await?;
-                let sites: Vec<Site> = self.list(&key, &["sites"]).await?;
-                let site = sites
-                    .into_iter()
-                    .find(|s| !s.id.is_empty() && s.matches(&self.cfg.site))
-                    .ok_or_else(|| {
-                        ProviderError::config(format!(
-                            "UniFi has no site {:?} (the first site is \"default\")",
-                            self.cfg.site
-                        ))
-                    })?;
-                let devices_path = ["sites", site.id.as_str(), "devices"];
-                let clients_path = ["sites", site.id.as_str(), "clients"];
-                let (devices, clients) = tokio::join!(
-                    self.list::<Device>(&key, &devices_path),
-                    self.list::<Client>(&key, &clients_path),
-                );
-                let mut inv = Inventory {
-                    site,
-                    devices: devices?,
-                    clients: clients?,
-                };
-                inv.devices.retain(|d| !d.id.is_empty());
-                inv.clients.retain(|c| !c.id.is_empty());
-                Ok(inv)
+                let mut list: Vec<Client> = self
+                    .list(&self.http, &key, &["sites", site.id.as_str(), "clients"])
+                    .await?;
+                list.retain(|c| !c.id.is_empty());
+                Ok(list)
             })
             .await
     }
@@ -468,10 +479,23 @@ impl Provider for UnifiProvider {
         }
         let u = &self.0;
         let inv = u.inventory().await?;
-        let mut out = Vec::with_capacity(inv.devices.len() + inv.clients.len());
+        // A client list that cannot be read leaves the devices.
+        let clients = match u.clients(&inv.site).await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::debug!(error = %e, "UniFi clients not readable");
+                None
+            }
+        };
+        let mut out =
+            Vec::with_capacity(inv.devices.len() + clients.as_ref().map_or(0, |c| c.len()));
         out.extend(inv.devices.iter().map(|d| u.device_item(&inv, d)));
-        out.extend(inv.clients.iter().map(|c| u.client_item(&inv, c)));
-        Ok(out)
+        if let Some(clients) = &clients {
+            out.extend(clients.iter().map(|c| u.client_item(&inv, c)));
+        }
+        // When the console did not answer, everything shown is what it said before.
+        let stale = u.cache.stale() || u.clients.stale();
+        Ok(common::mark_stale(out, stale, &u.ctx))
     }
 
     async fn execute(
@@ -499,6 +523,7 @@ impl Provider for UnifiProvider {
         let key = u.key().await?;
         let url = u.api_url(&["sites", &inv.site.id, "devices", &d.id, "actions"])?;
         let req = u.auth(
+            &u.http,
             &key,
             u.http
                 .request_url(Method::POST, url)
@@ -530,9 +555,9 @@ impl StatusSource for Unifi {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let inv = self.inventory().await?;
+        // The status asks now for the devices (once, without retries); the search keeps the
+        // last answer.
+        let inv = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         let ctx = &self.ctx;
         let url = self.page(&inv.site, "devices");
         let mut out = Vec::new();
@@ -826,6 +851,34 @@ mod tests {
         );
         assert_eq!(checks.len(), 4);
         assert_eq!(p.0.id(), "unifi.net");
+        // The status asks for the site and its devices, not for the clients.
+        let asked: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.url.path().to_owned())
+            .collect();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(asked.iter().all(|p| !p.ends_with("/clients")));
+    }
+
+    #[tokio::test]
+    async fn a_client_list_that_fails_leaves_the_devices() {
+        let (server, p) = setup(false).await;
+        mock_get(&server, "sites", SITES).await;
+        mock_get(&server, &format!("sites/{SITE}/devices"), DEVICES).await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{SITE}/clients"
+            )))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&server)
+            .await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 5, "the devices");
+        assert!(items.iter().all(|i| i.id.starts_with("device/")));
+        assert_eq!(p.0.poll().await.unwrap().len(), 4);
     }
 
     #[tokio::test]

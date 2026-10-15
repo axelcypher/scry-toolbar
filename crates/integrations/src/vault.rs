@@ -167,30 +167,30 @@ impl VaultServer {
 
     /// The seal state (cached briefly for the search).
     pub async fn state(&self) -> Result<Arc<State>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let req = self
-                    .http
-                    .get(HEALTH_PATH)?
-                    .header(header::ACCEPT, "application/json");
-                match self.http.json::<RawHealth>(req).await {
-                    Ok(h) => Ok(State {
-                        seal: Seal::from_body(&h),
-                        version: h.version.filter(|v| !v.trim().is_empty()),
-                        cluster: h.cluster_name.filter(|v| !v.trim().is_empty()),
-                    }),
-                    // A server that ignores the query still names its state by the code.
-                    Err(e) => match e.http_status().and_then(Seal::from_status) {
-                        Some(seal) if seal != Seal::Active => Ok(State {
-                            seal,
-                            version: None,
-                            cluster: None,
-                        }),
-                        _ => Err(e.into()),
-                    },
-                }
-            })
-            .await
+        self.cache.get(|| self.fetch()).await
+    }
+
+    async fn fetch(&self) -> Result<State, ProviderError> {
+        let req = self
+            .http
+            .get(HEALTH_PATH)?
+            .header(header::ACCEPT, "application/json");
+        match self.http.json::<RawHealth>(req).await {
+            Ok(h) => Ok(State {
+                seal: Seal::from_body(&h),
+                version: h.version.filter(|v| !v.trim().is_empty()),
+                cluster: h.cluster_name.filter(|v| !v.trim().is_empty()),
+            }),
+            // A server that ignores the query still names its state by the code.
+            Err(e) => match e.http_status().and_then(Seal::from_status) {
+                Some(seal) if seal != Seal::Active => Ok(State {
+                    seal,
+                    version: None,
+                    cluster: None,
+                }),
+                _ => Err(e.into()),
+            },
+        }
     }
 
     /// The web interface (`<url>/ui/`).
@@ -276,7 +276,12 @@ impl Provider for VaultProvider {
                 None
             }
         };
-        Ok(vec![v.item(state.as_deref())])
+        let stale = state.is_some() && v.cache.stale();
+        Ok(common::mark_stale(
+            vec![v.item(state.as_deref())],
+            stale,
+            &v.ctx,
+        ))
     }
 }
 
@@ -295,9 +300,8 @@ impl StatusSource for VaultServer {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let s = self.state().await?;
+        // The status asks now; the search keeps the last answer (marked stale).
+        let s = self.cache.get_fresh(|| self.fetch()).await?;
         let mut detail = s.seal.text(&self.ctx).to_owned();
         if let Some(v) = &s.version {
             detail.push_str(&format!(" · v{}", v.trim_start_matches('v')));
@@ -504,6 +508,13 @@ mod tests {
             "the last state"
         );
         assert!(p.0.poll().await.is_err(), "the status is never stale");
+        let item = &p.search(&q("")).await.unwrap()[0];
+        assert_eq!(item.badges[0].text, "active");
+        assert!(
+            item.badges.iter().any(|b| b.text == "stale"),
+            "{:?}",
+            item.badges
+        );
     }
 
     #[test]

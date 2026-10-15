@@ -9,12 +9,18 @@
 //! close and stop covers, lock and unlock, start and dock vacuums. Opening a cover and unlocking
 //! a lock are dangerous (a garage door, the front door); everything else is a change.
 //! Status: the configured `status_entities`, pending updates (`update.*` entities that are `on`)
-//! and whether the API answers. Repairs are only available through the WebSocket API, which
-//! Scry does not use.
+//! and whether the API answers; asked once per poll, without retries, while the search keeps
+//! the last list (marked stale after a failed poll). Repairs are only available through the
+//! WebSocket API, which Scry does not use. A token Home Assistant rejects (401) is not sent
+//! again on every search ([`SignInGuard`]): with `ip_ban_enabled` Home Assistant would block the
+//! computer's address.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+
+use parking_lot::Mutex;
+use tokio::time::Instant;
 
 use async_trait::async_trait;
 use scry_config::integrations::HomeAssistantConfig;
@@ -30,7 +36,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Ctx, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "homeassistant",
@@ -60,6 +66,8 @@ pub const DEFAULT_DOMAINS: &[&str] = &[
 
 /// How long the areas of the entities are used before they are asked again.
 const AREA_TTL: Duration = Duration::from_secs(300);
+/// How long the areas are not asked again after they could not be read.
+const AREA_RETRY: Duration = Duration::from_secs(300);
 /// Step of the brightness actions in percent.
 const BRIGHTNESS_STEP: i64 = 10;
 /// Step of the thermostat actions when the entity names none.
@@ -428,6 +436,27 @@ const QUICK: &[&str] = &[
     "automation",
 ];
 
+/// What `on` and `off` of a binary sensor mean for its health, by device class.
+fn binary_sensor_health(class: &str, on: bool) -> Health {
+    match (class, on) {
+        // "On" means danger.
+        ("safety" | "smoke" | "gas" | "carbon_monoxide" | "moisture" | "heat", true) => {
+            Health::Down
+        }
+        // "On" means a problem that needs attention; for a lock it is unlocked, for an
+        // opening it is open.
+        (
+            "problem" | "battery" | "tamper" | "update" | "cold" | "lock" | "door" | "garage_door"
+            | "window" | "opening",
+            true,
+        ) => Health::Degraded,
+        // "Off" means it is gone: no connection, no power, not running, not there.
+        ("connectivity" | "power" | "plug" | "running" | "presence", false) => Health::Down,
+        // Closed doors, no motion, quiet, and every class without a good or bad state.
+        _ => Health::Ok,
+    }
+}
+
 /// The health of a status entity and its state in words.
 pub fn entity_health(e: &Entity, ctx: &Ctx) -> (Health, String) {
     let state = e.state.as_str();
@@ -436,33 +465,7 @@ pub fn entity_health(e: &Entity, ctx: &Ctx) -> (Health, String) {
         (_, "unavailable") => Health::Down,
         (_, "unknown") => Health::Unknown,
         ("binary_sensor", s) => {
-            let on = s == "on";
-            match e.attr("device_class").unwrap_or("") {
-                // "On" means danger.
-                "safety" | "smoke" | "gas" | "carbon_monoxide" | "moisture" | "heat" => {
-                    if on {
-                        Health::Down
-                    } else {
-                        Health::Ok
-                    }
-                }
-                // "On" means a problem that needs attention.
-                "problem" | "battery" | "tamper" | "update" | "cold" => {
-                    if on {
-                        Health::Degraded
-                    } else {
-                        Health::Ok
-                    }
-                }
-                // Connectivity, running, power, presence, …: "off" means it is gone.
-                _ => {
-                    if on {
-                        Health::Ok
-                    } else {
-                        Health::Down
-                    }
-                }
-            }
+            binary_sensor_health(e.attr("device_class").unwrap_or(""), s == "on")
         }
         ("update", "on") => Health::Degraded,
         ("update", _) => Health::Ok,
@@ -591,9 +594,15 @@ fn next_target(e: &Entity, direction: i8) -> Option<f64> {
 pub struct HomeAssistant {
     cfg: HomeAssistantConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Vec<Entity>>,
     areas: Cache<HashMap<String, String>>,
+    /// When the areas last could not be read (they are not asked again for a while).
+    areas_failed: Mutex<Option<Instant>>,
+    /// A token Home Assistant rejected: not sent again on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for HomeAssistant {
@@ -606,13 +615,16 @@ impl std::fmt::Debug for HomeAssistant {
 
 impl HomeAssistant {
     pub fn new(cfg: HomeAssistantConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             areas: Cache::new(AREA_TTL),
+            areas_failed: Mutex::new(None),
+            guard: SignInGuard::default(),
         }))
     }
 
@@ -629,17 +641,56 @@ impl HomeAssistant {
         }
     }
 
-    /// Adds the long-lived token (`Authorization: Bearer <token>`).
-    async fn auth(&self, builder: RequestBuilder) -> Result<RequestBuilder, ProviderError> {
+    /// The long-lived token; `Err` with the remembered rejection while Home Assistant's last
+    /// refusal of it is recent (see [`SignInGuard`]).
+    async fn token(&self) -> Result<SecretString, ProviderError> {
         let token = self.ctx.secret(&self.cfg.token).await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("homeassistant-token", token.expose());
+        self.guard.check(&token, &self.ctx)?;
+        Ok(token)
+    }
+
+    /// Adds the token (`Authorization: Bearer <token>`).
+    fn auth(
+        &self,
+        http: &Http,
+        builder: RequestBuilder,
+        token: &SecretString,
+    ) -> Result<RequestBuilder, NetError> {
         let value = SecretString::new(format!("Bearer {}", token.expose()));
-        Ok(self.http.secret_header(
+        http.secret_header(
             builder.header(header::ACCEPT, "application/json"),
             "Authorization",
             value.expose(),
-        )?)
+        )
+    }
+
+    /// Notes what Home Assistant said about the token: a 401 is remembered, so the token is
+    /// not sent again at once; an answer ends a remembered rejection.
+    fn seen<T>(&self, token: &SecretString, r: Result<T, NetError>) -> Result<T, NetError> {
+        match &r {
+            Ok(_) => self.guard.accepted(),
+            Err(e) if e.kind() == ErrorKind::Unauthorized => {
+                let error =
+                    ProviderError::new(scry_core::ProviderErrorKind::Unauthorized, e.to_string())
+                        .with_code("unauthorized");
+                self.guard.rejected(token, &error);
+            }
+            Err(_) => {}
+        }
+        r
+    }
+
+    /// A request with the token, sent and noted (see [`HomeAssistant::seen`]).
+    async fn send_json<T: serde::de::DeserializeOwned>(
+        &self,
+        http: &Http,
+        builder: RequestBuilder,
+    ) -> Result<T, ProviderError> {
+        let token = self.token().await?;
+        let req = self.auth(http, builder, &token)?;
+        Ok(self.seen(&token, http.json(req).await)?)
     }
 
     /// `<base>/api/<segments…>`, each segment percent-encoded.
@@ -655,19 +706,26 @@ impl HomeAssistant {
 
     /// Every entity (cached).
     pub async fn entities(&self) -> Result<Arc<Vec<Entity>>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let req = self.auth(self.http.get("api/states")?).await?;
-                let mut list: Vec<Entity> = self.http.json(req).await?;
-                list.retain(|e| e.entity_id.contains('.'));
-                Ok(list)
-            })
-            .await
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    async fn fetch(&self, http: &Http) -> Result<Vec<Entity>, ProviderError> {
+        let mut list: Vec<Entity> = self.send_json(http, http.get("api/states")?).await?;
+        list.retain(|e| e.entity_id.contains('.'));
+        Ok(list)
     }
 
     /// The area names of the searched entities, by entity id. Empty when the token may not
-    /// render templates (only administrators may).
+    /// render templates (only administrators may). When they cannot be read, they are not
+    /// asked again for [`AREA_RETRY`]; the last ones are used meanwhile.
     async fn areas(&self) -> Arc<HashMap<String, String>> {
+        let failed_recently = self
+            .areas_failed
+            .lock()
+            .is_some_and(|at| at.elapsed() < AREA_RETRY);
+        if failed_recently {
+            return self.areas.last().unwrap_or_default();
+        }
         let fetched = self
             .areas
             .get(|| async {
@@ -676,10 +734,13 @@ impl HomeAssistant {
                 let template = format!(
                     "{{% for s in states if s.domain in {domains} %}}{{% set a = area_name(s.entity_id) %}}{{% if a %}}{{{{ s.entity_id }}}}\t{{{{ a }}}}\n{{% endif %}}{{% endfor %}}"
                 );
-                let req = self
-                    .auth(self.http.post("api/template")?.json(&json!({ "template": template })))
-                    .await?;
-                let body = match self.http.body(req).await {
+                let token = self.token().await?;
+                let req = self.auth(
+                    &self.http,
+                    self.http.post("api/template")?.json(&json!({ "template": template })),
+                    &token,
+                )?;
+                let body = match self.seen(&token, self.http.body(req).await) {
                     Ok((body, _)) => body,
                     // No administrator: no areas, and no need to ask again soon.
                     Err(e) if matches!(e.kind(), ErrorKind::Unauthorized | ErrorKind::Forbidden) => {
@@ -698,9 +759,13 @@ impl HomeAssistant {
             })
             .await;
         match fetched {
-            Ok(a) => a,
+            Ok(a) => {
+                *self.areas_failed.lock() = None;
+                a
+            }
             Err(e) => {
-                tracing::debug!(error = %e, "Home Assistant areas not available");
+                tracing::debug!(error = %e, "Home Assistant areas not available; not asked again for a while");
+                *self.areas_failed.lock() = Some(Instant::now());
                 Arc::new(HashMap::new())
             }
         }
@@ -846,8 +911,8 @@ impl HomeAssistant {
     /// The current state of one entity (for the thermostat steps).
     async fn entity(&self, entity_id: &str) -> Result<Entity, ProviderError> {
         let url = self.api_url(&["states", entity_id])?;
-        let req = self.auth(self.http.request_url(Method::GET, url)).await?;
-        Ok(self.http.json(req).await?)
+        self.send_json(&self.http, self.http.request_url(Method::GET, url))
+            .await
     }
 }
 
@@ -869,11 +934,12 @@ impl Provider for HomeAssistantProvider {
         let (entities, areas) = tokio::join!(h.entities(), h.areas());
         let entities = entities?;
         let domains = h.domains();
-        Ok(entities
+        let items = entities
             .iter()
             .filter(|e| domains.contains(&e.domain()))
             .map(|e| h.item(e, areas.get(&e.entity_id).map(String::as_str)))
-            .collect())
+            .collect();
+        Ok(common::mark_stale(items, h.cache.stale(), &h.ctx))
     }
 
     async fn execute(
@@ -926,10 +992,13 @@ impl Provider for HomeAssistantProvider {
             }
         }
         let url = h.api_url(&["services", &domain, c.service])?;
-        let req = h
-            .auth(h.http.request_url(Method::POST, url).json(&body))
-            .await?;
-        h.http.send(req).await?;
+        let token = h.token().await?;
+        let req = h.auth(
+            &h.http,
+            h.http.request_url(Method::POST, url).json(&body),
+            &token,
+        )?;
+        h.seen(&token, h.http.send(req).await)?;
         h.cache.invalidate();
         let name = e.name();
         let msg = match (done, h.ctx.german) {
@@ -957,9 +1026,8 @@ impl StatusSource for HomeAssistant {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let entities = self.entities().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let entities = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         let ctx = &self.ctx;
         let mut out = vec![
             Check::new("core", KIND.label, Health::Ok)
@@ -1529,7 +1597,35 @@ mod tests {
             Health::Degraded
         );
         assert_eq!(h(e("binary_sensor.power", "on", Some("power"))), Health::Ok);
-        assert_eq!(h(e("binary_sensor.x", "off", None)), Health::Down);
+        assert_eq!(
+            h(e("binary_sensor.power", "off", Some("power"))),
+            Health::Down
+        );
+        assert_eq!(
+            h(e("binary_sensor.nas", "off", Some("connectivity"))),
+            Health::Down
+        );
+        assert_eq!(h(e("binary_sensor.x", "off", None)), Health::Ok, "no class");
+        assert_eq!(h(e("binary_sensor.x", "on", None)), Health::Ok);
+        // Openings: closed is fine, open needs attention; motion is no problem either way.
+        for class in ["door", "garage_door", "window", "opening"] {
+            assert_eq!(h(e("binary_sensor.d", "off", Some(class))), Health::Ok);
+            assert_eq!(
+                h(e("binary_sensor.d", "on", Some(class))),
+                Health::Degraded,
+                "{class}"
+            );
+        }
+        for class in ["motion", "occupancy", "vibration", "sound", "moving"] {
+            assert_eq!(h(e("binary_sensor.m", "off", Some(class))), Health::Ok);
+            assert_eq!(h(e("binary_sensor.m", "on", Some(class))), Health::Ok);
+        }
+        assert_eq!(
+            h(e("binary_sensor.l", "on", Some("lock"))),
+            Health::Degraded,
+            "unlocked"
+        );
+        assert_eq!(h(e("binary_sensor.l", "off", Some("lock"))), Health::Ok);
         assert_eq!(h(e("switch.x", "off", None)), Health::Degraded);
         assert_eq!(h(e("automation.x", "off", None)), Health::Degraded);
         assert_eq!(h(e("update.x", "on", None)), Health::Degraded);
@@ -1560,7 +1656,8 @@ mod tests {
         let e = p.0.poll().await.unwrap_err();
         assert!(!format!("{e:?}").contains(TOKEN));
 
-        server.reset().await;
+        // A new instance each: a rejected token is not sent again at once.
+        let (server, p) = setup(false, "").await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(403).set_body_string("forbidden"))
             .mount(&server)
@@ -1576,8 +1673,99 @@ mod tests {
             .await;
         assert_eq!(
             p.0.poll().await.unwrap_err().kind,
-            scry_core::ProviderErrorKind::Unavailable
+            scry_core::ProviderErrorKind::Unavailable,
+            "a 403 is no rejected token"
         );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_token_is_not_sent_again_on_every_search() {
+        let (server, p) = setup(false, "").await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            assert_eq!(
+                p.search(&q("")).await.unwrap_err().kind,
+                scry_core::ProviderErrorKind::Unauthorized
+            );
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.0.poll().await.unwrap_err();
+        assert!(e.message.contains("tries again in"), "{e}");
+        // The states and the areas template were asked once each, in the first search.
+        let reqs = server.received_requests().await.unwrap();
+        assert!(reqs.len() <= 2, "{} requests", reqs.len());
+    }
+
+    #[tokio::test]
+    async fn the_status_asks_once_and_the_search_keeps_the_last_list() {
+        let (server, p) = setup(false, "").await;
+        mock_states(&server).await;
+        mock_areas(&server).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 11);
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        assert!(p.0.poll().await.is_err());
+        let states = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/api/states")
+            .count();
+        assert_eq!(states, 1, "no retries in the status");
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 11, "the last list");
+        assert!(
+            items
+                .iter()
+                .all(|i| i.badges.iter().any(|b| b.text == "stale"))
+        );
+    }
+
+    #[tokio::test]
+    async fn areas_that_fail_are_not_asked_on_every_search() {
+        let (server, p) = setup(false, "").await;
+        mock_states(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/api/template"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        for _ in 0..3 {
+            assert_eq!(p.search(&q("")).await.unwrap().len(), 11);
+        }
+        let templates = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/api/template")
+            .count();
+        // The searching client retries a server error; but only in the first search.
+        assert!((1..=3).contains(&templates), "{templates}");
+        let first = templates;
+        tokio::time::pause();
+        tokio::time::advance(AREA_RETRY).await;
+        tokio::time::resume();
+        let _ = p.search(&q("")).await.unwrap();
+        let templates = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/api/template")
+            .count();
+        assert!(templates > first, "asked again after the wait");
     }
 
     #[tokio::test]
