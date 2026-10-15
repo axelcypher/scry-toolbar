@@ -45,8 +45,39 @@
 - Windows: no menu activation by the foreground workaround (mask key), maximised windows are not
   "fullscreen", opaque background without Mica/acrylic support, settings centred on the
   launcher's monitor, start errors in a message box, file I/O commands off the main thread.
-- Tests: app layer (autostart, reload, built-ins, launcher rules, tray, commands), every settings
+- Tests: app layer (autostart, the reload decision `should_apply`, built-ins, launcher rules,
+  tray, commands; the reload path itself needs a running app and is not covered), every settings
   page, action panel, language switch, close guard, conflicts; reviewer tests adopted.
+
+### Phase 2 – review round 2 follow-up
+
+- Settings: clearing a field of an inline entry (`services = [{ … }]`) removes the key; removing
+  works inside inline tables and lists like setting does. A path that does not fit the file is an
+  error instead of being skipped, an entry is never replaced by a plain value, and a save whose
+  changes leave the file as it is reports "unchanged" instead of "Saved" (P2v2-M1).
+- Launcher: holding a key repeats only moving the selection; `Alt+1…9`, action shortcuts, `Tab`,
+  `Shift+Delete` and the other commands act once per press (P2v2-N1).
+- The settings window shows configuration, diagnostics and revision of one version of the file,
+  so the conflict check also covers a file that is newer than the running configuration (P2v2-N2).
+- Autostart: a failed write of the `Run` entry is shown in the settings; switched off in the
+  configuration, an entry Windows disabled is removed; the Task Manager note appears only while
+  "Start with Windows" is on (P2v2-N3).
+- "Quit" with unsaved settings brings the settings window to the front and asks (save, discard,
+  cancel) before Scry ends (P2v2-N4).
+- German texts for the diagnostics of `scry.toml` (codes with values and effects, English as the
+  fallback), the errors of the settings commands (`CommandError` with codes for credentials,
+  Vault, certificates, files), the reasons of failed sources, and the settings window title,
+  which now follows a language change (P2v2-N5).
+- A configuration file that cannot be read is reported as such ("cannot read …"), not as a write
+  failure (P2v2-N6).
+- The launcher's API no longer offers `providers`, which its window may not call (P2v2-N7).
+- Double-encoded characters fixed; a test keeps the repository's text files free of them
+  (P2v2-N8).
+- Reload from the tray runs off the main thread; a backdrop Windows refuses no longer disables
+  the others, and a working one clears the memory; removing a list item removes only that one;
+  clearer note on which credential names Scry can store (P2v2-N9).
+- Reviewer tests of round 2 adopted (`app/tests/review_phase2_v2.rs`,
+  `ui/src/review/phase-2-attempt-2.test.ts`).
 
 ### Phase 1 – Foundation
 

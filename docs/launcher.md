@@ -29,6 +29,10 @@ right after it appeared, when Windows may briefly hand the focus elsewhere.
 | `Ctrl+,` | Open the settings |
 | `Esc` | Close the action panel or a confirmation, then clear the search, then hide |
 
+Holding a key down repeats only moving the selection (arrows, `PageDown`/`PageUp`). Everything
+else happens once per press: a held `Alt+1` or action shortcut runs the action once, a held `Tab`
+opens the panel once, a held `Shift+Delete` forgets one result.
+
 The mouse works too: hovering selects, a click runs the default action.
 
 ## Keywords
@@ -44,7 +48,7 @@ commands:
 | Open configuration file / folder, Open logs | |
 | Show audit log | Settings, section audit log |
 | Clear history | Forgets recently used results and the learned ranking |
-| Quit Scry | Ends the program (the tray icon menu offers the same) |
+| Quit Scry | Ends the program (the tray icon menu offers the same); with unsaved settings, the settings window asks first |
 
 ## Confirmation
 

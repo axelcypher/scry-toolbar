@@ -14,20 +14,26 @@ stay as they were (entries written inline, `services = [{ … }]`, stay inline).
 Scry checks the result: a change that adds an error is not saved, even if it fixes another one,
 and the new errors are listed above the form; mistakes that were in the file before do not block
 saving. Warnings of the saved configuration are listed as well. The previous file is kept as
-`scry.toml.bak`.
+`scry.toml.bak`. A save that would leave the file exactly as it is says so instead of "Saved":
+for example when the only change is a cleared field that the file does not set (it keeps its
+default either way).
 
 If `scry.toml` was changed elsewhere (by hand, another program) while you have unsaved changes,
 a bar says so: **Reload** shows the file as it is now and drops your changes. Saving in that
 state is refused, so a change made elsewhere is never overwritten.
 
 Closing the window with unsaved changes asks first: **Save and close**, **Discard and close** or
-**Cancel**.
+**Cancel**. Quitting Scry (tray menu or `>quit`) asks the same in the settings window, which comes
+to the front: **Save and quit**, **Discard and quit** or **Cancel**.
+
+Problems in `scry.toml` and errors of the window's actions (credentials, Vault check, certificate)
+appear in the language of the window; the few messages without a translation stay English.
 
 ## Sections
 
 | Section | Content |
 |---|---|
-| General | Language, hotkey (click the field and press the combination), autostart (the only switch for it; a note appears if Windows disabled Scry in the Task Manager), monitor, fullscreen behaviour, log level |
+| General | Language, hotkey (click the field and press the combination), autostart (the only switch for it; a note appears if it is on here but Windows disabled Scry in the Task Manager, and if the entry could not be written; switched off here, the entry is removed), monitor, fullscreen behaviour, log level |
 | Appearance | Theme, accent colour (empty = Windows accent), backdrop (Mica, acrylic, blur), size, animations, status line, preview |
 | Search | Time limits, delay for remote systems, number of results, ranking by use, fallback web search |
 | Actions | When to ask before running an action, audit log and its retention |
@@ -43,7 +49,8 @@ Closing the window with unsaved changes asks first: **Save and close**, **Discar
 
 A field that needs a credential holds a reference, never the value: choose the source
 (Credential Manager, Vault or environment variable) and the name. For the Credential Manager,
-**Store value…** saves the secret under that name directly; the name has to start with `scry/`.
+**Store value…** saves the secret under that name directly. It appears only for names that start
+with `scry/`: Scry writes no other entries of the Credential Manager.
 
 ## Certificates
 
