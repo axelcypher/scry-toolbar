@@ -13,6 +13,8 @@ use crate::state::AppState;
 pub const LABEL: &str = "launcher";
 /// After this long hidden, the launcher opens with an empty query.
 const KEEP_QUERY_FOR: Duration = Duration::from_secs(60);
+/// Focus changes this soon after showing are not the user leaving the launcher.
+pub const SETTLE_TIME: Duration = Duration::from_millis(400);
 /// Bounds of the window height the user interface may ask for (logical pixels).
 const MIN_HEIGHT: f64 = 56.0;
 const MAX_HEIGHT: f64 = 900.0;
@@ -99,12 +101,22 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
         .last_hidden
         .lock()
         .is_none_or(|t| t.elapsed() > KEEP_QUERY_FOR);
+    tracing::debug!(
+        ?reason,
+        x,
+        y,
+        monitor = monitor.handle,
+        "showing the launcher"
+    );
+    state
+        .launcher_focused
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    *state.shown_at.lock() = Some(Instant::now());
     let _ = w.show();
     let _ = w.set_focus();
     if let Some(h) = own {
-        if !scry_win::focus::activate(h) {
-            tracing::debug!("could not bring the launcher to the foreground");
-        }
+        let active = scry_win::focus::activate(h);
+        tracing::debug!(active, "foreground activation");
     }
     let _ = w.emit(
         "launcher-shown",
@@ -122,6 +134,7 @@ pub fn hide(app: &AppHandle) {
         return;
     }
     let _ = w.hide();
+    tracing::debug!("launcher hidden");
     let state = app.state::<Arc<AppState>>();
     state.engine.cancel();
     *state.last_hidden.lock() = Some(Instant::now());

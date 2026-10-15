@@ -165,10 +165,13 @@ pub struct Appearance {
     pub accent: Option<Color>,
     pub backdrop: Backdrop,
     /// Width of the launcher in logical pixels (480–1600).
+    #[schemars(range(min = 480, max = 1600))]
     pub width: u32,
     /// Number of result rows visible without scrolling (3–20).
+    #[schemars(range(min = 3, max = 20))]
     pub visible_results: u8,
     /// Scale of all text (0.8–1.5).
+    #[schemars(range(min = 0.8, max = 1.5))]
     pub font_scale: f32,
     /// Animate showing, hiding and result changes. Windows' "animation effects" setting is
     /// respected as well.
@@ -205,6 +208,7 @@ pub struct Search {
     /// providers answer on every keystroke.
     pub remote_debounce: Dur,
     /// Maximum number of results kept for one query (10–500).
+    #[schemars(range(min = 10, max = 500))]
     pub max_results: u16,
     /// Rank results by how often and how recently they were chosen.
     pub frecency: bool,
@@ -337,9 +341,11 @@ pub struct ProviderSettings {
     pub global: Option<bool>,
     /// Ranking weight (0.1–3.0); 1.0 is neutral.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.1, max = 3.0))]
     pub weight: Option<f32>,
     /// Maximum number of results of this provider per query (1–200).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 200))]
     pub max_results: Option<u16>,
     /// "read-only" hides and refuses every action that changes something, whatever the
     /// provider itself declares. "full" cannot lift a read-only mode set elsewhere.

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Phase 2 – Launcher shell
+
+- `scry-win`: shell actions on a COM thread with CRT-correct argument quoting, clipboard (with
+  history exclusion for sensitive text), global hotkeys with conflict detection, robust foreground
+  activation, fullscreen detection, monitor placement with DPI, autostart that respects the user's
+  choice in Windows, system theme, accent and language.
+- `scry-app` (Tauri 2): resident launcher window with Mica/acrylic, rounded corners and content-
+  sized height, tray icon, single instance with argument forwarding, live configuration reload,
+  built-in commands (`>`) and keyword help (`?`), daily history maintenance.
+- User interface (Svelte 5): streaming results with stable selection and match highlighting,
+  action panel, two-step confirmation, preview (sanitised Markdown), footer with failing sources,
+  German and English; settings window with forms generated from the JSON schema, comment-
+  preserving saves, credential management, Vault check, certificate pinning, diagnostics, audit log.
+- `scry-config`: comment-preserving edits of `scry.toml` (`edit`), value ranges in the schema.
+- `scry-core`: `ExecError` serialises as a flat object for the user interface.
+
 ### Phase 1 – Foundation
 
 - Workspace with strict lints (no `unwrap`/`expect`, documented `unsafe`), CI and dependency checks.

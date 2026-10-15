@@ -101,5 +101,7 @@ describe('highlight', () => {
     const scattered = highlight('vm-docker-02', 'vd2');
     expect(scattered.filter((s) => s.hit).map((s) => s.text).join('')).toBe('vd2');
     expect(highlight('abc', '')).toEqual([{ text: 'abc', hit: false }]);
+    // A word that does not match completely marks nothing.
+    expect(highlight('new result', 'web')).toEqual([{ text: 'new result', hit: false }]);
   });
 });

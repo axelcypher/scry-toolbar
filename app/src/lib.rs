@@ -132,6 +132,8 @@ pub fn run() -> Result<(), StartError> {
         hotkey_error: RwLock::new(None),
         providers: Arc::new(RwLock::new(Vec::new())),
         last_hidden: Mutex::new(None),
+        launcher_focused: std::sync::atomic::AtomicBool::new(false),
+        shown_at: Mutex::new(None),
         watcher: Mutex::new(None),
         quitting: std::sync::atomic::AtomicBool::new(false),
     });
@@ -217,9 +219,24 @@ pub fn run() -> Result<(), StartError> {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            WindowEvent::Focused(true) if window.label() == launcher::LABEL => {
+                window
+                    .state::<Arc<AppState>>()
+                    .launcher_focused
+                    .store(true, Ordering::SeqCst);
+            }
             WindowEvent::Focused(false) if window.label() == launcher::LABEL => {
                 let state = window.state::<Arc<AppState>>();
-                if state.config().general.hide_on_blur {
+                // Windows may refuse the foreground to a window shown without user input; the
+                // focus it got for a moment is then taken back at once. That is no "blur".
+                let settled = state
+                    .shown_at
+                    .lock()
+                    .is_none_or(|t| t.elapsed() >= launcher::SETTLE_TIME);
+                if state.config().general.hide_on_blur
+                    && settled
+                    && state.launcher_focused.swap(false, Ordering::SeqCst)
+                {
                     launcher::hide(window.app_handle());
                 }
             }

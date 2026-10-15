@@ -1,0 +1,116 @@
+<script lang="ts">
+  import { Plus, Trash2, ChevronDown, ChevronRight, ShieldCheck } from '@lucide/svelte';
+  import { settingsApi, type CertificateInfo, type JsonSchema } from '../../lib/ipc';
+  import SchemaForm from '../SchemaForm.svelte';
+  import { defaultsOf } from '../schema';
+  import { tx } from '../texts';
+
+  let {
+    schema,
+    value = $bindable(),
+  }: { schema: JsonSchema; value: Record<string, unknown[]> } = $props();
+
+  // One section per integration type; this phase knows the service catalogue.
+  const types: { key: string; def: string; title: () => string; empty: () => string; add: () => string }[] = [
+    { key: 'services', def: 'ServiceConfig', title: () => tx('services.title'), empty: () => tx('services.empty'), add: () => tx('add.service') },
+  ];
+
+  let open = $state<string | null>(null);
+  let certs = $state<Record<string, CertificateInfo | string>>({});
+
+  function entries(type: string): Record<string, unknown>[] {
+    return (value[type] ?? []) as Record<string, unknown>[];
+  }
+
+  function setEntries(type: string, list: Record<string, unknown>[]): void {
+    value = { ...value, [type]: list };
+  }
+
+  function add(type: string, def: string): void {
+    const list = entries(type);
+    const entry = { ...defaultsOf(schema.$defs![def]!, schema), name: `new-${list.length + 1}`, url: 'https://' };
+    setEntries(type, [...list, entry]);
+    open = `${type}:${list.length}`;
+  }
+
+  function remove(type: string, i: number): void {
+    setEntries(type, entries(type).filter((_, j) => j !== i));
+    open = null;
+  }
+
+  async function fetchCert(type: string, i: number): Promise<void> {
+    const url = String(entries(type)[i]?.url ?? '');
+    const key = `${type}:${i}`;
+    try {
+      certs = { ...certs, [key]: await settingsApi.inspectCertificate(url) };
+    } catch (e) {
+      certs = { ...certs, [key]: String(e) };
+    }
+  }
+
+  function pin(type: string, i: number, fingerprint: string): void {
+    const list = [...entries(type)];
+    const entry = { ...list[i] };
+    entry.tls = { ...((entry.tls as Record<string, unknown>) ?? {}), fingerprint_sha256: fingerprint };
+    list[i] = entry;
+    setEntries(type, list);
+  }
+</script>
+
+{#each types as t (t.key)}
+  <section class="group">
+    <header class="group-head">
+      <h2>{t.title()}</h2>
+      <button class="ghost" onclick={() => add(t.key, t.def)}><Plus size={14} /> {t.add()}</button>
+    </header>
+    {#if entries(t.key).length === 0}
+      <p class="muted">{t.empty()}</p>
+    {/if}
+    <ul class="cards">
+      {#each entries(t.key) as entry, i (i)}
+        {@const key = `${t.key}:${i}`}
+        {@const cert = certs[key]}
+        <li class="card">
+          <div class="card-head">
+            <button class="expander" onclick={() => (open = open === key ? null : key)} aria-expanded={open === key}>
+              {#if open === key}<ChevronDown size={16} />{:else}<ChevronRight size={16} />{/if}
+              <span class="title">{String(entry.name ?? '')}</span>
+              <span class="muted">{String(entry.url ?? '')}</span>
+            </button>
+            <button class="ghost danger" aria-label={tx('remove')} onclick={() => remove(t.key, i)}><Trash2 size={14} /></button>
+          </div>
+          {#if open === key}
+            <div class="card-body">
+              <SchemaForm
+                schema={schema.$defs![t.def]!}
+                type={t.def}
+                root={schema}
+                bind:value={() => entry, (v) => {
+                  const list = [...entries(t.key)];
+                  list[i] = v;
+                  setEntries(t.key, list);
+                }}
+              />
+              {#if String(entry.url ?? '').startsWith('https://')}
+                <div class="cert">
+                  <button class="ghost" onclick={() => fetchCert(t.key, i)}><ShieldCheck size={14} /> {tx('cert.fetch')}</button>
+                  {#if typeof cert === 'string'}
+                    <span class="error">{cert}</span>
+                  {:else if cert}
+                    <code>{cert.fingerprint_sha256}</code>
+                    {#if cert.untrusted_reason}
+                      <span class="warning">{tx('cert.untrusted', { reason: cert.untrusted_reason })}</span>
+                      <button onclick={() => pin(t.key, i, cert.fingerprint_sha256)}>{tx('cert.pin')}</button>
+                    {:else}
+                      <span class="ok">{tx('cert.trusted')}</span>
+                    {/if}
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/each}

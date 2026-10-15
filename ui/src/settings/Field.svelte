@@ -1,0 +1,217 @@
+<script lang="ts">
+  import { language } from '../lib/i18n';
+  import { settingsApi, type JsonSchema } from '../lib/ipc';
+  import { recordHotkey } from './hotkey';
+  import { fieldHelp, fieldLabel, optionLabel } from './labels';
+  import SchemaForm from './SchemaForm.svelte';
+  import type { FieldInfo } from './schema';
+  import { tx } from './texts';
+
+  let {
+    info,
+    type,
+    value = $bindable(),
+    root,
+  }: { info: FieldInfo; type: string; value: unknown; root: JsonSchema } = $props();
+
+  const lang = $derived(language());
+  const label = $derived(fieldLabel(type, info.key, lang));
+  const help = $derived(fieldHelp(type, info.key, lang, info.description));
+  const id = $derived(`f-${type}-${info.key}`);
+  const placeholder = $derived(
+    info.default !== undefined && typeof info.default !== 'object' ? String(info.default) : tx('optional.unset'),
+  );
+
+  // Text-like fields edit a string; empty means "not set" (the file keeps the default).
+  function text(v: unknown): string {
+    return v === undefined || v === null ? '' : String(v);
+  }
+
+  function setText(s: string): void {
+    value = s.trim() === '' ? null : s.trim();
+  }
+
+  // Hotkey recording.
+  let recording = $state(false);
+  let hotkeyError = $state('');
+
+  function onHotkeyKey(e: KeyboardEvent): void {
+    if (!recording) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      recording = false;
+      return;
+    }
+    const r = recordHotkey(e);
+    if ('hotkey' in r) {
+      value = r.hotkey;
+      recording = false;
+      hotkeyError = '';
+    } else if ('invalid' in r) {
+      hotkeyError = tx('hotkey.invalid', { key: r.invalid });
+    }
+  }
+
+  // Secret references: scheme + rest, and storing a value in the Credential Manager.
+  const scheme = $derived(text(value).split(':')[0] || 'credman');
+  const rest = $derived(text(value).includes(':') ? text(value).slice(text(value).indexOf(':') + 1) : '');
+  let storing = $state(false);
+  let secretValue = $state('');
+  let secretMessage = $state('');
+
+  function setSecretRef(s: string, r: string): void {
+    value = r.trim() === '' ? null : `${s}:${r.trim()}`;
+  }
+
+  async function storeSecret(): Promise<void> {
+    try {
+      await settingsApi.setSecret(rest, secretValue);
+      secretMessage = tx('secret.stored');
+    } catch (e) {
+      secretMessage = String(e);
+    } finally {
+      secretValue = '';
+      storing = false;
+    }
+  }
+
+  // Lists of strings.
+  let listInput = $state('');
+  const list = $derived(Array.isArray(value) ? (value as unknown[]).map(String) : []);
+
+  function addToList(): void {
+    const v = listInput.trim();
+    if (v && !list.includes(v)) value = [...list, v];
+    listInput = '';
+  }
+
+  const durationOk = $derived(text(value) === '' || /^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)));
+  const urlOk = $derived(text(value) === '' || /^https?:\/\/[^\s/]+/.test(text(value)));
+</script>
+
+{#if info.field.kind === 'object'}
+  <fieldset class="nested">
+    <legend>{label}</legend>
+    {#if help}<p class="help">{help}</p>{/if}
+    <SchemaForm
+      schema={info.field.schema}
+      type={info.field.type ?? info.key}
+      {root}
+      bind:value={() => (value ?? {}) as Record<string, unknown>, (v) => (value = v)}
+    />
+  </fieldset>
+{:else}
+  <div class="field" class:invalid={!durationOk || !urlOk}>
+    <label for={id}>
+      {label}{#if info.required}<span class="req" aria-hidden="true">*</span>{/if}
+    </label>
+    <div class="control">
+      {#if info.field.kind === 'bool'}
+        <input
+          {id}
+          type="checkbox"
+          class="toggle"
+          checked={value === undefined || value === null ? info.default === true : Boolean(value)}
+          onchange={(e) => (value = e.currentTarget.checked)}
+        />
+      {:else if info.field.kind === 'enum'}
+        {@const enumType = info.field.type ?? type}
+        <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value)}>
+          {#if info.optional && info.default === undefined}<option value="">{tx('optional.unset')}</option>{/if}
+          {#each info.field.options as o (o.value)}
+            <option value={o.value} title={o.description}>{optionLabel(enumType, o.value, lang)}</option>
+          {/each}
+        </select>
+      {:else if info.field.kind === 'integer' || info.field.kind === 'number'}
+        {@const f = info.field}
+        <input
+          {id}
+          type="number"
+          min={f.min}
+          max={f.max}
+          step={f.kind === 'integer' ? 1 : 0.05}
+          {placeholder}
+          value={text(value)}
+          oninput={(e) => {
+            const s = e.currentTarget.value;
+            value = s === '' ? null : Number(s);
+          }}
+        />
+        {#if f.min !== undefined && f.max !== undefined}<span class="range">{f.min}–{f.max}</span>{/if}
+      {:else if info.field.kind === 'hotkey'}
+        <button
+          {id}
+          type="button"
+          class="hotkey"
+          class:recording
+          onclick={() => {
+            recording = true;
+            hotkeyError = '';
+          }}
+          onkeydown={onHotkeyKey}
+          onblur={() => (recording = false)}
+        >
+          {recording ? tx('hotkey.record') : text(value ?? info.default)}
+        </button>
+        {#if hotkeyError}<span class="error">{hotkeyError}</span>{/if}
+      {:else if info.field.kind === 'color'}
+        <input type="color" value={text(value) || '#7c5cff'} oninput={(e) => (value = e.currentTarget.value)} aria-label={label} />
+        <input {id} class="short" value={text(value)} placeholder={tx('optional.unset')} onchange={(e) => setText(e.currentTarget.value)} />
+        {#if value}<button type="button" class="ghost" onclick={() => (value = null)}>✕</button>{/if}
+      {:else if info.field.kind === 'secret'}
+        <select value={scheme} onchange={(e) => setSecretRef(e.currentTarget.value, rest)} aria-label="{label} source">
+          <option value="credman">Credential Manager</option>
+          <option value="vault">Vault</option>
+          <option value="env">Env</option>
+        </select>
+        <input
+          {id}
+          value={rest}
+          placeholder={scheme === 'vault' ? 'kv/scry/app#field' : scheme === 'env' ? 'NAME' : 'scry/name'}
+          onchange={(e) => setSecretRef(scheme, e.currentTarget.value)}
+        />
+        {#if scheme === 'credman' && rest}
+          <button type="button" class="ghost" onclick={() => (storing = !storing)}>{tx('secret.store')}</button>
+        {/if}
+      {:else if info.field.kind === 'list'}
+        <div class="chips">
+          {#each list as item (item)}
+            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((x) => x !== item))}>✕</button></span>
+          {/each}
+          <input
+            {id}
+            class="chip-input"
+            bind:value={listInput}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' || e.key === ',') {
+                e.preventDefault();
+                addToList();
+              }
+            }}
+            onblur={addToList}
+            placeholder={tx('list.add')}
+          />
+        </div>
+      {:else}
+        <input
+          {id}
+          type="text"
+          spellcheck="false"
+          {placeholder}
+          value={text(value)}
+          onchange={(e) => setText(e.currentTarget.value)}
+        />
+      {/if}
+    </div>
+    {#if help}<p class="help">{help}</p>{/if}
+    {#if storing}
+      <div class="store">
+        <input type="password" autocomplete="off" bind:value={secretValue} placeholder={tx('secret.value')} aria-label={tx('secret.value')} />
+        <button type="button" onclick={storeSecret} disabled={!secretValue}>{tx('save')}</button>
+        <button type="button" class="ghost" onclick={() => (storing = false)}>{tx('cancel')}</button>
+      </div>
+    {/if}
+    {#if secretMessage}<p class="help ok">{secretMessage}</p>{/if}
+  </div>
+{/if}

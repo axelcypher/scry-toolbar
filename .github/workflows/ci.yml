@@ -35,12 +35,42 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  ui:
+    name: User interface (check, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high --omit=dev
+
   windows:
     name: Windows (clippy, test)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build the user interface (embedded by the app)
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
       - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1 (master, 2026-10)
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -50,6 +80,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Build the application
+        run: cargo build -p scry-app --release --locked
 
   linux:
     name: Linux (platform-independent crates)
@@ -62,10 +94,11 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # The Tauri app needs the Windows WebView; everything else is checked on Linux too.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --exclude scry-app --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo test --workspace --exclude scry-app --locked --no-fail-fast
 
   msrv:
     name: MSRV (1.90, build only)
@@ -77,6 +110,14 @@ jobs:
         with:
           toolchain: "1.90.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Build the user interface
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
       - run: cargo check --workspace --all-targets --locked
 
   deny:

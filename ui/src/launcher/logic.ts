@@ -140,12 +140,17 @@ export function highlight(text: string, query: string): Segment[] {
       for (let i = at; i < at + word.length; i++) hits[i] = true;
       continue;
     }
+    // Characters in order; marked only if the whole word was found.
+    const found: number[] = [];
     let pos = 0;
     for (const ch of word) {
       while (pos < folded.length && folded[pos] !== ch) pos++;
       if (pos >= folded.length) break;
-      hits[pos] = true;
+      found.push(pos);
       pos++;
+    }
+    if (found.length === [...word].length) {
+      for (const i of found) hits[i] = true;
     }
   }
   const out: Segment[] = [];

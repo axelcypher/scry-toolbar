@@ -253,28 +253,25 @@ fn implicit_table() -> Table {
 
 /// Writes `value` into `item`, merging objects into existing tables key by key.
 fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
-    match (item.as_table_like_mut(), value) {
-        (Some(table), serde_json::Value::Object(map)) => {
-            let existing: Vec<String> = table.iter().map(|(k, _)| k.to_owned()).collect();
-            for key in existing {
-                if map.get(&key).is_none_or(serde_json::Value::is_null) {
-                    table.remove(&key);
-                }
+    if let (Some(table), serde_json::Value::Object(map)) = (item.as_table_like_mut(), value) {
+        let existing: Vec<String> = table.iter().map(|(k, _)| k.to_owned()).collect();
+        for key in existing {
+            if map.get(&key).is_none_or(serde_json::Value::is_null) {
+                table.remove(&key);
             }
-            for (key, v) in map {
-                if v.is_null() {
-                    continue;
-                }
-                match table.get_mut(key) {
-                    Some(child) => merge(child, v, depth + 1),
-                    None => {
-                        table.insert(key, new_item(v, depth + 1));
-                    }
-                }
-            }
-            return;
         }
-        _ => {}
+        for (key, v) in map {
+            if v.is_null() {
+                continue;
+            }
+            match table.get_mut(key) {
+                Some(child) => merge(child, v, depth + 1),
+                None => {
+                    table.insert(key, new_item(v, depth + 1));
+                }
+            }
+        }
+        return;
     }
     match (&mut *item, value) {
         (Item::ArrayOfTables(array), serde_json::Value::Array(values))
@@ -301,12 +298,10 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
             let decor = existing.decor().clone();
             let was_float = existing.is_float();
             let mut fresh = to_value(v);
-            if was_float {
-                if let Value::Integer(i) = &fresh {
-                    #[allow(clippy::cast_precision_loss)]
-                    let f = *i.value() as f64;
-                    fresh = Value::from(f);
-                }
+            if was_float && let Value::Integer(i) = &fresh {
+                #[allow(clippy::cast_precision_loss)]
+                let f = *i.value() as f64;
+                fresh = Value::from(f);
             }
             *fresh.decor_mut() = decor;
             *existing = fresh;

@@ -29,6 +29,11 @@ pub struct AppState {
     /// Effective provider settings, for the help provider and the settings window.
     pub providers: Arc<RwLock<Vec<ProviderSummary>>>,
     pub last_hidden: Mutex<Option<Instant>>,
+    /// The launcher received the focus since it was last shown (only then does losing it hide
+    /// the window: a launcher that never got the focus would vanish at once).
+    pub launcher_focused: std::sync::atomic::AtomicBool,
+    /// When the launcher was last shown; focus changes right after showing are transient.
+    pub shown_at: Mutex<Option<Instant>>,
     pub watcher: Mutex<Option<ConfigWatcher>>,
     /// The user chose "Quit"; window events must not keep the process alive.
     pub quitting: std::sync::atomic::AtomicBool,

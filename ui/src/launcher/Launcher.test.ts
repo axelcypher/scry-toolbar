@@ -1,0 +1,175 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { emit } from '@tauri-apps/api/event';
+import { mockIPC } from '@tauri-apps/api/mocks';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Ranked, SearchUpdate, UiState } from '../lib/types';
+import Launcher from './Launcher.svelte';
+
+const ui: UiState = {
+  version: '0.1.0',
+  language: 'en',
+  theme: 'dark',
+  accent: '#7c5cff',
+  backdrop: 'mica',
+  width: 760,
+  visible_results: 8,
+  font_scale: 1,
+  animations: false,
+  status_line: true,
+  preview: true,
+  hotkey: 'Alt+Space',
+  hotkey_error: null,
+  diagnostics: [],
+};
+
+const row = (id: string, title: string, risk: 'safe' | 'dangerous' = 'safe'): Ranked => ({
+  item: {
+    id,
+    title,
+    actions: [
+      { id: 'open', title: 'Open', risk: 'safe', kind: { type: 'open', target: 'https://x' } },
+      { id: 'vm.stop', title: 'Stop', risk, kind: { type: 'invoke', command: 'vm.stop', args: null } },
+    ],
+  },
+  provider: 'px',
+  provider_name: 'Proxmox',
+  score: 1,
+  confirm_default: false,
+});
+
+const update = (generation: number, items: Ranked[], extra: Partial<SearchUpdate> = {}): SearchUpdate => ({
+  generation,
+  query: { raw: 'web', text: 'web', keyword: null, generation },
+  items,
+  providers: [],
+  scope: [],
+  fallback: false,
+  done: true,
+  ...extra,
+});
+
+type Call = { cmd: string; args: Record<string, unknown> };
+let calls: Call[];
+let executeImpl: (args: Record<string, unknown>) => unknown;
+
+beforeEach(() => {
+  calls = [];
+  executeImpl = () => ({ close: true, refresh: false });
+  mockIPC(
+    (cmd, args) => {
+      calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+      if (cmd === 'ui_state_get') return ui;
+      if (cmd === 'execute') return executeImpl((args ?? {}) as Record<string, unknown>);
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+});
+
+const cmds = (name: string) => calls.filter((c) => c.cmd === name);
+
+async function setup() {
+  render(Launcher);
+  const input = await screen.findByRole('combobox');
+  await waitFor(() => expect(cmds('search').length).toBeGreaterThan(0));
+  return input;
+}
+
+describe('Launcher', () => {
+  it('searches while typing', async () => {
+    const input = await setup();
+    expect(cmds('search')[0]!.args.query).toBe('');
+    await userEvent.type(input, 'web');
+    expect(cmds('search').at(-1)!.args.query).toBe('web');
+  });
+
+  it('shows results, moves the selection and runs the default action', async () => {
+    const input = await setup();
+    await userEvent.type(input, 'web');
+    await emit('search-update', update(1, [row('px:1', 'web-01'), row('px:2', 'web-02')]));
+    await screen.findAllByRole('option');
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(screen.getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => expect(cmds('execute').length).toBe(1));
+    expect(cmds('execute')[0]!.args).toMatchObject({ itemId: 'px:2', actionId: 'open', confirmation: null, query: 'web' });
+  });
+
+  it('ignores updates of older searches', async () => {
+    await setup();
+    await emit('search-update', update(5, [row('px:new', 'new result')]));
+    await emit('search-update', update(4, [row('px:old', 'old result')]));
+    await screen.findByText('new result');
+    expect(screen.queryByText('old result')).toBeNull();
+  });
+
+  it('asks for confirmation and sends the token on Enter', async () => {
+    let first = true;
+    executeImpl = () => {
+      if (first) {
+        first = false;
+        throw { error: 'confirmation-required', message: 'Stop “web”?', risk: 'dangerous', prompt: 'Stop “web”?', token: 'tok-1' };
+      }
+      return { close: false, refresh: true, message: 'stopping' };
+    };
+    await setup();
+    await emit('search-update', update(1, [row('px:1', 'web', 'dangerous')]));
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Stop “web”?');
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => expect(cmds('execute').length).toBe(2));
+    expect(cmds('execute')[1]!.args).toMatchObject({ actionId: 'vm.stop', confirmation: 'tok-1' });
+    expect(await screen.findByText('stopping')).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('cancels a confirmation with Escape', async () => {
+    executeImpl = () => {
+      throw { error: 'confirmation-required', message: 'p', risk: 'dangerous', prompt: 'p', token: 't' };
+    };
+    await setup();
+    await emit('search-update', update(1, [row('px:1', 'web', 'dangerous')]));
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    await screen.findByRole('alertdialog');
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(cmds('launcher_hide').length).toBe(0);
+  });
+
+  it('shows errors in words', async () => {
+    executeImpl = () => {
+      throw { error: 'read-only', message: 'PX is read-only', provider: 'PX' };
+    };
+    await setup();
+    await emit('search-update', update(1, [row('px:1', 'web')]));
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    expect(await screen.findByText('PX is read-only.')).toBeTruthy();
+  });
+
+  it('clears the query with Escape, then hides', async () => {
+    const input = await setup();
+    await userEvent.type(input, 'x');
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect((input as HTMLInputElement).value).toBe('');
+    expect(cmds('launcher_hide').length).toBe(0);
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(cmds('launcher_hide').length).toBe(1));
+  });
+
+  it('reports failing sources in the footer', async () => {
+    await setup();
+    await emit(
+      'search-update',
+      update(1, [row('px:1', 'web')], {
+        providers: [{ id: 'px', name: 'Proxmox', state: 'failed', ms: 3, error: { kind: 'unauthorized', message: 'token rejected' } }],
+      }),
+    );
+    expect(await screen.findByTitle('token rejected')).toHaveTextContent('Proxmox: error');
+  });
+});

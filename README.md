@@ -5,8 +5,10 @@ hotkey, type, and get files, applications, Obsidian notes, a calculator — and 
 Proxmox cluster, Docker stacks, Kubernetes workloads and smart home — with actions on every
 result.
 
-> **Status:** phase 1 of 7 (foundation). The engine, configuration, secrets and HTTP layers are
-> in place; the launcher window follows in phase 2. See the [roadmap](docs/roadmap.md).
+> **Status:** phase 2 of 7 (launcher shell). The launcher window, settings window, hotkey, tray
+> and Windows integration are in place; local sources (files, apps, Obsidian) follow in phase 3.
+> See the [roadmap](docs/roadmap.md), [using the launcher](docs/launcher.md) and
+> [the settings window](docs/settings.md).
 
 ## Highlights
 
@@ -32,6 +34,9 @@ result.
 | `crates/secrets` | Credential Manager, Vault, environment |
 | `crates/net` | HTTP client: TLS trust and pinning, retries, error classification |
 | `crates/core` | Search engine: providers, routing, ranking, actions, history, audit |
+| `crates/win` | Windows: shell, clipboard, hotkey, focus, fullscreen, monitors, autostart, theme |
+| `app/` | Tauri application `scry.exe`: windows, tray, commands, built-in providers |
+| `ui/` | Svelte 5 + TypeScript user interface (launcher and settings) |
 | `docs/` | [Architecture](docs/architecture.md), [configuration](docs/configuration.md), [roadmap](docs/roadmap.md), [reviews](docs/reviews/README.md) |
 | `examples/` | Example configuration |
 | `schema/` | JSON schema of `scry.toml` (generated) |
@@ -39,9 +44,14 @@ result.
 ## Development
 
 Requirements: Windows 10/11, Rust 1.90 or newer with the MSVC toolchain (Visual Studio Build
-Tools with the C++ workload), and from phase 2 on Node.js 22.
+Tools with the C++ workload), Node.js 22 and the WebView2 runtime (part of Windows 11).
 
 ```powershell
+# user interface (needed before building the app: it embeds ui/dist)
+cd ui; npm ci; npm run check; npm test; npm run build; cd ..
+# run the app with live-reloading UI
+cd app; npx --prefix ../ui tauri dev; cd ..
+
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
