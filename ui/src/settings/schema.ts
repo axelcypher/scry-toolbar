@@ -31,6 +31,8 @@ export interface FieldInfo {
   required: boolean;
   description?: string;
   default?: unknown;
+  /** An empty text switches the feature off (`fallback = ""`) instead of restoring the default. */
+  emptyDisables?: boolean;
 }
 
 /** Follows `$ref`s into `$defs` of `root`. */
@@ -141,6 +143,7 @@ export function fieldsOf(objectSchema: JsonSchema, root: JsonSchema): FieldInfo[
     const description = prop.description ?? unwrapOptional(prop).inner.description;
     if (description) info.description = description;
     if (prop.default !== undefined) info.default = prop.default;
+    if (prop['x-empty-disables'] === true) info.emptyDisables = true;
     return info;
   });
 }

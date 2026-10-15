@@ -456,7 +456,8 @@
         "fallback": {
           "default": "g",
           "description": "Shortcut of the web search used when nothing matches (see the web search provider);\nempty disables the fallback.",
-          "type": "string"
+          "type": "string",
+          "x-empty-disables": true
         },
         "frecency": {
           "default": true,

@@ -149,15 +149,32 @@ describe('Settings: saving', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('this list has entries Scry could not load');
   });
 
-  it('does not report a save that changed nothing as saved', async () => {
+  it('does not report a save that changed nothing as saved, and shows the file again', async () => {
     saveResult = { result: 'unchanged' };
     await editAutostart();
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('Not saved: the changes do not alter the file');
+    expect(status).toHaveTextContent('Nothing to save: the file already says this');
     expect(status).not.toHaveTextContent(/^Saved/);
-    // The edit is kept, so it can be looked at or discarded.
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    // The form shows the file again: the field has its effective value, nothing is left unsaved.
+    expect(screen.getByLabelText('Start with Windows')).toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('clears the fallback search to switch it off', async () => {
+    current = () => {
+      const s = snapshot();
+      (s.config.search as Record<string, unknown>).fallback = 'ddg';
+      return s;
+    };
+    render(Settings);
+    await fireEvent.click(await screen.findByRole('button', { name: /Search/ }));
+    const field = (await screen.findByLabelText('Fallback')) as HTMLInputElement;
+    await fireEvent.change(field, { target: { value: ' ' } });
+    expect(field.placeholder).toBe('empty: off');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === 'settings_save')).toBe(true));
+    expect(calls.find((c) => c.cmd === 'settings_save')!.args.ops).toEqual([{ path: ['search', 'fallback'], value: '' }]);
   });
 
   it('words refused changes in German from their codes', async () => {

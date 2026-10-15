@@ -162,9 +162,12 @@
           status = { text: tx('save.conflict'), tone: 'error' };
           return false;
         case 'unchanged':
-          // Nothing to write: say so instead of "Saved" (the edits stay, so they can be checked).
-          status = { text: tx('save.unchanged'), tone: 'error' };
-          return false;
+          // The file already says what the form shows (typically a cleared field that keeps its
+          // default). Say so instead of "Saved" and show the file again, so the field has its
+          // effective value and closing or quitting needs no further answer.
+          if (!(await load())) return false;
+          status = { text: tx('save.unchanged'), tone: 'ok' };
+          return true;
         case 'failed':
           status = { text: failureText(result), tone: 'error' };
           return false;

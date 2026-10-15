@@ -457,6 +457,10 @@ fn set(
                     return Err(format!("index {i} is beyond the {} elements", array.len()));
                 }
                 if rest.is_empty() {
+                    // As in `[[…]]` lists: an entry of a list of tables stays a table.
+                    if array.iter().any(Value::is_inline_table) && !value.is_object() {
+                        return Err(format!("entry {i} must be a table"));
+                    }
                     let v = to_value(value);
                     if *i == array.len() {
                         array.push(v);
@@ -1093,6 +1097,24 @@ mod tests {
             matches!(&err, EditError::Path { message, .. } if message.contains("must be a table")),
             "{err:?}"
         );
+        // The same for entries written inline; lists of texts still take texts.
+        let text =
+            "[integrations]\nservices = [{ name = \"a\", url = \"https://a.example.internal\" }]\n";
+        let err = apply(
+            text,
+            &ops(json!([{"path": ["integrations", "services", 0], "value": "x"}])),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, EditError::Path { message, .. } if message.contains("must be a table")),
+            "{err:?}"
+        );
+        let out = apply(
+            "[files]\nexclude = [\"a\", \"b\"]\n",
+            &ops(json!([{"path": ["files", "exclude", 1], "value": "c"}])),
+        )
+        .unwrap();
+        assert!(out.contains(r#"exclude = ["a", "c"]"#), "{out}");
     }
 
     #[test]

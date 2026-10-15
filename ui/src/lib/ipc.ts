@@ -130,6 +130,8 @@ export interface JsonSchema {
   examples?: unknown[];
   $defs?: Record<string, JsonSchema>;
   additionalProperties?: boolean | JsonSchema;
+  /** Scry's mark for texts where empty switches something off instead of meaning "default". */
+  'x-empty-disables'?: boolean;
 }
 
 export const settingsApi = {

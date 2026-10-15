@@ -47,6 +47,16 @@ describe('diffOps', () => {
     ]);
   });
 
+  it('keeps an empty text as a value, and only a cleared one', () => {
+    // `fallback = ""` switches the fallback off; removing the key would bring back "g".
+    expect(diffOps({ search: { fallback: 'ddg' } }, { search: { fallback: '' } })).toEqual([
+      { path: ['search', 'fallback'], value: '' },
+    ]);
+    // Unset (null) removes the key; an empty text where nothing was set changes nothing.
+    expect(diffOps({ search: { fallback: 'ddg' } }, { search: { fallback: null } })).toEqual([{ path: ['search', 'fallback'] }]);
+    expect(diffOps({ s: {} }, { s: { note: '' } })).toEqual([]);
+  });
+
   it('sets string lists as a whole', () => {
     expect(diffOps({ s: { aliases: ['x'] } }, { s: { aliases: ['x', 'y'] } })).toEqual([
       { path: ['s', 'aliases'], value: ['x', 'y'] },

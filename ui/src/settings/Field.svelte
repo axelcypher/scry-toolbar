@@ -21,16 +21,22 @@
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
   const placeholder = $derived(
-    info.default !== undefined && typeof info.default !== 'object' ? String(info.default) : tx('optional.unset'),
+    info.emptyDisables
+      ? tx('empty.off')
+      : info.default !== undefined && typeof info.default !== 'object'
+        ? String(info.default)
+        : tx('optional.unset'),
   );
 
-  // Text-like fields edit a string; empty means "not set" (the file keeps the default).
+  // Text-like fields edit a string; empty means "not set" (the file keeps the default), except
+  // where an empty text switches something off.
   function text(v: unknown): string {
     return v === undefined || v === null ? '' : String(v);
   }
 
   function setText(s: string): void {
-    value = s.trim() === '' ? null : s.trim();
+    const v = s.trim();
+    value = v === '' ? (info.emptyDisables ? '' : null) : v;
   }
 
   // Hotkey recording.
@@ -128,7 +134,7 @@
         />
       {:else if info.field.kind === 'enum'}
         {@const enumType = info.field.type ?? type}
-        <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value)}>
+        <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value || null)}>
           {#if info.optional && info.default === undefined}<option value="">{tx('optional.unset')}</option>{/if}
           {#each info.field.options as o (o.value)}
             <option value={o.value} title={o.description}>{optionLabel(enumType, o.value, lang)}</option>

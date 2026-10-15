@@ -111,9 +111,12 @@ pub fn refresh_appearance(app: &AppHandle, state: &Arc<AppState>) {
     let queued = app.run_on_main_thread(move || {
         let state = handle.state::<Arc<AppState>>().inner().clone();
         let ui = appearance::ui_state(&state);
+        // Every window is styled; the order is arbitrary, so the result is taken over all of them.
+        let mut accepted = true;
         for (_, w) in handle.webview_windows() {
-            launcher::style(&state, &w, ui.backdrop, ui.theme == "dark");
+            accepted &= launcher::apply_style(&w, ui.backdrop, ui.theme == "dark");
         }
+        launcher::remember_backdrop(&state, ui.backdrop, accepted);
         if let Some(w) = handle.get_webview_window(SETTINGS_LABEL) {
             let _ = w.set_title(&settings_title(ui.language));
         }
