@@ -11,6 +11,8 @@
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
 
+use zeroize::Zeroizing;
+
 use crate::error::SecretError;
 use crate::secret::SecretString;
 
@@ -49,10 +51,13 @@ pub fn decode_blob(bytes: &[u8]) -> Result<String, SecretError> {
         if !rest.is_empty() {
             return None;
         }
-        let units: Vec<u16> = pairs.iter().map(|p| u16::from_le_bytes(*p)).collect();
-        String::from_utf16(&units)
-            .ok()
-            .map(|s| s.trim_end_matches('\0').to_owned())
+        // Intermediate copies of the secret are wiped when dropped.
+        let mut units: Zeroizing<Vec<u16>> =
+            Zeroizing::new(pairs.iter().map(|p| u16::from_le_bytes(*p)).collect());
+        while units.last() == Some(&0) {
+            units.pop();
+        }
+        String::from_utf16(&units).ok()
     };
     // ASCII text in UTF-16 has a zero in every other byte; UTF-8 text never contains zeros.
     if bytes.contains(&0)
@@ -67,8 +72,9 @@ pub fn decode_blob(bytes: &[u8]) -> Result<String, SecretError> {
 }
 
 /// Encodes a secret as UTF-16LE.
-pub fn encode_blob(secret: &str) -> Result<Vec<u8>, SecretError> {
-    let bytes: Vec<u8> = secret.encode_utf16().flat_map(u16::to_le_bytes).collect();
+pub fn encode_blob(secret: &str) -> Result<Zeroizing<Vec<u8>>, SecretError> {
+    let bytes: Zeroizing<Vec<u8>> =
+        Zeroizing::new(secret.encode_utf16().flat_map(u16::to_le_bytes).collect());
     if bytes.len() > MAX_BLOB_BYTES {
         return Err(SecretError::TooLarge {
             max: MAX_BLOB_BYTES / 2,
@@ -223,6 +229,10 @@ mod windows_store {
                     std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize)
                 };
                 let decoded = decode_blob(blob);
+                // Wipe the system's copy before giving the buffer back.
+                if !c.CredentialBlob.is_null() && c.CredentialBlobSize != 0 {
+                    std::ptr::write_bytes(c.CredentialBlob, 0, c.CredentialBlobSize as usize);
+                }
                 CredFree(cred.cast());
                 decoded
             };
@@ -236,7 +246,7 @@ mod windows_store {
             comment: Option<&str>,
         ) -> Result<(), SecretError> {
             check_target(target)?;
-            let mut blob = zeroize::Zeroizing::new(encode_blob(secret.expose())?);
+            let mut blob = encode_blob(secret.expose())?;
             let name = HSTRING::from(target);
             let comment = comment.map(HSTRING::from);
             let user = HSTRING::from("scry");

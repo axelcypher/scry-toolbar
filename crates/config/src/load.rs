@@ -344,8 +344,8 @@ impl<'a> LoadContext<'a> {
             let mut segs = base.clone();
             segs.push(Seg::Index(i));
             match self.deserialize::<T>(&segs, item) {
-                Some(v) => {
-                    if crate::integrations::check_entry(self, &v, i, &mut names) {
+                Some(mut v) => {
+                    if crate::integrations::check_entry(self, &mut v, i, &mut names) {
                         out.push(v);
                     }
                 }
@@ -506,7 +506,30 @@ fn line_of(text: &str, offset: usize) -> usize {
 fn humanize(message: &str) -> String {
     let m = message.trim();
     if let Some(rest) = m.strip_prefix("unknown field ") {
-        return format!("unknown key {rest}");
+        // serde: "unknown field `x`, expected one of `a`, `b`" (or "expected `a`").
+        let mut parts = rest.splitn(2, ", expected ");
+        let key = parts.next().unwrap_or_default().trim_matches('`');
+        let known: Vec<&str> = parts
+            .next()
+            .map(|list| {
+                list.trim_start_matches("one of ")
+                    .split(", ")
+                    .map(|k| k.trim_matches('`'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return match closest(key, &known) {
+            Some(best) => format!("unknown key `{key}` (did you mean `{best}`?)"),
+            None if known.is_empty() => format!("unknown key `{key}`"),
+            None => format!(
+                "unknown key `{key}` (known keys: {})",
+                known
+                    .iter()
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
     }
     if let Some(rest) = m.strip_prefix("missing field ") {
         return format!("the required key {rest} is missing");

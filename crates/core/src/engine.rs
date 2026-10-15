@@ -38,6 +38,8 @@ pub struct EngineConfig {
     pub frecency: bool,
     pub confirm: ConfirmPolicy,
     pub audit: bool,
+    pub audit_retention: Duration,
+    pub frecency_half_life: Duration,
     /// Keyword of the providers asked when nothing else matched; empty disables it.
     pub fallback: String,
 }
@@ -57,6 +59,8 @@ impl From<&scry_config::Config> for EngineConfig {
             frecency: c.search.frecency,
             confirm: c.actions.confirm,
             audit: c.actions.audit_log,
+            audit_retention: c.actions.audit_retention.get(),
+            frecency_half_life: c.search.frecency_half_life.get(),
             fallback: c.search.fallback.to_lowercase(),
         }
     }
@@ -139,13 +143,22 @@ pub enum ExecError {
     #[error("the result has no action {0:?}")]
     UnknownAction(String),
     #[error("{prompt}")]
-    ConfirmationRequired { risk: Risk, prompt: String },
+    ConfirmationRequired {
+        risk: Risk,
+        prompt: String,
+        /// Pass this to `execute` to confirm; valid once, for this item and action only.
+        token: String,
+    },
     #[error("{provider} is read-only; actions that change something are disabled")]
     ReadOnly { provider: String },
     #[error("{0}")]
     Provider(ProviderError),
     #[error("{0}")]
     Platform(String),
+    #[error("{0}")]
+    NotAllowed(String),
+    #[error("the audit log cannot be written, so the action was not run: {0}")]
+    AuditUnavailable(String),
 }
 
 /// Result of a successful action.
@@ -180,6 +193,7 @@ struct Inner {
     generation: AtomicU64,
     current: Mutex<Option<CancellationToken>>,
     cache: Mutex<HashMap<String, Cached>>,
+    confirmations: Mutex<HashMap<String, Confirmation>>,
 }
 
 impl Engine {
@@ -188,6 +202,9 @@ impl Engine {
         history: Option<Arc<History>>,
         config: EngineConfig,
     ) -> Self {
+        if let Some(h) = &history {
+            h.set_half_life(config.frecency_half_life);
+        }
         Self {
             inner: Arc::new(Inner {
                 providers: RwLock::new(Vec::new()),
@@ -197,11 +214,15 @@ impl Engine {
                 generation: AtomicU64::new(0),
                 current: Mutex::new(None),
                 cache: Mutex::new(HashMap::new()),
+                confirmations: Mutex::new(HashMap::new()),
             }),
         }
     }
 
     pub fn set_config(&self, config: EngineConfig) {
+        if let Some(h) = &self.inner.history {
+            h.set_half_life(config.frecency_half_life);
+        }
         *self.inner.config.write() = config;
     }
 
@@ -228,6 +249,11 @@ impl Engine {
             }
             let o = overrides.get(&info.id).cloned().unwrap_or_default();
             let weight = o.weight.unwrap_or(info.weight);
+            // The configuration can force read-only, never lift it.
+            let mut info = info;
+            if o.mode == Some(AccessMode::ReadOnly) {
+                info.mode = AccessMode::ReadOnly;
+            }
             out.push(Arc::new(Registered {
                 enabled: o.enabled.unwrap_or(true),
                 global: o.global.unwrap_or(info.global),
@@ -250,8 +276,9 @@ impl Engine {
                 info,
             }));
         }
+        // Results already on screen stay executable, but are checked against the new provider
+        // settings (access mode, action policy) when the user picks them.
         *self.inner.providers.write() = out;
-        self.inner.cache.lock().clear();
     }
 
     /// The registered providers with their effective settings.
@@ -281,11 +308,17 @@ impl Engine {
     /// Starts a search and returns its updates. A newer search cancels this one; its receiver
     /// then simply ends. Must be called within a Tokio runtime.
     pub fn search(&self, raw: &str) -> mpsc::UnboundedReceiver<SearchUpdate> {
-        let generation = self.inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let token = CancellationToken::new();
-        if let Some(old) = self.inner.current.lock().replace(token.clone()) {
-            old.cancel();
-        }
+        // Number and token are assigned under one lock: of two concurrent calls, the one with
+        // the higher generation is always the one whose token stays current.
+        let generation = {
+            let mut current = self.inner.current.lock();
+            let generation = self.inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some(old) = current.replace(token.clone()) {
+                old.cancel();
+            }
+            generation
+        };
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = self.inner.clone();
         let raw = raw.to_owned();
@@ -297,14 +330,15 @@ impl Engine {
 
     /// Runs an action of a result from the current (or a recent) result list.
     ///
-    /// `confirmed` must be `true` for actions that need confirmation under the policy; without it
-    /// the call returns [`ExecError::ConfirmationRequired`] and nothing happens. `query` is the
-    /// text the user typed, for frecency.
+    /// Actions that need confirmation under the policy run in two steps: the first call returns
+    /// [`ExecError::ConfirmationRequired`] with a token, and nothing happens; the second call
+    /// passes that token. A token is bound to the item and the action, can be used once and
+    /// expires after [`CONFIRMATION_TTL`]. `query` is the text the user typed, for frecency.
     pub async fn execute(
         &self,
         item_id: &str,
         action_id: &str,
-        confirmed: bool,
+        confirmation: Option<&str>,
         query: &str,
     ) -> Result<ExecResult, ExecError> {
         let (item, provider_id) = self.lookup(item_id).ok_or(ExecError::UnknownItem)?;
@@ -312,23 +346,19 @@ impl Engine {
             .find_action(action_id)
             .cloned()
             .ok_or_else(|| ExecError::UnknownAction(action_id.to_owned()))?;
+        // A result whose provider has been removed or reconfigured is not executed at all: its
+        // access mode and action policy can no longer be checked.
         let registered = self
             .inner
             .providers
             .read()
             .iter()
             .find(|r| r.info.id == provider_id)
-            .cloned();
-        let provider_name = registered
-            .as_ref()
-            .map_or_else(|| provider_id.clone(), |r| r.info.name.clone());
+            .cloned()
+            .ok_or(ExecError::UnknownItem)?;
 
-        if action.risk != Risk::Safe
-            && registered
-                .as_ref()
-                .is_some_and(|r| r.info.mode == AccessMode::ReadOnly)
-        {
-            self.audit(
+        if action.risk != Risk::Safe && registered.info.mode == AccessMode::ReadOnly {
+            self.audit_once(
                 &provider_id,
                 &item,
                 &action,
@@ -336,27 +366,50 @@ impl Engine {
                 Some("read-only".to_owned()),
             );
             return Err(ExecError::ReadOnly {
-                provider: provider_name,
+                provider: registered.info.name.clone(),
             });
         }
+        if let Err(reason) = action_allowed(&registered.info, &action) {
+            self.audit_once(
+                &provider_id,
+                &item,
+                &action,
+                AuditOutcome::Refused,
+                Some(reason.clone()),
+            );
+            return Err(ExecError::NotAllowed(reason));
+        }
         let policy = self.inner.config.read().confirm;
-        if needs_confirmation(action.risk, policy) && !confirmed {
+        if needs_confirmation(action.risk, policy)
+            && !self.take_confirmation(confirmation, &item.id, &action.id)
+        {
+            let token = self.issue_confirmation(&item.id, &action.id);
             return Err(ExecError::ConfirmationRequired {
                 risk: action.risk,
                 prompt: format!("{} \u{201c}{}\u{201d}?", action.title, item.title),
+                token,
             });
         }
 
-        let result = self
-            .run(&item, &action, &provider_id, registered.as_deref())
-            .await;
+        // Everything that changes a system is logged before it runs, so a crash in the middle
+        // still leaves a trace; if the log cannot be written, the action does not run.
         let audited = action.risk != Risk::Safe || matches!(action.kind, ActionKind::Invoke { .. });
-        if audited {
+        let audit_id = if audited {
+            match self.audit_start(&provider_id, &item, &action) {
+                Ok(id) => id,
+                Err(e) => return Err(ExecError::AuditUnavailable(e)),
+            }
+        } else {
+            None
+        };
+
+        let result = self.run(&item, &action, &provider_id, &registered).await;
+        if let Some(id) = audit_id {
             let (outcome, message) = match &result {
                 Ok(o) => (AuditOutcome::Ok, o.message.clone()),
                 Err(e) => (AuditOutcome::Failed, Some(e.to_string())),
             };
-            self.audit(&provider_id, &item, &action, outcome, message);
+            self.audit_finish(id, outcome, message);
         }
         if result.is_ok()
             && let Some(h) = &self.inner.history
@@ -367,6 +420,34 @@ impl Engine {
         result
     }
 
+    fn issue_confirmation(&self, item_id: &str, action_id: &str) -> String {
+        let mut pending = self.inner.confirmations.lock();
+        pending.retain(|_, c| c.issued.elapsed() < CONFIRMATION_TTL);
+        let token = new_token();
+        pending.insert(
+            token.clone(),
+            Confirmation {
+                item_id: item_id.to_owned(),
+                action_id: action_id.to_owned(),
+                issued: Instant::now(),
+            },
+        );
+        token
+    }
+
+    /// Consumes a confirmation token if it was issued for this item and action and is fresh.
+    fn take_confirmation(&self, token: Option<&str>, item_id: &str, action_id: &str) -> bool {
+        let Some(token) = token else { return false };
+        let mut pending = self.inner.confirmations.lock();
+        match pending.remove(token) {
+            Some(c) => {
+                c.item_id == item_id
+                    && c.action_id == action_id
+                    && c.issued.elapsed() < CONFIRMATION_TTL
+            }
+            None => false,
+        }
+    }
     /// Forgets a result in the history (it no longer shows up as recent or ranks higher).
     pub fn forget(&self, item_id: &str) {
         if let Some(h) = &self.inner.history
@@ -388,7 +469,7 @@ impl Engine {
         item: &Item,
         action: &Action,
         provider_id: &str,
-        registered: Option<&Registered>,
+        registered: &Registered,
     ) -> Result<ExecResult, ExecError> {
         let platform = &self.inner.platform;
         match &action.kind {
@@ -422,7 +503,6 @@ impl Engine {
                 ..ActionOutcome::default()
             }),
             ActionKind::Invoke { command, args } => {
-                let registered = registered.ok_or(ExecError::UnknownItem)?;
                 let native = item
                     .id
                     .strip_prefix(provider_id)
@@ -449,7 +529,56 @@ impl Engine {
         }
     }
 
-    fn audit(
+    fn audit_entry(
+        &self,
+        provider: &str,
+        item: &Item,
+        action: &Action,
+        outcome: AuditOutcome,
+        message: Option<String>,
+    ) -> AuditEntry {
+        AuditEntry {
+            at: now_unix(),
+            provider: provider.to_owned(),
+            item_id: item.id.clone(),
+            item_title: item.title.clone(),
+            action_id: action.id.clone(),
+            action_title: action.title.clone(),
+            risk: action.risk,
+            outcome,
+            message,
+        }
+    }
+
+    /// Records the start of an action. `Ok(None)` when auditing is off or there is no history
+    /// database; `Err` when the entry cannot be written.
+    fn audit_start(
+        &self,
+        provider: &str,
+        item: &Item,
+        action: &Action,
+    ) -> Result<Option<i64>, String> {
+        if !self.inner.config.read().audit {
+            return Ok(None);
+        }
+        let Some(h) = &self.inner.history else {
+            tracing::warn!("audit log enabled but no history database is available");
+            return Ok(None);
+        };
+        let entry = self.audit_entry(provider, item, action, AuditOutcome::Started, None);
+        h.audit(&entry).map(Some).map_err(|e| e.to_string())
+    }
+
+    fn audit_finish(&self, id: i64, outcome: AuditOutcome, message: Option<String>) {
+        if let Some(h) = &self.inner.history
+            && let Err(e) = h.audit_finish(id, outcome, message.as_deref())
+        {
+            tracing::warn!(error = %e, "cannot complete the audit log entry");
+        }
+    }
+
+    /// Records an action that did not run (refused).
+    fn audit_once(
         &self,
         provider: &str,
         item: &Item,
@@ -461,23 +590,76 @@ impl Engine {
             return;
         }
         let Some(h) = &self.inner.history else { return };
-        let entry = AuditEntry {
-            at: now_unix(),
-            provider: provider.to_owned(),
-            item_id: item.id.clone(),
-            item_title: item.title.clone(),
-            action_id: action.id.clone(),
-            action_title: action.title.clone(),
-            risk: action.risk,
-            outcome,
-            message,
-        };
-        if let Err(e) = h.audit(&entry) {
+        if let Err(e) = h.audit(&self.audit_entry(provider, item, action, outcome, message)) {
             tracing::warn!(error = %e, "cannot write the audit log");
+        }
+    }
+
+    /// Periodic maintenance: drops old usage and audit entries. Call at start-up and daily.
+    pub fn maintain(&self) {
+        let retention = self.inner.config.read().audit_retention;
+        if let Some(h) = &self.inner.history
+            && let Err(e) = h.prune(retention)
+        {
+            tracing::warn!(error = %e, "cannot prune the history");
         }
     }
 }
 
+/// Lifetime of a confirmation token.
+pub const CONFIRMATION_TTL: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone)]
+struct Confirmation {
+    item_id: String,
+    action_id: String,
+    issued: Instant,
+}
+
+/// A token nobody can guess from outside the process: time, a counter and the address of a
+/// fresh allocation, mixed with SipHash (randomly keyed per process by `RandomState`).
+fn new_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let state = std::collections::hash_map::RandomState::new();
+    let mut h = state.build_hasher();
+    h.write_u64(COUNTER.fetch_add(1, Ordering::SeqCst));
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    let marker = Box::new(0u8);
+    h.write_usize(std::ptr::from_ref::<u8>(&marker) as usize);
+    let a = h.finish();
+    let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
+    h2.write_u64(a);
+    format!("{a:016x}{:016x}", h2.finish())
+}
+
+/// Which actions a provider may offer. Results of remote providers come from data of other
+/// machines (router names, entity attributes, repository links), so they may only open web
+/// addresses; starting programs or showing local files is reserved for local providers.
+pub fn action_allowed(info: &ProviderInfo, action: &Action) -> Result<(), String> {
+    if !info.remote {
+        return Ok(());
+    }
+    match &action.kind {
+        ActionKind::Open { target } => match url::Url::parse(target) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") => Ok(()),
+            _ => Err(format!(
+                "{} may only open http(s) addresses, not {:?}",
+                info.name,
+                scry_common::redact::truncate(target, 80)
+            )),
+        },
+        ActionKind::Launch { .. } | ActionKind::Reveal { .. } => Err(format!(
+            "{} is a remote system and may not start programs or show local files",
+            info.name
+        )),
+        ActionKind::Copy { .. } | ActionKind::SetQuery { .. } | ActionKind::Invoke { .. } => Ok(()),
+    }
+}
 /// Whether an action of this risk asks for confirmation under the policy.
 pub fn needs_confirmation(risk: Risk, policy: ConfirmPolicy) -> bool {
     match (risk, policy) {
@@ -623,23 +805,43 @@ fn fan_out(
                 }
             }
             let started = Instant::now();
-            let call = tokio::time::timeout(timeout, registered.provider.search(&query));
-            let outcome = tokio::select! {
-                () = token.cancelled() => return,
-                r = call => r,
+            // The provider runs in its own task: a panic inside it ends only that task and is
+            // reported as a failure instead of leaving the provider pending forever.
+            let name = registered.info.name.clone();
+            let mut call = tokio::spawn(async move { registered.provider.search(&query).await });
+            let joined = tokio::select! {
+                () = token.cancelled() => {
+                    call.abort();
+                    return;
+                }
+                r = tokio::time::timeout(timeout, &mut call) => r,
             };
             let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let outcome = match outcome {
-                Ok(result) => Outcome {
+            let outcome = match joined {
+                Ok(Ok(result)) => Outcome {
                     result,
                     timed_out: false,
                     ms,
                 },
-                Err(_) => Outcome {
-                    result: Ok(Vec::new()),
-                    timed_out: true,
-                    ms,
-                },
+                Ok(Err(join_error)) => {
+                    tracing::error!(provider = %name, error = %join_error, "provider crashed");
+                    Outcome {
+                        result: Err(ProviderError::failed(format!(
+                            "{name} crashed while searching"
+                        ))
+                        .with_code("crashed")),
+                        timed_out: false,
+                        ms,
+                    }
+                }
+                Err(_) => {
+                    call.abort();
+                    Outcome {
+                        result: Ok(Vec::new()),
+                        timed_out: true,
+                        ms,
+                    }
+                }
             };
             let _ = otx.send((index, outcome));
         });
@@ -765,7 +967,17 @@ impl<'a> Collector<'a> {
         });
     }
 
-    fn finish(&self, tx: &mpsc::UnboundedSender<SearchUpdate>) {
+    fn finish(&mut self, tx: &mpsc::UnboundedSender<SearchUpdate>) {
+        // The final update never shows a provider as still running.
+        for p in &mut self.progress {
+            if p.state == ProviderState::Pending {
+                p.state = ProviderState::Failed {
+                    error: ProviderError::failed(format!("{} did not report a result", p.name))
+                        .with_code("no-result"),
+                    ms: 0,
+                };
+            }
+        }
         self.send(tx, true);
     }
 }
@@ -793,11 +1005,16 @@ fn rank_batch(
         let Some(m) = matcher.match_quality(&item) else {
             continue;
         };
-        if registered.info.mode == AccessMode::ReadOnly {
-            item.actions.retain(|a| a.risk == Risk::Safe);
-            if item.actions.is_empty() {
-                continue;
+        let read_only = registered.info.mode == AccessMode::ReadOnly;
+        item.actions.retain(|a| {
+            let allowed = action_allowed(&registered.info, a);
+            if let Err(reason) = &allowed {
+                tracing::debug!(provider = %registered.info.id, %reason, "action dropped");
             }
+            allowed.is_ok() && (!read_only || a.risk == Risk::Safe)
+        });
+        if item.actions.is_empty() {
+            continue;
         }
         item.id = format!("{}:{}", registered.info.id, item.id);
         let f = history.map_or(0.0, |h| h.frecency(&item.id, &query.text));

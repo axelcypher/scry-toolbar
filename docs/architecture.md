@@ -6,18 +6,20 @@ from the homelab (Proxmox, Komodo, Kubernetes, Home Assistant, OPNsense, UniFi, 
 actions; risky actions ask for confirmation. A status hub polls the homelab and publishes a health
 summary that other programs (the Tessera bar) read over a local IPC channel.
 
+This document describes the code as it is. Parts that later phases add are marked *(phase n)*.
+
 ## Goals
 
 | Goal | Consequence |
 |---|---|
-| Opens instantly | The process stays resident; the window is created hidden at start-up and only shown. First results within one frame of typing for local sources (budget 16 ms), remote results stream in. |
-| Low load | Idle CPU ≈ 0: no timers while hidden except the status poller (interval per source, default 60 s, backed off on errors, paused on battery saver / fullscreen). |
-| Never blocks | Every provider runs on the async runtime with its own deadline; a slow or dead system only removes its own results. |
-| Safe | Secrets never touch the config file or logs. Destructive actions need confirmation; integrations can be limited to read-only. |
-| Testable | All logic lives in UI-free crates. Integrations are tested against recorded API responses (mock HTTP server). |
-| Configurable | One TOML file with a JSON schema, validated with readable messages, reloaded live. Every option is also editable in the settings window. |
+| Opens instantly | The process stays resident; the window is created hidden at start-up and only shown *(phase 2)*. Local providers answer on every keystroke, remote ones are queried concurrently and stream in. |
+| Low load | No work while hidden except the status poller *(phase 4)*; remote providers are only asked after a short pause in typing (`search.remote_debounce`). |
+| Never blocks | Every provider runs in its own task with a deadline (`search.timeout`); a slow, failing or panicking provider only affects its own results. |
+| Safe | Secrets never touch the config file, logs or error messages. Actions are checked and executed by the engine, not by the user interface. |
+| Testable | All logic lives in UI-free crates. Integrations are tested against mock HTTP servers. |
+| Configurable | One TOML file with a JSON schema, validated with readable messages, reloaded live. |
 
-## Processes
+## Processes *(phase 2 and 7)*
 
 ```text
 scry.exe (resident, tray)                         scryctl.exe (CLI)
@@ -29,112 +31,118 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
  └─ Child processes on demand: claude / codex CLI, Everything IPC
 ```
 
-## Crates
+## Crates and dependencies
 
-| Crate | Responsibility |
-|---|---|
-| `scry-common` | Paths, logging (rolling files, redaction), shared error and time helpers. |
-| `scry-config` | Config model, defaults, validation with readable messages, JSON schema, live reload. |
-| `scry-secrets` | `SecretRef` (`credman:`, `vault:`, `env:`), resolvers for Windows Credential Manager and HashiCorp Vault (KV v2), cache, `SecretString`. |
-| `scry-net` | HTTP client factory: timeouts, retries with backoff, TLS options (custom CA, SHA-256 fingerprint pinning for self-signed hosts), header redaction. |
-| `scry-core` | Domain model (`Query`, `Item`, `Action`, `Provider`), query routing by keyword, fuzzy ranking with frecency, streaming search with cancellation, action policy and audit log, history store. |
-| `scry-local` | Local providers: Everything, applications, Obsidian, calculator and units, web search shortcuts, system commands, open windows. |
-| `scry-integrations` | One module per homelab system: typed API client, search provider, actions, status source. |
-| `scry-status` | Status hub: scheduling, health model, change events, history. |
-| `scry-ai` | Claude Code and Codex CLI runners (streamed output, cancellation, sessions). |
-| `scry-ipc` | Named pipe protocol (JSON lines), server and client. |
-| `scry-win` | Win32: global hotkey, foreground activation, fullscreen detection, autostart, single instance, icons. |
-| `app/` (`scry-app`) | Tauri glue: commands and events between engine and UI, windows, tray. |
-| `ui/` | Svelte 5 + TypeScript front end (launcher and settings). |
-| `scryctl` | Command line client. |
+| Crate | Depends on | Responsibility |
+|---|---|---|
+| `scry-common` | – | Paths, logging (rolling files), redaction of URLs, headers and known secret values. |
+| `scry-config` | – | Configuration model, defaults, tolerant loading with diagnostics, validation, JSON schema, live reload. |
+| `scry-net` | common, config | HTTP client per system: timeouts, retries of idempotent requests, TLS trust (Windows store, CA file, pinning), response size limits, classified errors without secrets. |
+| `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2), environment. |
+| `scry-core` | common, config, net, secrets | Domain model, keyword routing, ranking with frecency, concurrent streaming search, action policy, confirmation, audit log, history. |
+| `scry-win` *(phase 2)* | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme. |
+| `scry-local` *(phase 3)* | core, … | Local providers. |
+| `scry-integrations` *(phases 4–5)* | core, net, secrets, … | One module per homelab system. |
+| `scry-status`, `scry-ai`, `scry-ipc` *(phases 4, 6, 7)* | | Status hub, AI CLIs, named pipe. |
+| `app/` *(phase 2)* | everything above | Tauri glue: commands, events, windows, tray. |
 
-Dependencies point downwards only: `app → {core, local, integrations, status, ai, ipc, win} →
-{net, secrets, config} → common`. `scry-core` knows no concrete provider.
+`scry-core` knows no concrete provider; it uses `scry-net` and `scry-secrets` only to translate
+their errors into provider errors.
 
 ## Search pipeline
 
-1. **Parse.** The input is split into an optional keyword and the rest: `px web` routes to the
-   Proxmox provider, `ha licht` to Home Assistant, `= 2*21` to the calculator, `>` to commands.
-   Without a keyword every provider marked `global` takes part. Keywords are configurable.
-2. **Fan out.** The engine assigns the query a generation number and calls every selected provider
-   concurrently with a deadline (`search_timeout_ms`, default 1500). Each provider streams
-   batches back over a channel. A new keystroke cancels the previous generation.
-3. **Rank.** Items are scored with a fuzzy matcher (Smith-Waterman style, `nucleo-matcher`) on
-   title, then aliases and subtitle, combined with frecency (how often and how recently an item
-   was chosen for a similar query) and the provider weight. Ties are broken stably by provider
-   order and title.
-4. **Deliver.** The UI receives incremental updates (`generation`, items, provider state such as
-   `loading`, `error`, `unauthorised`) and keeps the selection stable while results arrive.
+1. **Route.** The input is split into an optional keyword and the text (`scry_core::query`).
+   Word keywords (`px`) activate when followed by a space (`px web`); symbol keywords (`=`, `>`)
+   activate immediately (`=2*21`). With a keyword, only the providers owning it are asked; without
+   one, every enabled provider with `global = true`. Keywords compare case-insensitively.
+2. **Fan out.** Each search gets a generation number and a cancellation token, assigned under
+   one lock so the newest of two concurrent searches always wins. Every provider runs in its own
+   task with the deadline `search.timeout`; remote providers first wait `search.remote_debounce`.
+   A new search cancels the previous one.
+3. **Rank** (`scry_core::rank`). `score = (0.7 · m + 0.3 · f) · w`:
+   * `m` (0–1.25) is the case-insensitive fuzzy match of the query words (any order, accents
+     ignored) against the title (weight 1.0), the item's keywords (0.9) and the subtitle (0.7),
+     plus 0.25 for an exact and 0.1 for a prefix title match. Providers that decide relevance
+     themselves set `Item::relevance` (clamped to 0–1, NaN dropped). Items matching nothing are
+     dropped.
+   * `f` (0–1) is the frecency from the history: every past choice counts `0.5^(age/half-life)`,
+     five times as much when it was chosen after a query that starts like the current one (or
+     that the current one starts with).
+   * `w` is the provider weight (0.1–3.0).
+
+   Ties are broken by provider id, then title (case-insensitive), then item id.
+4. **Deliver.** After every finished provider the engine sends a `SearchUpdate` with the complete
+   ranked list (at most `search.max_results`), the provider states (`pending`, `done`, `failed`,
+   `timed-out`) and the keyword scope. The last update has `done = true`; no provider is still
+   `pending` in it (a provider that crashed is reported as `failed` with code `crashed`).
+5. **Fallback.** When nothing matched, the providers owning the keyword `search.fallback` are
+   asked with the whole input (web search).
+6. **Recent.** An empty launcher shows recently chosen results from the history.
 
 ## Items and actions
 
-An `Item` has a stable id (`<provider>:<instance>:<kind>:<native id>`), title, subtitle, icon,
-optional badges (state, tags), a preview (key-value table or Markdown) and a list of actions.
-The first action is the default (Enter); others are reachable with Ctrl+Enter, Shift+Enter, Tab
-(action panel) and their own shortcuts.
+An `Item` has an id that is unique within its provider; the engine prefixes it with the provider
+id: `<provider id>:<native id>`, e.g. `proxmox.cluster:vm/100` (integration providers are named
+`<type>.<instance>`). It has a title, subtitle, icon, badges, extra match keywords, a preview
+(table, Markdown, text, image) and a list of actions; the first action is the default.
 
-Actions are described, not executed, by providers: `Open(url)`, `Launch(path, args)`,
-`Copy(text)`, `RevealInExplorer(path)`, `Invoke(provider action id, arguments)`. Each action has a
-risk level:
+Providers only *describe* actions: `open` (URL, file or folder), `launch` (program),
+`copy`, `reveal` (show in Explorer), `set-query` (drill-down) and `invoke` (a provider operation
+such as `vm.start`). The engine runs them; the user interface only sends an item id and an action
+id, which the engine resolves against its own recent result lists.
 
-| Risk | Example | Behaviour |
+| Risk | Example | Confirmation under `actions.confirm` |
 |---|---|---|
-| `safe` | open, copy, reveal | runs immediately |
-| `confirm` | start VM, deploy stack, toggle light | runs immediately unless `confirm_level` is stricter |
-| `dangerous` | stop / reboot VM, restart device, delete | inline confirmation (type Enter twice or press the shown key) |
+| `safe` | open, copy, reveal | never |
+| `change` | start a VM, deploy a stack, toggle a light | with `"changes"` |
+| `dangerous` | stop or reboot a VM, restart a device, delete | with `"dangerous"` (default) and `"changes"` |
 
-Per integration instance `mode = "read-only"` hides every non-`safe` action. Every executed
-`Invoke` is written to an audit log (time, item, action, result, never secrets).
+Rules the engine enforces for every execution:
+
+* **Confirmation** is two-step: the first call answers `ConfirmationRequired` with a token; only a
+  second call with that token runs the action. A token is bound to the item and the action, can
+  be used once and expires after two minutes.
+* **Read-only.** A provider whose `ProviderInfo::mode` is read-only, or whose
+  `[providers.<id>] mode` is `"read-only"`, offers and runs only safe actions.
+* **Remote providers** (whose data comes from other machines) may only open `http`/`https`
+  addresses; `launch`, `reveal` and other open targets are dropped from their results and refused.
+* **Stale results.** A result that is still on screen after a reconfiguration is checked against
+  the new provider settings; a result of a removed provider runs nothing.
+* **Audit.** Every action that changes something and every `invoke` is written to the audit log
+  *before* it runs (outcome `started`) and completed afterwards (`ok`/`failed`); refused actions
+  are logged as `refused`. If the entry cannot be written, the action does not run.
 
 ## Secrets
 
-Config values that hold credentials are `SecretRef`s:
+Config values that hold credentials are `SecretRef`s (`credman:`, `vault:`, `env:`); anything
+else is rejected as a probable pasted secret. `scry_secrets::Secrets::resolve` reads them when an
+integration needs them; a sealed or unreachable Vault fails only the references to Vault.
+Resolved values are `SecretString`s (wiped on drop, no `Display`, redacted `Debug`); intermediate
+buffers of the Credential Manager and the Vault sign-in are wiped too. `scry_net::Http` knows the
+secrets of its connection and removes them from every error, together with the URL (query
+parameters) of failed requests.
 
-```toml
-[[proxmox]]
-name = "cluster"
-url = "https://pve.example.internal:8006"
-token_id = "scry@pve!launcher"
-token_secret = "credman:scry/proxmox"            # Windows Credential Manager (default)
-# token_secret = "vault:kv/scry/proxmox#secret"  # HashiCorp Vault, KV v2, field "secret"
-# token_secret = "env:SCRY_PROXMOX_SECRET"
-```
+## Status hub *(phase 4)*
 
-The Vault resolver authenticates with a token stored in the Credential Manager (or AppRole) and
-caches values in memory with a TTL. If Vault is sealed or unreachable, the affected instances
-report `unauthorised` with the reason and every other integration keeps working. Resolved values
-live in `SecretString` (zeroised on drop, redacted in `Debug`).
+Integrations that implement a status source report health entries (`ok`, `degraded`, `down`,
+`unknown`). The hub polls each source on its own interval, debounces flapping, keeps a short
+history and emits change events to the launcher, the tray and the IPC channel.
 
-## Status hub
+## IPC *(phase 7)*
 
-Integrations that implement `StatusSource` report a list of `Health` entries (`ok`, `degraded`,
-`down`, `unknown`, with a short text and a link). The hub polls each source on its own interval,
-debounces flapping (a state must hold for two polls before `down` is reported), keeps a short
-history and emits change events. Consumers:
+Same conventions as `tessera-ipc`: a per-user named pipe, DACL limited to the user and `SYSTEM`,
+one JSON document per line.
 
-- the launcher (a status line under the search box, the `status` keyword),
-- tray icon colour and optional Windows notifications on changes,
-- the IPC channel (`status` request and `subscribe` notifications) for the Tessera bar.
+## AI *(phase 6)*
 
-## IPC
+`scry-ai` starts the official CLIs (`claude -p`, `codex exec`) with the user's own login and
+streams their output. Scry never reads, copies or stores their credentials.
 
-Same conventions as `tessera-ipc`: a per-user named pipe
-`\\.\pipe\scry-<session id>-<user SID>`, DACL limited to the user and `SYSTEM`, one JSON
-document per line. See [ipc.md](ipc.md) once phase 7 lands.
-
-## AI
-
-`scry-ai` starts the official CLIs (`claude -p --output-format stream-json`,
-`codex exec --json`) as child processes with the user's own login, streams their output into the
-launcher and can continue a session. Scry never reads, copies or stores their credentials. Usage
-counts against the user's plan.
-
-## Windows specifics
+## Windows specifics *(phase 2)*
 
 | Problem | Approach |
 |---|---|
-| Focus stealing rules | Show through `SetForegroundWindow` after an `AllowSetForegroundWindow`/input-simulation fallback, verified with `GetForegroundWindow`; the hotkey thread owns the activation. |
-| Fullscreen games | `SHQueryUserNotificationState` plus a monitor-covering foreground window check; the hotkey can be ignored or the window shown on another monitor (setting). |
-| Autostart | `HKCU\…\Run` for normal start; a scheduled task for "start elevated" (optional). |
-| Elevation | Scry runs unelevated by default; launching elevated programs uses `runas`. |
-| Multiple monitors / DPI | The window opens on the monitor with the cursor (setting: focused window, primary), per-monitor DPI aware v2. |
+| Focus stealing rules | `SetForegroundWindow` after the hotkey; fallbacks: attach to the foreground thread's input, then an empty Alt key stroke. |
+| Fullscreen games | `SHQueryUserNotificationState` plus a monitor-covering, caption-less foreground window; `general.fullscreen` decides. |
+| Autostart | `HKCU\…\Run`, respecting the user's choice in `StartupApproved`. |
+| Multiple monitors / DPI | Opens on the monitor chosen by `general.position`, sized for its DPI. |
