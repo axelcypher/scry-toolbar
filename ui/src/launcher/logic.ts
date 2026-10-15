@@ -1,0 +1,159 @@
+// Pure launcher logic: update ordering, selection, keyboard commands, highlighting.
+
+import type { Action, Ranked, SearchUpdate } from '../lib/types';
+
+/** Keeps the newest generation; an older update arriving late is ignored. */
+export function applyUpdate(current: SearchUpdate | null, incoming: SearchUpdate): SearchUpdate | null {
+  if (current && incoming.generation < current.generation) return current;
+  return incoming;
+}
+
+/**
+ * Index to select after the list changed: the previously selected item if it is still there,
+ * otherwise the same position (clamped), otherwise 0.
+ */
+export function keepSelection(previous: Ranked[], index: number, next: Ranked[]): number {
+  if (next.length === 0) return 0;
+  const id = previous[index]?.item.id;
+  if (id !== undefined) {
+    const found = next.findIndex((r) => r.item.id === id);
+    if (found >= 0) return found;
+  }
+  return Math.min(Math.max(index, 0), next.length - 1);
+}
+
+/** The keys of a keyboard event that matter here. */
+export interface KeyInput {
+  key: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+}
+
+export type Command =
+  | { type: 'move'; by: number }
+  | { type: 'page'; by: number }
+  | { type: 'run'; action: number }
+  | { type: 'run-nth'; index: number }
+  | { type: 'toggle-actions' }
+  | { type: 'escape' }
+  | { type: 'settings' }
+  | { type: 'refresh' }
+  | { type: 'forget' }
+  | { type: 'shortcut'; actionId: string }
+  | { type: 'none' };
+
+/** Context that changes what keys mean. */
+export interface KeyContext {
+  /** Actions of the selected result (for their own shortcuts). */
+  actions: Action[];
+  /** The search box has a text selection (Ctrl+C copies text, not the result). */
+  hasTextSelection: boolean;
+}
+
+/** Normalises a shortcut like "ctrl + shift + c" to "Ctrl+Shift+C". */
+export function normaliseShortcut(s: string): string {
+  const parts = s.split('+').map((p) => p.trim()).filter(Boolean);
+  const mods = new Set(parts.slice(0, -1).map((p) => p.toLowerCase()));
+  const key = parts.at(-1) ?? '';
+  const order = ['ctrl', 'alt', 'shift', 'win'];
+  const named = order.filter((m) => mods.has(m)).map((m) => m[0]!.toUpperCase() + m.slice(1));
+  return [...named, key.length === 1 ? key.toUpperCase() : key].join('+');
+}
+
+/** The shortcut string of a key event, in the same form. */
+export function eventShortcut(e: KeyInput): string {
+  const mods: string[] = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Win');
+  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  return [...mods, key].join('+');
+}
+
+/** Maps a key event to a launcher command. */
+export function keyToCommand(e: KeyInput, ctx: KeyContext): Command {
+  const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+  // A result's own shortcuts win over the defaults (but Ctrl+C keeps copying selected text).
+  const combo = eventShortcut(e);
+  const own = ctx.actions.find((a) => a.shortcut && normaliseShortcut(a.shortcut) === combo);
+  if (own && !(combo === 'Ctrl+C' && ctx.hasTextSelection)) {
+    return { type: 'shortcut', actionId: own.id };
+  }
+  switch (e.key) {
+    case 'ArrowDown':
+      return { type: 'move', by: 1 };
+    case 'ArrowUp':
+      return { type: 'move', by: -1 };
+    case 'PageDown':
+      return { type: 'page', by: 1 };
+    case 'PageUp':
+      return { type: 'page', by: -1 };
+    case 'Enter':
+      if (e.ctrlKey) return { type: 'run', action: 1 };
+      if (e.shiftKey) return { type: 'run', action: 2 };
+      return { type: 'run', action: 0 };
+    case 'Tab':
+      return plain ? { type: 'toggle-actions' } : { type: 'none' };
+    case 'Escape':
+      return { type: 'escape' };
+    case 'Delete':
+      return e.shiftKey ? { type: 'forget' } : { type: 'none' };
+    default:
+      break;
+  }
+  if (e.ctrlKey && !e.altKey) {
+    if (e.key === 'n' || e.key === 'j') return { type: 'move', by: 1 };
+    if (e.key === 'p' || e.key === 'k') return { type: 'move', by: -1 };
+    if (e.key === ',') return { type: 'settings' };
+    if (e.key === 'r') return { type: 'refresh' };
+  }
+  if (e.altKey && !e.ctrlKey && /^[1-9]$/.test(e.key)) {
+    return { type: 'run-nth', index: Number(e.key) - 1 };
+  }
+  return { type: 'none' };
+}
+
+export interface Segment {
+  text: string;
+  hit: boolean;
+}
+
+/**
+ * Splits `text` into segments, marking the characters that match the query words in order
+ * (case and accents ignored), similar to the engine's fuzzy matching.
+ */
+export function highlight(text: string, query: string): Segment[] {
+  const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const words = query.split(/\s+/).filter(Boolean).map(fold);
+  if (words.length === 0 || text.length === 0) return [{ text, hit: false }];
+  const chars = [...text];
+  const folded = chars.map((c) => fold(c));
+  const hits = new Array<boolean>(chars.length).fill(false);
+  for (const word of words) {
+    // Prefer a contiguous match; otherwise match characters in order.
+    const joined = folded.join('');
+    const at = joined.indexOf(word);
+    if (at >= 0 && folded.every((c) => c.length === 1)) {
+      for (let i = at; i < at + word.length; i++) hits[i] = true;
+      continue;
+    }
+    let pos = 0;
+    for (const ch of word) {
+      while (pos < folded.length && folded[pos] !== ch) pos++;
+      if (pos >= folded.length) break;
+      hits[pos] = true;
+      pos++;
+    }
+  }
+  const out: Segment[] = [];
+  chars.forEach((c, i) => {
+    const hit = hits[i] ?? false;
+    const last = out.at(-1);
+    if (last && last.hit === hit) last.text += c;
+    else out.push({ text: c, hit });
+  });
+  return out;
+}

@@ -750,3 +750,25 @@ async fn max_results_are_respected() {
     let (u, _) = last(s.engine.search("item")).await;
     assert_eq!(u.items.len(), 5);
 }
+
+/// Every error variant serialises (the user interface receives them as JSON).
+#[test]
+fn exec_errors_serialise_flat() {
+    let all = [
+        ExecError::UnknownItem,
+        ExecError::UnknownAction("x".into()),
+        ExecError::ConfirmationRequired { risk: Risk::Dangerous, prompt: "Stop?".into(), token: "t".into() },
+        ExecError::ReadOnly { provider: "PX".into() },
+        ExecError::Provider(ProviderError::failed("boom").with_code("crashed")),
+        ExecError::Platform("no".into()),
+        ExecError::NotAllowed("no".into()),
+        ExecError::AuditUnavailable("disk full".into()),
+    ];
+    for e in all {
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["error"], e.code());
+        assert_eq!(v["message"], e.to_string());
+    }
+    let v = serde_json::to_value(ExecError::ConfirmationRequired { risk: Risk::Change, prompt: "p".into(), token: "t".into() }).unwrap();
+    assert_eq!((v["risk"].as_str(), v["token"].as_str()), (Some("change"), Some("t")));
+}

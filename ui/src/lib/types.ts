@@ -1,0 +1,166 @@
+// Types mirroring the serialised Rust structures (scry-core, scry-config, app).
+
+export type Icon =
+  | { type: 'builtin'; value: string }
+  | { type: 'file'; value: string }
+  | { type: 'url'; value: string }
+  | { type: 'glyph'; value: string };
+
+export type Tone = 'neutral' | 'info' | 'ok' | 'warning' | 'error';
+
+export interface Badge {
+  text: string;
+  tone: Tone;
+}
+
+export type Preview =
+  | { type: 'table'; value: [string, string][] }
+  | { type: 'markdown'; value: string }
+  | { type: 'text'; value: string }
+  | { type: 'image'; value: string };
+
+export type Risk = 'safe' | 'change' | 'dangerous';
+
+export type ActionKind =
+  | { type: 'open'; target: string }
+  | { type: 'launch'; program: string; args: string[]; cwd: string | null; elevated: boolean }
+  | { type: 'copy'; text: string }
+  | { type: 'reveal'; path: string }
+  | { type: 'set-query'; text: string }
+  | { type: 'invoke'; command: string; args: unknown };
+
+export interface Action {
+  id: string;
+  title: string;
+  risk: Risk;
+  kind: ActionKind;
+  shortcut?: string;
+  icon?: Icon;
+}
+
+export interface Item {
+  id: string;
+  title: string;
+  subtitle?: string;
+  icon?: Icon;
+  badges?: Badge[];
+  keywords?: string[];
+  actions: Action[];
+  preview?: Preview;
+  relevance?: number;
+}
+
+export interface Ranked {
+  item: Item;
+  provider: string;
+  provider_name: string;
+  score: number;
+  confirm_default: boolean;
+}
+
+export interface ProviderError {
+  kind: 'config' | 'unavailable' | 'unauthorized' | 'unsupported' | 'invalid-request' | 'failed';
+  message: string;
+  code?: string;
+}
+
+export type ProviderState =
+  | { state: 'pending' }
+  | { state: 'done'; results: number; ms: number }
+  | { state: 'failed'; error: ProviderError; ms: number }
+  | { state: 'timed-out' };
+
+export type ProviderProgress = { id: string; name: string } & ProviderState;
+
+export interface Query {
+  raw: string;
+  text: string;
+  keyword: string | null;
+  generation: number;
+}
+
+export interface SearchUpdate {
+  generation: number;
+  query: Query;
+  items: Ranked[];
+  providers: ProviderProgress[];
+  scope: string[];
+  fallback: boolean;
+  done: boolean;
+}
+
+export interface ActionOutcome {
+  message?: string;
+  close: boolean;
+  refresh: boolean;
+  set_query?: string;
+}
+
+/** Why an action did not run (flat object, see `ExecError` in scry-core). */
+export interface ExecError {
+  error:
+    | 'unknown-item'
+    | 'unknown-action'
+    | 'confirmation-required'
+    | 'read-only'
+    | 'provider'
+    | 'platform'
+    | 'not-allowed'
+    | 'audit-unavailable';
+  message: string;
+  risk?: Risk;
+  prompt?: string;
+  token?: string;
+  provider?: string;
+  kind?: string;
+  code?: string;
+}
+
+export interface Diagnostic {
+  severity: 'warning' | 'error';
+  path: string;
+  line: number | null;
+  message: string;
+}
+
+export interface UiState {
+  version: string;
+  language: 'de' | 'en';
+  theme: 'dark' | 'light';
+  accent: string;
+  backdrop: 'none' | 'mica' | 'acrylic' | 'blur';
+  width: number;
+  visible_results: number;
+  font_scale: number;
+  animations: boolean;
+  status_line: boolean;
+  preview: boolean;
+  hotkey: string;
+  hotkey_error: string | null;
+  diagnostics: Diagnostic[];
+}
+
+export interface ProviderInfo {
+  id: string;
+  name: string;
+  keyword: string | null;
+  global: boolean;
+  remote: boolean;
+  mode: 'full' | 'read-only';
+  weight: number;
+  icon: Icon | null;
+}
+
+export interface ProviderSummary {
+  info: ProviderInfo;
+  enabled: boolean;
+  global: boolean;
+  keyword: string | null;
+  weight: number;
+  max_results: number;
+}
+
+export interface Shown {
+  reset: boolean;
+  query: string | null;
+}

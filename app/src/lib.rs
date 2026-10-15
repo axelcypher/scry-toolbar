@@ -1,0 +1,278 @@
+//! The Scry application: Tauri shell around the engine.
+
+mod appearance;
+mod builtin;
+mod commands;
+mod commands_app;
+mod launcher;
+mod reload;
+mod state;
+mod tray;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use parking_lot::{Mutex, RwLock};
+use scry_common::Paths;
+use scry_common::logging::{LogOptions, init as init_logging};
+use scry_core::{Engine, EngineConfig, History, Platform};
+use scry_secrets::Secrets;
+use tauri::{Manager, RunEvent, WindowEvent};
+
+use crate::launcher::ShowReason;
+use crate::state::{AppState, HOTKEY_LAUNCHER};
+
+/// Keeps the log writer's guard until the process exits, so buffered lines are flushed.
+static LOG_GUARD: Mutex<Option<scry_common::logging::WorkerGuard>> = Mutex::new(None);
+
+/// Error that prevents Scry from starting.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("{0}")]
+    Paths(#[from] scry_common::paths::PathError),
+    #[error("cannot create the data folders: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("cannot start the shell integration: {0}")]
+    Platform(String),
+    #[error("the user interface failed: {0}")]
+    Tauri(#[from] tauri::Error),
+}
+
+/// Reports a start error where the user sees it (a message box in release builds).
+pub fn fatal(error: &StartError) {
+    tracing::error!(%error, "Scry could not start");
+    eprintln!("Scry could not start: {error}");
+}
+
+/// Command line options.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Args {
+    autostart: bool,
+    settings: bool,
+    query: Option<String>,
+}
+
+fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
+    let mut out = Args::default();
+    let mut rest = Vec::new();
+    for a in args.into_iter().skip(1) {
+        match a.as_str() {
+            scry_win::autostart::AUTOSTART_ARG => out.autostart = true,
+            "--settings" => out.settings = true,
+            _ => rest.push(a),
+        }
+    }
+    if !rest.is_empty() {
+        out.query = Some(rest.join(" "));
+    }
+    out
+}
+
+/// Starts Scry. Returns only when the process quits.
+pub fn run() -> Result<(), StartError> {
+    let paths = Paths::from_env()?;
+    paths.create_all()?;
+    let loaded = scry_config::load_file(&paths.config_file()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        scry_config::load_str("")
+    });
+
+    let level = loaded.config.general.log_level.clone();
+    match init_logging(&LogOptions { dir: Some(&paths.log_dir), level: &level, stderr: cfg!(debug_assertions), max_files: 14 }) {
+        Ok(Some(guard)) => *LOG_GUARD.lock() = Some(guard),
+        Ok(None) => {}
+        Err(e) => eprintln!("logging is not available: {e}"),
+    }
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, "panic");
+        default_hook(info);
+    }));
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Scry starting");
+
+    let history = match History::open(&paths.data_dir.join("history.sqlite3"), loaded.config.search.frecency_half_life.get()) {
+        Ok(h) => Some(Arc::new(h)),
+        Err(e) => {
+            tracing::error!(error = %e, "history unavailable; using memory only");
+            History::in_memory(loaded.config.search.frecency_half_life.get()).ok().map(Arc::new)
+        }
+    };
+    let platform: Arc<dyn Platform> = Arc::new(scry_win::WinPlatform::new().map_err(StartError::Platform)?);
+    let engine = Engine::new(platform.clone(), history.clone(), EngineConfig::from(&loaded.config));
+    let store: Arc<dyn scry_secrets::CredentialStore> = Arc::from(scry_secrets::platform_store());
+    let secrets = Secrets::new(store.clone(), loaded.config.vault.as_ref());
+    let args = parse_args(std::env::args());
+
+    let state = Arc::new(AppState {
+        paths,
+        config: RwLock::new(Arc::new(loaded.config.clone())),
+        diagnostics: RwLock::new(loaded.diagnostics.clone()),
+        engine,
+        platform,
+        store,
+        secrets: RwLock::new(secrets),
+        history,
+        hotkeys: Mutex::new(None),
+        hotkey_error: RwLock::new(None),
+        providers: Arc::new(RwLock::new(Vec::new())),
+        last_hidden: Mutex::new(None),
+        watcher: Mutex::new(None),
+        quitting: std::sync::atomic::AtomicBool::new(false),
+    });
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // A second start shows this instance instead (with its query or settings).
+            let args = parse_args(argv);
+            if args.settings {
+                let _ = commands_app::run_app_command(app, commands_app::AppCommand::Settings(None));
+            } else {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || launcher::show(&handle, ShowReason::Explicit, args.query));
+            }
+        }))
+        .manage(state.clone())
+        .invoke_handler(tauri::generate_handler![
+            commands::ui_state_get,
+            commands::search,
+            commands::execute,
+            commands::forget,
+            commands::launcher_hide,
+            commands::launcher_resize,
+            commands::launcher_show,
+            commands::settings_open,
+            commands::providers,
+            commands::settings_load,
+            commands::settings_save,
+            commands::autostart_set,
+            commands::secrets_list,
+            commands::secrets_set,
+            commands::secrets_delete,
+            commands::vault_health,
+            commands::certificate_inspect,
+            commands::audit_entries,
+            commands::history_clear,
+            commands::config_reload,
+            commands::open_location,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let state = app.state::<Arc<AppState>>().inner().clone();
+            for d in state.diagnostics.read().iter() {
+                tracing::warn!("{d}");
+            }
+
+            // Hotkey: the callback runs on the hotkey thread; window work goes to the main thread.
+            let hk_handle = handle.clone();
+            match scry_win::hotkey::HotkeyManager::start(move |id| {
+                if id == HOTKEY_LAUNCHER {
+                    let h = hk_handle.clone();
+                    let _ = hk_handle.run_on_main_thread(move || launcher::toggle(&h));
+                }
+            }) {
+                Ok(m) => *state.hotkeys.lock() = Some(m),
+                Err(e) => tracing::error!(error = %e, "hotkeys unavailable"),
+            }
+            reload::register_providers(&handle, &state);
+            reload::register_hotkey(&state);
+            reload::watch(&handle, &state);
+            sync_autostart(&state);
+            state.engine.maintain();
+            spawn_maintenance(&state);
+
+            if let Some(w) = launcher::window(&handle) {
+                let ui = appearance::ui_state(&state);
+                launcher::style(&w, ui.backdrop, ui.theme == "dark");
+            }
+            tray::create(&handle)?;
+
+            if args.settings {
+                let _ = commands_app::run_app_command(&handle, commands_app::AppCommand::Settings(None));
+            } else if !args.autostart {
+                // Started by hand: show the launcher once so the user sees it is running.
+                launcher::show(&handle, ShowReason::Explicit, args.query.clone());
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::Focused(false) if window.label() == launcher::LABEL => {
+                let state = window.state::<Arc<AppState>>();
+                if state.config().general.hide_on_blur {
+                    launcher::hide(window.app_handle());
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } if window.label() == launcher::LABEL => {
+                // The launcher is never closed, only hidden.
+                api.prevent_close();
+                launcher::hide(window.app_handle());
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())?;
+
+    app.run(|handle, event| match event {
+        RunEvent::ExitRequested { api, code, .. } => {
+            // Closing the settings window must not end Scry; only "Quit" does.
+            let state = handle.state::<Arc<AppState>>();
+            if code.is_none() && !state.quitting.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
+            tracing::info!("Scry exiting");
+            LOG_GUARD.lock().take();
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+/// Brings the autostart entry in line with `general.autostart`, unless the user switched it off
+/// in Windows (that choice wins).
+fn sync_autostart(state: &AppState) {
+    use scry_win::autostart::{AutostartState, set, state as current};
+    let wanted = state.config().general.autostart;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let result = match current() {
+        Ok(AutostartState::DisabledByUser) => return,
+        Ok(AutostartState::Off) if wanted => set(true, &exe),
+        Ok(AutostartState::On { .. }) if !wanted => set(false, &exe),
+        Ok(AutostartState::On { command }) if command != scry_win::autostart::command_for(&exe) => set(true, &exe),
+        Ok(_) => return,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "cannot update autostart");
+    }
+}
+
+/// Prunes the history once a day.
+fn spawn_maintenance(state: &Arc<AppState>) {
+    let state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            state.engine.maintain();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Args {
+        parse_args(std::iter::once("scry".to_owned()).chain(list.iter().map(|s| (*s).to_owned())))
+    }
+
+    #[test]
+    fn command_line() {
+        assert_eq!(args(&[]), Args::default());
+        assert!(args(&["--autostart"]).autostart);
+        assert!(args(&["--settings"]).settings);
+        assert_eq!(args(&["px", "web"]).query.as_deref(), Some("px web"));
+    }
+}

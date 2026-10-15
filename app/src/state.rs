@@ -19,6 +19,7 @@ pub struct AppState {
     pub config: RwLock<Arc<Config>>,
     pub diagnostics: RwLock<Vec<Diagnostic>>,
     pub engine: Engine,
+    pub platform: Arc<dyn scry_core::Platform>,
     pub store: Arc<dyn CredentialStore>,
     pub secrets: RwLock<Secrets>,
     pub history: Option<Arc<History>>,

@@ -135,8 +135,11 @@ pub struct SearchUpdate {
 }
 
 /// Why an action did not run.
-#[derive(Debug, Clone, PartialEq, thiserror::Error, Serialize)]
-#[serde(tag = "error", rename_all = "kebab-case")]
+///
+/// Serialises as a flat object for the user interface:
+/// `{ "error": "<code>", "message": "<text>" }` plus `risk`, `prompt` and `token` for
+/// `confirmation-required`, `provider` for `read-only` and `kind`/`code` for `provider`.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ExecError {
     #[error("the result is no longer available; search again")]
     UnknownItem,
@@ -159,6 +162,47 @@ pub enum ExecError {
     NotAllowed(String),
     #[error("the audit log cannot be written, so the action was not run: {0}")]
     AuditUnavailable(String),
+}
+
+impl ExecError {
+    /// Stable code of the error.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownItem => "unknown-item",
+            Self::UnknownAction(_) => "unknown-action",
+            Self::ConfirmationRequired { .. } => "confirmation-required",
+            Self::ReadOnly { .. } => "read-only",
+            Self::Provider(_) => "provider",
+            Self::Platform(_) => "platform",
+            Self::NotAllowed(_) => "not-allowed",
+            Self::AuditUnavailable(_) => "audit-unavailable",
+        }
+    }
+}
+
+impl Serialize for ExecError {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(None)?;
+        map.serialize_entry("error", self.code())?;
+        map.serialize_entry("message", &self.to_string())?;
+        match self {
+            Self::ConfirmationRequired { risk, prompt, token } => {
+                map.serialize_entry("risk", risk)?;
+                map.serialize_entry("prompt", prompt)?;
+                map.serialize_entry("token", token)?;
+            }
+            Self::ReadOnly { provider } => map.serialize_entry("provider", provider)?,
+            Self::Provider(e) => {
+                map.serialize_entry("kind", &e.kind)?;
+                if let Some(code) = &e.code {
+                    map.serialize_entry("code", code)?;
+                }
+            }
+            _ => {}
+        }
+        map.end()
+    }
 }
 
 /// Result of a successful action.
