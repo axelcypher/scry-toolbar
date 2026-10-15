@@ -100,6 +100,32 @@ describe('Integrations page', () => {
     expect(screen.queryByText('AA:BB')).toBeNull();
   });
 
+  it('removes only the list item that was clicked', async () => {
+    render(Integrations, {
+      props: { schema, value: { services: [{ name: 'photos', url: 'https://photos.example.internal', aliases: ['a', 'a', 'b'] }] } },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /photos/ }));
+    expect(screen.getAllByRole('button', { name: 'Remove a' }).length).toBe(2);
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Remove a' })[1]!);
+    expect(screen.getAllByRole('button', { name: 'Remove a' }).length).toBe(1);
+    expect(screen.getByRole('button', { name: 'Remove b' })).toBeTruthy();
+  });
+
+  it('words a failed certificate check by its code', async () => {
+    handlers.certificate_inspect = () => {
+      throw { code: 'net.unreachable', message: 'certificate: cannot reach photos.example.internal: refused' };
+    };
+    setLanguage('de');
+    render(Integrations, { props: { schema, value: services() } });
+    await fireEvent.click(screen.getByRole('button', { name: /photos/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /Zertifikat abrufen/ }));
+    expect(
+      await screen.findByText(
+        'Fehlgeschlagen: Der Server ist nicht erreichbar (certificate: cannot reach photos.example.internal: refused).',
+      ),
+    ).toBeTruthy();
+  });
+
   it('adds and removes entries', async () => {
     render(Integrations, { props: { schema, value: { services: [] } } });
     expect(screen.getByText(/No web applications yet/)).toBeTruthy();
@@ -123,11 +149,23 @@ describe('Vault page', () => {
     expect(screen.getByText(/Save first/)).toBeTruthy();
   });
 
+  it('says which credential names Scry can store values under', async () => {
+    render(Vault, { props: { schema, value: { ...saved, token: 'credman:other/vault' }, saved } });
+    expect(screen.getByText('Scry can store a value only under a name that starts with "scry/".')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Store value…' })).toBeNull();
+  });
+
   it('reports a sealed or unreachable Vault', async () => {
     handlers.vault_health = () => ({ initialized: true, sealed: true, standby: false, version: null });
     render(Vault, { props: { schema, value: { ...saved }, saved } });
     await fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
     expect(await screen.findByText('Reachable but sealed')).toBeTruthy();
+    handlers.vault_health = () => {
+      throw { code: 'secret.vault-unreachable', message: 'Vault: cannot reach vault.example.internal' };
+    };
+    setLanguage('de');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Verbindung prüfen' }));
+    expect(await screen.findByText('Vault ist nicht erreichbar (Vault: cannot reach vault.example.internal).')).toBeTruthy();
   });
 });
 

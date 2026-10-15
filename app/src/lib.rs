@@ -5,6 +5,7 @@ mod autostart;
 mod builtin;
 mod commands;
 mod commands_app;
+mod errors;
 mod icons;
 mod launcher;
 mod reload;
@@ -160,7 +161,7 @@ pub fn run() -> Result<(), StartError> {
         watcher: Mutex::new(None),
         appearance_watcher: Mutex::new(None),
         settings_dirty: AtomicBool::new(false),
-        effects_failed: AtomicBool::new(false),
+        refused_backdrop: Mutex::new(None),
         windows_build: scry_win::window::windows_build(),
         local_sources: Mutex::new(sources::LocalSources::default()),
         copies,
@@ -304,7 +305,11 @@ pub fn run() -> Result<(), StartError> {
                 // Unsaved changes: the window asks (save, discard, cancel) and closes itself
                 // through `settings_close`.
                 api.prevent_close();
-                let _ = tauri::Emitter::emit(window, "settings-close-requested", ());
+                let _ = tauri::Emitter::emit(
+                    window,
+                    "settings-close-requested",
+                    commands_app::CloseRequest { quit: false },
+                );
             }
             _ => {}
         })

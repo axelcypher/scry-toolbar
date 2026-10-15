@@ -200,7 +200,7 @@ impl<'de> Deserialize<'de> for SecretRef {
 /// is most likely the secret itself.
 struct RefVisitor;
 
-const NOT_A_REFERENCE: &str =
+pub(crate) const NOT_A_REFERENCE: &str =
     "expected a secret reference such as \"credman:<name>\"; the value is not repeated here";
 
 impl<'de> serde::de::Visitor<'de> for RefVisitor {

@@ -48,6 +48,31 @@ pub fn backdrop_supported(backdrop: Backdrop, build: Option<u32>) -> bool {
     }
 }
 
+/// The backdrop the windows get: the configured one, unless Windows cannot draw it or refused it
+/// the last time it was tried. Without the effect a window would be transparent, so it draws an
+/// opaque background instead (`none`).
+pub fn effective_backdrop(
+    configured: Backdrop,
+    build: Option<u32>,
+    refused: Option<Backdrop>,
+) -> Backdrop {
+    if !backdrop_supported(configured, build) || refused == Some(configured) {
+        Backdrop::None
+    } else {
+        configured
+    }
+}
+
+/// What Windows refused, after trying `tried`: a refused effect is remembered (and not tried
+/// again until another one was chosen), a successful one clears the memory.
+pub fn after_styling(refused: Option<Backdrop>, tried: Backdrop, ok: bool) -> Option<Backdrop> {
+    match (tried, ok) {
+        (Backdrop::None, _) => refused,
+        (_, true) => None,
+        (_, false) => Some(tried),
+    }
+}
+
 /// The fallback accent when Windows reports none.
 const DEFAULT_ACCENT: &str = "#7c5cff";
 
@@ -60,14 +85,11 @@ pub fn ui_state(state: &AppState) -> UiState {
         state.hotkey_error.read().clone(),
         state.diagnostics.read().clone(),
     );
-    // Without the effect the window would be transparent: draw an opaque background instead.
-    if !backdrop_supported(ui.backdrop, state.windows_build)
-        || state
-            .effects_failed
-            .load(std::sync::atomic::Ordering::SeqCst)
-    {
-        ui.backdrop = Backdrop::None;
-    }
+    ui.backdrop = effective_backdrop(
+        ui.backdrop,
+        state.windows_build,
+        *state.refused_backdrop.lock(),
+    );
     ui
 }
 
@@ -169,5 +191,34 @@ mod tests {
         assert!(backdrop_supported(Backdrop::Acrylic, Some(19045)));
         assert!(!backdrop_supported(Backdrop::Acrylic, None));
         assert!(backdrop_supported(Backdrop::None, None));
+    }
+
+    #[test]
+    fn a_refused_backdrop_does_not_disable_the_others() {
+        let w11 = Some(22631);
+        // Mica was refused: the windows draw an opaque background instead of a transparent one.
+        let refused = after_styling(None, Backdrop::Mica, false);
+        assert_eq!(refused, Some(Backdrop::Mica));
+        assert_eq!(
+            effective_backdrop(Backdrop::Mica, w11, refused),
+            Backdrop::None
+        );
+        // Styling with the opaque background keeps the memory.
+        assert_eq!(after_styling(refused, Backdrop::None, true), refused);
+        // Another backdrop is tried; when Windows accepts it, Mica may be tried again later.
+        assert_eq!(
+            effective_backdrop(Backdrop::Acrylic, w11, refused),
+            Backdrop::Acrylic
+        );
+        let refused = after_styling(refused, Backdrop::Acrylic, true);
+        assert_eq!(refused, None);
+        assert_eq!(
+            effective_backdrop(Backdrop::Mica, w11, refused),
+            Backdrop::Mica
+        );
+        assert_eq!(
+            effective_backdrop(Backdrop::Mica, Some(19045), None),
+            Backdrop::None
+        );
     }
 }

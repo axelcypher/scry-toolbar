@@ -3,6 +3,7 @@
   import SchemaForm from '../SchemaForm.svelte';
   import { defaultsOf } from '../schema';
   import { equal } from '../diff';
+  import { commandErrorText } from '../messages';
   import { tx } from '../texts';
 
   let {
@@ -23,7 +24,7 @@
     try {
       health = await settingsApi.vaultHealth();
     } catch (e) {
-      health = String(e);
+      health = commandErrorText(e);
     }
   }
 </script>

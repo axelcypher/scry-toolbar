@@ -2,13 +2,13 @@
   import { onMount, tick } from 'svelte';
   import { Search, LoaderCircle, TriangleAlert, Settings as SettingsIcon } from '@lucide/svelte';
   import { api, isExecError, onConfigChanged, onHidden, onSearchUpdate, onShown } from '../lib/ipc';
-  import { actionLabel, hotkeyErrorText, setLanguage, t } from '../lib/i18n';
+  import { actionLabel, hotkeyErrorText, providerErrorText, setLanguage, t } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
   import type { Action, ExecError, Ranked, SearchUpdate, UiState } from '../lib/types';
   import ActionPanel from './ActionPanel.svelte';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
-  import { applyUpdate, canConfirm, keepSelection, keyToCommand } from './logic';
+  import { applyUpdate, canConfirm, keepSelection, keyToCommand, repeatsWhileHeld } from './logic';
 
   /** Width from which the preview is shown next to the results without asking. */
   const WIDE = 900;
@@ -192,9 +192,13 @@
     }
     const hasTextSelection = input ? input.selectionStart !== input.selectionEnd : false;
     const cmd = keyToCommand(e, { actions: current?.item.actions ?? [], hasTextSelection });
+    if (cmd.type === 'none') return;
+    if (e.repeat && !repeatsWhileHeld(cmd)) {
+      // A held key runs, toggles or forgets once; only moving the selection repeats.
+      e.preventDefault();
+      return;
+    }
     switch (cmd.type) {
-      case 'none':
-        return;
       case 'move':
         move(cmd.by);
         break;
@@ -202,7 +206,6 @@
         page(cmd.by);
         break;
       case 'run':
-        if (e.repeat) break; // a held Enter runs an action once
         // Ctrl/Shift+Enter run the second/third action only; there is no fallback to the first.
         void runAction(current, current?.item.actions[cmd.action]);
         break;
@@ -397,7 +400,7 @@
       <h2>{t('problems.title')}</h2>
       <ul>
         {#each problems as p (p.id)}
-          <li><strong>{p.name}</strong>: {p.state === 'failed' ? p.error.message : t('provider.timeout')}</li>
+          <li><strong>{p.name}</strong>: {p.state === 'failed' ? providerErrorText(p.error) : t('provider.timeout')}</li>
         {/each}
       </ul>
     </section>
@@ -417,7 +420,7 @@
         <span class="toast {toast.tone}" role="status">{toast.text}</span>
       {:else}
         {#each problems as p (p.id)}
-          <button class="problem" title={p.state === 'failed' ? p.error.message : t('provider.timeout')} onclick={() => (detailsOpen = !detailsOpen)} aria-expanded={detailsOpen}>
+          <button class="problem" title={p.state === 'failed' ? providerErrorText(p.error) : t('provider.timeout')} onclick={() => (detailsOpen = !detailsOpen)} aria-expanded={detailsOpen}>
             <TriangleAlert size={12} />{p.name}: {p.state === 'failed' ? t('provider.failed') : t('provider.timeout')}
           </button>
         {/each}
