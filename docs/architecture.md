@@ -45,7 +45,8 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 | `scry-win` | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme. |
 | `scry-local` | config, core, win (Windows only) | Local providers: applications, files (Everything), Obsidian, calculator, web search, system commands, windows, recently copied. Platform-neutral logic behind small traits (`AppCatalog`, `FileIndex`, `SystemControl`, `WindowSource`), Windows backends in `*_win.rs`. |
 | `scry-integrations` *(phases 4–5)* | core, net, secrets, … | One module per homelab system. |
-| `scry-status`, `scry-ai`, `scry-ipc` *(phases 4, 6, 7)* | | Status hub, AI CLIs, named pipe. |
+| `scry-ai` | config, core, win (Windows only) | Claude Code and Codex through their command line programs: locating, argument vectors, JSON line parsers, the runner (job object, limits), conversations in memory, the launcher providers `ai`, `cc`, `cx`. |
+| `scry-status`, `scry-ipc` *(phases 4, 7)* | | Status hub, named pipe. |
 | `app/` | everything above | Tauri glue: commands, events, windows, tray. |
 
 `scry-core` knows no concrete provider; it uses `scry-net` and `scry-secrets` only to translate
@@ -135,10 +136,25 @@ history and emits change events to the launcher, the tray and the IPC channel.
 Same conventions as `tessera-ipc`: a per-user named pipe, DACL limited to the user and `SYSTEM`,
 one JSON document per line.
 
-## AI *(phase 6)*
+## AI
 
-`scry-ai` starts the official CLIs (`claude -p`, `codex exec`) with the user's own login and
-streams their output. Scry never reads, copies or stores their credentials.
+`scry-ai` starts the official command line programs (`claude -p`, `codex exec`) with the user's
+own login and streams their output; Scry never reads, copies or stores their credentials.
+
+1. The provider of `cc`/`cx`/`ai` only describes the question (an `ai.ask` action with tool and
+   text); it cannot start anything. Enter in the launcher calls `ai_ask`.
+2. `AiHub::ask` adds a conversation (the last eight are kept, in memory) and starts a task:
+   `locate` finds the program, `args` builds the read-only argument vector, `run` starts it
+   without a shell (stdin closed, no console window, a job object), reads stdout as JSON lines
+   with limits and keeps the end of stderr. A new question to the same program cancels the
+   running one.
+3. The parser of the program turns lines into deltas, warnings, the session id and the final
+   result; the hub forwards them as `ai-event`s to the launcher window only, which shows them in
+   its answer view.
+4. Follow-ups resume the program's session; copy and "open in terminal" take only the
+   conversation number, the backend builds the text and the command line.
+
+Details and the exact command lines: [AI tools](ai.md).
 
 ## Windows specifics
 

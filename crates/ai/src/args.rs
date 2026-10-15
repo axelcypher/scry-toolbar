@@ -26,7 +26,10 @@
 //! `-c approval_policy="never"` makes anything that would need an approval fail instead of
 //! waiting. `--ignore-user-config` leaves out `~/.codex/config.toml` (MCP servers, profiles; the
 //! login is still used), and `-c features.<name>=false` switches off the built-in features that
-//! act outside the sandbox (apps, browser and computer use). A follow-up is
+//! act outside the sandbox (apps, browser and computer use, local automation); a feature name a
+//! version does not know is ignored by Codex (it may say so as a warning). The sandbox still
+//! lets the agent read what the user can read; it cannot change files or reach the network from
+//! its commands. A follow-up is
 //! `codex exec resume <thread id>`, which has no `--sandbox` or `-C` option: the sandbox is set
 //! with `-c sandbox_mode="read-only"` and the folder is the process's working folder. With
 //! `keep_sessions = false`, `--ephemeral` keeps the session from being written.
@@ -49,6 +52,8 @@ pub const CODEX_DISABLED_FEATURES: &[&str] = &[
     "browser_use",
     "browser_use_external",
     "computer_use",
+    "in_app_browser",
+    "in_app_local_automation",
 ];
 
 /// Longest question (with the earlier exchange, if it is sent along) passed to a program.
@@ -317,6 +322,10 @@ mod tests {
                 "features.browser_use_external=false",
                 "-c",
                 "features.computer_use=false",
+                "-c",
+                "features.in_app_browser=false",
+                "-c",
+                "features.in_app_local_automation=false",
                 "--",
                 "why?"
             ]

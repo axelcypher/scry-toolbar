@@ -67,6 +67,16 @@ keyword = "wiki"
 name = "Wikipedia"
 url = "https://de.wikipedia.org/w/index.php?search={query}"
 
+# Claude Code ("cc …") and Codex ("cx …") through their own programs and logins; "ai …" asks
+# the default one. Nothing is sent before Enter.
+[ai]
+default_tool = "claude"
+timeout = "5m"
+
+[ai.codex]
+# Found on PATH (or behind the npm shim) when unset.
+# path = 'C:\Users\me\AppData\Roaming\npm\node_modules\@openai\codex\...\codex.exe'
+
 # Overrides for built-in providers, keyed by provider id.
 [providers.files]
 keyword = "f"

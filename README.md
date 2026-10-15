@@ -36,7 +36,8 @@ result.
 | `crates/secrets` | Credential Manager, Vault, environment |
 | `crates/net` | HTTP client: TLS trust and pinning, retries, error classification |
 | `crates/core` | Search engine: providers, routing, ranking, actions, history, audit |
-| `crates/win` | Windows: shell, clipboard, hotkey, focus, fullscreen, monitors, autostart, theme |
+| `crates/win` | Windows: shell, clipboard, hotkey, focus, fullscreen, monitors, autostart, theme, job objects |
+| `crates/ai` | Claude Code and Codex through their command line programs ([AI tools](docs/ai.md)) |
 | `app/` | Tauri application `scry.exe`: windows, tray, commands, built-in providers |
 | `ui/` | Svelte 5 + TypeScript user interface (launcher and settings) |
 | `docs/` | [Architecture](docs/architecture.md), [configuration](docs/configuration.md), [roadmap](docs/roadmap.md), [reviews](docs/reviews/README.md) |

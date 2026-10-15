@@ -25,13 +25,52 @@ Its design rules:
   change no system and are not recorded.
 - **Each window gets only the commands it needs.** Every backend command has its own
   permission; the launcher, which shows data of other systems, may only search, run actions
-  through the engine and size its window. The settings window may in addition edit the
+  through the engine, size its window and ask the AI tools (ask, follow up, cancel, copy and
+  open in terminal its own conversations). The settings window may in addition edit the
   configuration and Scry's own credentials: only Credential Manager entries starting with
   `scry/` can be listed, written or deleted, other programs' entries stay out of reach, and the
   backend checks the prefix itself. Certificates can only be inspected for `https://`
-  addresses.
+  addresses. Only the settings window may look for the AI programs (`ai_check`).
 - **AI tools** are used only through their official command line programs with the user's own
-  login; Scry never reads, copies or stores their credentials.
+  login; Scry never reads, copies or stores their credentials (see below).
+
+## AI tools
+
+- **Official programs, own login.** Claude Code and Codex are asked through `claude.exe` and
+  `codex.exe` as the user has installed and signed in to them. Scry has no API keys, never reads
+  `~/.claude*` or `~/.codex` (credentials, sessions, settings), never copies or stores their
+  credentials and passes no secrets to them. Signing in happens in the programs themselves
+  (`claude`, `codex login`).
+- **Only explicit questions are sent.** Typing in the launcher sends nothing; Enter on an "ask"
+  result or in the follow-up box does. What is sent is the question (and, with
+  `keep_sessions = false`, the earlier exchange of that conversation). Every question uses the
+  user's own subscription; whether its terms allow this use is for the user to check.
+- **No shell, no scripts.** The programs are started directly with an argument vector; the
+  question follows `--`, so it is never read as an option, and no shell interprets `&`, `|` or
+  `%VAR%`. npm shims (`.cmd`, `.ps1`) are refused; for Codex the native `codex.exe` of the npm
+  package is used. stdin is closed. The program runs without a console window, in an empty
+  working folder, inside a Windows job object: cancelling (Esc, a new question), the time limit
+  or the end of the answer ends it and everything it started.
+- **Answer, don't act.** Claude Code gets web search as its only tool (`--tools WebSearch`),
+  the tools that run commands or change files are denied as well, and no MCP servers are loaded
+  (`--strict-mcp-config`). Codex runs in its read-only sandbox with `approval_policy="never"`,
+  without `~/.codex/config.toml` (`--ignore-user-config`, so no MCP servers of the user) and with
+  the features that act outside the sandbox switched off (apps, browser and computer use, local
+  automation). The read-only sandbox still lets Codex's commands read what the user can read;
+  its answers are shown in the launcher. "Open in terminal" starts the user's normal,
+  interactive program, with the user's own settings and permissions.
+- **Bounded and parsed defensively.** Output is read as JSON lines with limits on line length,
+  total output and answer length; unknown events and lines that are not JSON are ignored;
+  session ids are passed on only when they consist of letters, digits, `-` and `_`. Answers are
+  shown as sanitised Markdown (no HTML, scripts or images; links do not navigate).
+- **Nothing on disk, nothing in the logs.** Conversations are kept in memory only (the last
+  eight). Scry's log records lengths, durations, exit codes and error codes, never questions or
+  answers. Copying goes through Scry's clipboard function, like any other copy (it shows up
+  under "recently copied", in memory). The programs keep their own sessions in their own folders
+  unless `keep_sessions = false`.
+- **The web view names conversations, not commands.** Copy and "open in terminal" take only a
+  conversation number: the text to copy and the command line to start (program, `--resume`/
+  `resume` with the session id, working folder) are built by the backend.
 
 ## Local sources
 

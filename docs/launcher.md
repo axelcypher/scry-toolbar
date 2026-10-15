@@ -69,6 +69,7 @@ under [`[providers.<id>]`](configuration.md#providersid).
 | Status | `!` | The checks of the homelab systems: `!` alone what needs attention, `! *` all of them, `! text` the matching ones |
 | Web applications | `web` | The service catalogue (`[[integrations.services]]`) |
 | Homelab systems | `px`, `pbs`, `ko`, `dk`, `gl`, `k8s`, `argo` | Proxmox VE, Proxmox Backup Server, Komodo, Docker, Glances, Kubernetes, Argo CD; each instance can have its own keyword |
+| AI tools | `cc`, `cx`, `ai` | A question to Claude Code, Codex or the default one; sent only on Enter (see [AI tools](ai.md)) |
 
 **Applications.** Programs from the Start menu (yours and the machine's) and the Apps folder,
 with their own icons. Enter starts the program; further actions run it as administrator,
@@ -136,8 +137,16 @@ system's web interface. The systems themselves answer under their keywords (`px 
 in [Homelab integrations](integrations.md). Results that come from a system which stopped
 answering carry the badge *stale*.
 
-Results that describe a moment (a calculation, a web search, an open window) are not remembered
-as recently used.
+**AI tools (`cc`, `cx`, `ai`).** `cc how do I …` shows "Ask Claude Code: how do I …"; typing
+sends nothing. Enter sends the question to the program, with your own login, and opens the
+answer view instead of the results: the answer streams in as Markdown, a box below takes
+follow-up questions, `Ctrl+C` copies the answer, `Ctrl+Shift+C` the conversation, `Ctrl+T`
+continues it in a terminal and `Ctrl+N` asks something new. `Esc` cancels a running answer, a
+second `Esc` goes back to the search. An answer keeps running while the launcher is hidden. How
+the programs are started and what they may do: [AI tools](ai.md).
+
+Results that describe a moment (a calculation, a web search, an open window, a question to an
+AI tool) are not remembered as recently used.
 
 ## Confirmation
 

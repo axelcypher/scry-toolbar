@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Phase 6 – AI
+
+- `scry-ai`: Claude Code and Codex through their official command line programs with the user's
+  own login. Finds `claude.exe`/`codex.exe` (configured path, `PATH`, the native `codex.exe`
+  behind an npm shim; scripts are never started), runs a question without a shell (stdin closed,
+  empty working folder, time limit, bounded output, the whole process tree ended on cancel),
+  parses the JSON lines of both programs defensively, keeps conversations in memory only and
+  continues them through the programs' sessions (`--resume`, `exec resume`). Tool policy:
+  Claude Code with web search only and no MCP servers, Codex in its read-only sandbox without
+  the user's `config.toml`.
+- Launcher: keywords `cc`, `cx` and `ai`; Enter opens the answer view (streamed, sanitised
+  Markdown, follow-ups, copy answer or conversation, open in terminal, new question; Esc cancels,
+  a second Esc goes back). Answers keep running while the launcher is hidden.
+- App: commands `ai_ask`, `ai_follow_up`, `ai_cancel`, `ai_conversation`, `ai_copy`,
+  `ai_open_terminal` for the launcher, `ai_check` for the settings window only.
+- `scry-win`: job objects with kill-on-close (`ProcessTree`).
+- `scry-config`: `[ai]`, `[ai.claude]`, `[ai.codex]` with validation.
+- Settings: page "AI" with what was found (path, version) and the settings.
+- Docs: `docs/ai.md`, `[ai]` in `docs/configuration.md`, "AI tools" in `SECURITY.md`.
+
 ### Phase 4 – Infrastructure
 
 - `scry-status`: status hub that polls every source on its own schedule (with jitter), confirms

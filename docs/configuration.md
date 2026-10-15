@@ -197,6 +197,37 @@ File search through Everything.
 
 Notes larger than 2 MB are not indexed; a vault is indexed up to 50 000 notes.
 
+## `[ai]`
+
+Questions to Claude Code (`cc`) and Codex (`cx`) through their own command line programs and
+logins; `ai` asks the default one. Nothing is sent before Enter. What is sent, the tool policy
+and the sessions are described in [AI tools](ai.md).
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Offer the AI keywords in the launcher. |
+| `default_tool` | `"claude"` | `"claude"` or `"codex"`: the program `ai` asks. If it is switched off, `ai` asks the other one (warning). |
+| `timeout` | `"5m"` | Time an answer may take (10s–60m); then the program is ended. |
+| `working_dir` | – | Folder the programs run in (a full path that exists); unset: an empty folder `ai` in Scry's data folder, created when needed. |
+| `keep_sessions` | `true` | Let the programs keep their sessions, so follow-ups continue them and "Open in terminal" resumes them. `false`: Claude Code gets `--no-session-persistence`, Codex `--ephemeral`; follow-ups send the earlier exchange along. |
+
+`[ai.claude]` and `[ai.codex]`:
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Offer this program (`cc`, `cx`). |
+| `path` | – | Full path of `claude.exe` / `codex.exe`; unset: looked for on `PATH` (for Codex also the native program behind an npm shim). A path that is not an `.exe` is reported; scripts (`.cmd`, `.bat`, `.ps1`) are never started. A relative path is ignored. |
+| `model` | – | Passed as `--model` (Claude Code) or `-m` (Codex); unset: the program's own choice. Letters, digits and `- _ . : / [ ]`, not starting with `-`; anything else is ignored with a warning. |
+
+```toml
+[ai]
+default_tool = "codex"
+timeout = "10m"
+
+[ai.claude]
+path = 'C:\Users\me\.local\bin\claude.exe'
+```
+
 ## `[providers.<id>]`
 
 Overrides for one provider, e.g. `[providers.files]`.
