@@ -52,6 +52,11 @@ export const diagnosticTexts: Record<string, string> = {
   'ca-file-missing': '{file} existiert nicht; vertraut wird nur dem Zertifikatspeicher von Windows',
   'section-too-broken': 'Zu viele Fehler; der Abschnitt verwendet seine Voreinstellungen',
   'vault-duplicate': '{path} steht zweimal da; der Vault wird einmal gelesen',
+  'ai-working-dir-relative': '{path} ist kein vollständiger Pfad; verwendet wird der leere Ordner in Scrys Datenordner',
+  'ai-path-relative': '{path} ist kein vollständiger Pfad; das Programm wird im PATH gesucht',
+  'ai-path-not-exe': '{path} ist kein Programm (.exe); Skripte wie .cmd- oder .ps1-Dateien startet Scry nie',
+  'ai-invalid-model': 'Ungültiger Modellname „{model}“ (Buchstaben, Ziffern und - _ . : / [ ], nicht mit - beginnend); es gilt die Wahl des Programms',
+  'ai-default-disabled': 'Das Standardprogramm ist ausgeschaltet; „ai“ fragt {tool}',
   'vault-path-relative': '{path} ist kein vollständiger Pfad (wie C:\\Notizen oder \\\\server\\freigabe\\Notizen); der Vault wird nicht gefunden',
   'tls-insecure':
     'Die Zertifikatsprüfung ist aus: Jeder auf dem Netzweg kann die Zugangsdaten mitlesen; besser fingerprint_sha256 verwenden',

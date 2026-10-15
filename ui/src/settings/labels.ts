@@ -151,6 +151,17 @@ export const fields: Record<string, Entry> = {
   'HealthCheck.enabled': { label: L('Prüfen', 'Check'), help: L('Den Dienst in der Statusübersicht prüfen.', 'Check the service in the status hub.') },
   'HealthCheck.path': { label: L('Pfad', 'Path'), help: L('Relativ zur Adresse, z. B. „/api/health“; leer: „/“.', 'Relative to the address, e.g. "/api/health"; empty: "/".') },
   'HealthCheck.expect_status': { label: L('Erwartete Statuscodes', 'Expected status codes'), help: L('Leer: jeder Code 2xx oder 3xx.', 'Empty: any 2xx or 3xx code.') },
+
+  'Ai.enabled': { label: L('KI-Werkzeuge anbieten', 'Offer the AI tools'), help: L('Fragen an Claude Code und Codex im Launcher (Keywords ai, cc, cx).', 'Questions to Claude Code and Codex in the launcher (keywords ai, cc, cx).') },
+  'Ai.default_tool': { label: L('Standardprogramm', 'Default program'), help: L('Wen das Keyword „ai“ fragt.', 'Who the keyword "ai" asks.') },
+  'Ai.timeout': { label: L('Zeitlimit pro Antwort', 'Time limit per answer'), help: L('Danach wird das Programm beendet (10 s bis 60 min).', 'After this the program is ended (10s to 60m).') },
+  'Ai.working_dir': { label: L('Arbeitsordner', 'Working folder'), help: L('Ordner, in dem die Programme laufen; leer: ein leerer Ordner in Scrys Datenordner.', 'Folder the programs run in; empty: an empty folder in Scry\'s data folder.') },
+  'Ai.keep_sessions': { label: L('Sitzungen behalten', 'Keep sessions'), help: L('Die Programme speichern ihre Sitzung: Rückfragen setzen sie fort, „Im Terminal öffnen“ nimmt sie wieder auf. Aus: Rückfragen schicken den bisherigen Verlauf mit.', 'The programs keep their session: follow-ups continue it, "Open in terminal" resumes it. Off: follow-ups send the earlier exchange along.') },
+  'Ai.claude': { label: L('Claude Code', 'Claude Code'), help: L('Das Programm claude.exe.', 'The program claude.exe.') },
+  'Ai.codex': { label: L('Codex', 'Codex'), help: L('Das Programm codex.exe.', 'The program codex.exe.') },
+  'AiTool.enabled': { label: L('Anbieten', 'Offer'), help: L('Im Launcher anbieten (Keyword cc bzw. cx).', 'Offer it in the launcher (keyword cc or cx).') },
+  'AiTool.path': { label: L('Programm', 'Program'), help: L('Pfad der .exe; leer: im PATH suchen. Skripte (.cmd, .ps1) startet Scry nie.', 'Path of the .exe; empty: looked for on PATH. Scry never starts scripts (.cmd, .ps1).') },
+  'AiTool.model': { label: L('Modell', 'Model'), help: L('Wird an das Programm weitergegeben; leer: dessen eigene Wahl.', 'Passed to the program; empty: its own choice.') },
 };
 
 /** Option labels for enum values, by type name and value. */
@@ -178,6 +189,8 @@ const options: Record<string, Text> = {
   'VaultAuthMethod.approle': L('AppRole', 'AppRole'),
   'AccessMode.full': L('Vollzugriff', 'Full access'),
   'AccessMode.read-only': L('Nur lesen', 'Read-only'),
+  'AiToolKind.claude': L('Claude Code', 'Claude Code'),
+  'AiToolKind.codex': L('Codex', 'Codex'),
 };
 
 /** The entry of a field: its type's own, else the common one of integration entries. */
