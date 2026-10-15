@@ -139,7 +139,8 @@ integration! {
     pub struct AuthentikConfig: "authentik" {
         /// Address, e.g. "https://auth.example.internal".
         pub url: HttpUrl,
-        /// API token (Directory → Tokens and App passwords, intent "API").
+        /// API token (Directory → Tokens and App passwords, intent "API") of a user who may
+        /// view applications and outposts.
         pub token: SecretRef,
     }
 }
@@ -224,7 +225,8 @@ integration! {
         pub url: Option<HttpUrl>,
         /// Fine-grained or classic token with read access to the repositories (and Actions).
         pub token: SecretRef,
-        /// Users or organisations whose repositories are listed; the token owner's when empty.
+        /// Users or organisations whose repositories are listed; all the token may access
+        /// (own, collaborations, organisations) when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub owners: Vec<String>,
     }

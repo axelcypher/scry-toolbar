@@ -22,10 +22,21 @@
 //! | `unifi` | [`unifi`] | `unifi` |
 //! | `synology` | [`synology`] | `nas` |
 //! | `vault` | [`vault`] | `vault` |
+//! | `authentik` | [`authentik`] | `auth` |
+//! | `uptime_kuma` | [`uptime_kuma`] | `kuma` |
+//! | `traefik` | [`traefik`] | `traefik` |
+//! | `gitea` | [`gitea`] | `git` |
+//! | `github` | [`github`] | `ghub` |
+//!
+//! [`forge`] holds what Gitea and GitHub share.
 
 pub mod argocd;
+pub mod authentik;
 pub mod common;
 pub mod docker;
+pub mod forge;
+pub mod gitea;
+pub mod github;
 pub mod glances;
 pub mod homeassistant;
 pub mod komodo;
@@ -35,7 +46,9 @@ pub mod pbs;
 pub mod proxmox;
 pub mod services;
 pub mod synology;
+pub mod traefik;
 pub mod unifi;
+pub mod uptime_kuma;
 pub mod vault;
 
 use std::collections::BTreeMap;
@@ -127,6 +140,11 @@ fn system_label(kind: &str) -> &'static str {
         "unifi" => "UniFi Network",
         "synology" => "Synology DSM",
         "vault" => "HashiCorp Vault",
+        "authentik" => "authentik",
+        "uptime_kuma" => "Uptime Kuma",
+        "traefik" => "Traefik",
+        "gitea" => "Gitea / Forgejo",
+        "github" => "GitHub",
         _ => "Integration",
     }
 }
@@ -216,6 +234,25 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         SynologyProvider
     );
     instances!(out, ctx, config.vault, vault, VaultServer, VaultProvider);
+    instances!(
+        out,
+        ctx,
+        config.authentik,
+        authentik,
+        Authentik,
+        AuthentikProvider
+    );
+    instances!(
+        out,
+        ctx,
+        config.uptime_kuma,
+        uptime_kuma,
+        UptimeKuma,
+        UptimeKumaProvider
+    );
+    instances!(out, ctx, config.traefik, traefik, Traefik, TraefikProvider);
+    instances!(out, ctx, config.gitea, gitea, Gitea, GiteaProvider);
+    instances!(out, ctx, config.github, github, Github, GithubProvider);
     for f in &out.failed {
         tracing::warn!(id = %f.id(), reason = %f.error, "integration not available");
     }
@@ -326,6 +363,11 @@ pub async fn check_connection(
         "unifi" => poll!(config.unifi, unifi, Unifi),
         "synology" => poll!(config.synology, synology, Synology),
         "vault" => poll!(config.vault, vault, VaultServer),
+        "authentik" => poll!(config.authentik, authentik, Authentik),
+        "uptime_kuma" => poll!(config.uptime_kuma, uptime_kuma, UptimeKuma),
+        "traefik" => poll!(config.traefik, traefik, Traefik),
+        "gitea" => poll!(config.gitea, gitea, Gitea),
+        "github" => poll!(config.github, github, Github),
         _ => return Err(unknown()),
     };
     Ok(ConnectionReport::from_checks(&checks))
@@ -353,6 +395,11 @@ mod tests {
             "unifi",
             "synology",
             "vault",
+            "authentik",
+            "uptime_kuma",
+            "traefik",
+            "gitea",
+            "github",
         ];
         for kind in built {
             assert_ne!(system_label(kind), "Integration", "{kind}");
@@ -439,6 +486,24 @@ password = "credman:scry/nas"
 [[integrations.vault]]
 name = "vault"
 url = "https://vault.example.internal:8200"
+[[integrations.authentik]]
+name = "sso"
+url = "https://auth.example.internal"
+token = "credman:scry/authentik"
+[[integrations.uptime_kuma]]
+name = "kuma"
+url = "https://status.example.internal"
+status_pages = ["homelab"]
+[[integrations.traefik]]
+name = "edge"
+url = "https://traefik.example.internal"
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:scry/gitea"
+[[integrations.github]]
+name = "github"
+token = "credman:scry/github"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -463,7 +528,12 @@ url = "https://vault.example.internal:8200"
                 "opnsense.fw",
                 "unifi.net",
                 "synology.nas",
-                "vault.vault"
+                "vault.vault",
+                "authentik.sso",
+                "uptime_kuma.kuma",
+                "traefik.edge",
+                "gitea.git",
+                "github.github"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
@@ -482,7 +552,12 @@ url = "https://vault.example.internal:8200"
                 "opnsense.fw",
                 "unifi.net",
                 "synology.nas",
-                "vault.vault"
+                "vault.vault",
+                "authentik.sso",
+                "uptime_kuma.kuma",
+                "traefik.edge",
+                "gitea.git",
+                "github.github"
             ]
         );
         assert!(built.failed.is_empty());

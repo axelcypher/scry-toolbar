@@ -243,7 +243,7 @@
         },
         "token": {
           "$ref": "#/$defs/SecretRef",
-          "description": "API token (Directory → Tokens and App passwords, intent \"API\")."
+          "description": "API token (Directory → Tokens and App passwords, intent \"API\") of a user who may\nview applications and outposts."
         },
         "url": {
           "$ref": "#/$defs/HttpUrl",
@@ -575,7 +575,7 @@
           "type": "string"
         },
         "owners": {
-          "description": "Users or organisations whose repositories are listed; the token owner's when empty.",
+          "description": "Users or organisations whose repositories are listed; all the token may access\n(own, collaborations, organisations) when empty.",
           "items": {
             "type": "string"
           },

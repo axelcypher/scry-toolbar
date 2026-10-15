@@ -1,5 +1,6 @@
 //! Read-only entries through the engine: the network, home and services integrations offer no
 //! action that changes something, and the engine refuses them without asking the system.
+//! authentik, Uptime Kuma, Traefik, Gitea and GitHub never offer one, read-only or not.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -26,7 +27,8 @@ async fn last(mut rx: UnboundedReceiver<SearchUpdate>) -> SearchUpdate {
     last.expect("at least one update")
 }
 
-/// One server answers for all five systems: their paths do not overlap.
+/// One server answers for all ten systems: their paths do not overlap (GitHub's API is at
+/// `/gh/`).
 async fn homelab() -> MockServer {
     let server = MockServer::start().await;
     let json =
@@ -69,6 +71,54 @@ async fn homelab() -> MockServer {
         .respond_with(json(
             r#"{"initialized":true,"sealed":false,"standby":false}"#,
         ))
+        .mount(&server)
+        .await;
+    get("/api/v3/core/applications/")
+        .respond_with(json(
+            r#"{"pagination":{"next":0},"results":[{"name":"Immich","slug":"immich","launch_url":"https://photos.example.internal"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    get("/api/v3/outposts/instances/")
+        .respond_with(json(r#"{"pagination":{"next":0},"results":[]}"#))
+        .mount(&server)
+        .await;
+    get("/api/status-page/homelab")
+        .respond_with(json(
+            r#"{"config":{"title":"Homelab"},"publicGroupList":[{"name":"Web","monitorList":[{"id":1,"name":"Immich"}]}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    get("/api/status-page/heartbeat/homelab")
+        .respond_with(json(
+            r#"{"heartbeatList":{"1":[{"status":1}]},"uptimeList":{}}"#,
+        ))
+        .mount(&server)
+        .await;
+    get("/api/http/routers")
+        .respond_with(json(
+            r#"[{"name":"immich@docker","rule":"Host(`photos.example.internal`)","tls":{},"status":"enabled","entryPoints":["websecure"]}]"#,
+        ))
+        .mount(&server)
+        .await;
+    get("/api/http/services")
+        .respond_with(json("[]"))
+        .mount(&server)
+        .await;
+    let repo = |host: &str| {
+        format!(
+            r#"[{{"name":"apps","full_name":"homelab/apps","html_url":"https://{host}/homelab/apps","default_branch":"main"}}]"#
+        )
+    };
+    get("/api/v1/repos/search")
+        .respond_with(json(&format!(
+            r#"{{"ok":true,"data":{}}}"#,
+            repo("git.example.internal")
+        )))
+        .mount(&server)
+        .await;
+    get("/gh/user/repos")
+        .respond_with(json(&repo("github.example.internal")))
         .mount(&server)
         .await;
     let post = |text: &str| {
@@ -125,6 +175,30 @@ mode = "read-only"
 name = "vault"
 url = "{url}"
 mode = "read-only"
+[[integrations.authentik]]
+name = "sso"
+url = "{url}"
+token = "credman:t"
+mode = "read-only"
+[[integrations.uptime_kuma]]
+name = "kuma"
+url = "{url}"
+status_pages = ["homelab"]
+mode = "read-only"
+[[integrations.traefik]]
+name = "edge"
+url = "{url}"
+mode = "read-only"
+[[integrations.gitea]]
+name = "git"
+url = "{url}"
+token = "credman:t"
+mode = "read-only"
+[[integrations.github]]
+name = "github"
+url = "{url}/gh"
+token = "credman:t"
+mode = "read-only"
 "#
     );
     let l = scry_config::load_str(&toml);
@@ -155,6 +229,12 @@ mode = "read-only"
         ("unifi", "device.restart"),
         ("nas", "open"),
         ("vault", "open"),
+        // These offer no change at all; whatever is asked for is unknown.
+        ("auth", "delete"),
+        ("kuma", "pause"),
+        ("traefik", "disable"),
+        ("git", "delete"),
+        ("ghub", "rerun"),
     ] {
         let u = last(engine.search(&format!("{keyword} "))).await;
         assert!(!u.items.is_empty(), "{keyword}: {:?}", u.providers);
@@ -172,7 +252,18 @@ mode = "read-only"
             );
         }
     }
-    // Nothing that changes a system reached the server.
+    // Besides Synology's API and Home Assistant's area template, which read with a post,
+    // every request only reads.
+    for r in server.received_requests().await.unwrap() {
+        if r.method != wiremock::http::Method::GET {
+            assert!(
+                ["/webapi/entry.cgi", "/api/template"].contains(&r.url.path()),
+                "{} {}",
+                r.method,
+                r.url.path()
+            );
+        }
+    }
     for r in server.received_requests().await.unwrap() {
         let p = r.url.path();
         assert!(
