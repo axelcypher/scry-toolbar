@@ -2,6 +2,7 @@
   import { language } from '../lib/i18n';
   import { settingsApi, type JsonSchema } from '../lib/ipc';
   import { recordHotkey } from './hotkey';
+  import { commandErrorText } from './messages';
   import { fieldHelp, fieldLabel, optionLabel } from './labels';
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
@@ -72,7 +73,7 @@
       await settingsApi.setSecret(rest, secretValue);
       secretMessage = { text: tx('secret.stored'), tone: 'ok' };
     } catch (e) {
-      secretMessage = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      secretMessage = { text: tx('action.failed', { error: commandErrorText(e) }), tone: 'error' };
     } finally {
       secretValue = '';
       storing = false;
@@ -183,7 +184,7 @@
       {:else if info.field.kind === 'list'}
         <div class="chips">
           {#each list as item, i (i)}
-            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((x) => x !== item))}>✕</button></span>
+            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((_, j) => j !== i))}>✕</button></span>
           {/each}
           <input
             {id}

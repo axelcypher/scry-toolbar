@@ -125,7 +125,14 @@ export interface Diagnostic {
   severity: 'warning' | 'error';
   path: string;
   line: number | null;
+  /** English text; the fallback where the code has no translation. */
   message: string;
+  /** Stable code of the message (see `scry_config::load::Diagnostic`). */
+  code?: string;
+  /** What Scry does about the problem, worded after the message. */
+  effects?: string[];
+  /** Values of the placeholders of the code and the effects. */
+  args?: Record<string, string>;
 }
 
 export interface UiState {

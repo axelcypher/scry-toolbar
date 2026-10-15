@@ -134,10 +134,53 @@ describe('Settings: saving', () => {
   });
 
   it('words failures by their code', async () => {
-    saveResult = { result: 'failed', code: 'io', message: 'access denied' };
+    saveResult = { result: 'failed', code: 'io', message: 'cannot write C:/x/scry.toml: access denied' };
     await editAutostart();
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('cannot be written (access denied)');
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'the file cannot be accessed (cannot write C:/x/scry.toml: access denied)',
+    );
+  });
+
+  it('does not report a save that changed nothing as saved', async () => {
+    saveResult = { result: 'unchanged' };
+    await editAutostart();
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Not saved: the changes do not alter the file');
+    expect(status).not.toHaveTextContent(/^Saved/);
+    // The edit is kept, so it can be looked at or discarded.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('words refused changes in German from their codes', async () => {
+    saveResult = {
+      result: 'invalid',
+      diagnostics: [
+        {
+          severity: 'error',
+          path: 'general.hotkey',
+          line: 3,
+          message: 'unknown key `hotkye` (did you mean `hotkey`?); the whole section uses its defaults',
+          code: 'unknown-key-did-you-mean',
+          effects: ['section-defaults'],
+          args: { key: 'hotkye', suggestion: 'hotkey' },
+        },
+        { severity: 'error', path: 'x', line: null, message: 'something only English', code: 'brand-new' },
+      ],
+    };
+    render(Settings);
+    await screen.findByLabelText('Start with Windows');
+    await emit('config-changed', { language: 'de', theme: 'dark', accent: '#7c5cff', backdrop: 'mica', font_scale: 1, animations: false, version: '0.1.0', diagnostics: [] });
+    await fireEvent.click(await screen.findByLabelText('Mit Windows starten'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }));
+    expect(
+      await screen.findByText(
+        'Unbekannter Schlüssel `hotkye` (gemeint ist wohl `hotkey`); der ganze Abschnitt verwendet seine Voreinstellungen',
+      ),
+    ).toBeTruthy();
+    // Unknown codes keep the English text.
+    expect(screen.getByText('something only English')).toBeTruthy();
   });
 
   it('tells the backend about unsaved changes', async () => {
@@ -154,6 +197,46 @@ describe('Settings: saving', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
     // The edit is still there.
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+});
+
+describe('Settings: quitting', () => {
+  it('asks before Scry quits and quits after saving', async () => {
+    await editAutostart();
+    await emit('settings-close-requested', { quit: true });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Save the changes before Scry quits?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save and quit' }));
+    await waitFor(() => expect(cmds('settings_close').length).toBe(1));
+    expect(cmds('settings_save').length).toBe(1);
+    expect(cmds('settings_close')[0]!.args).toEqual({ quit: true });
+  });
+
+  it('can discard and quit, or stay', async () => {
+    await editAutostart();
+    await emit('settings-close-requested', { quit: true });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(cmds('settings_close').length).toBe(0);
+    // Closing the window afterwards only closes it.
+    await emit('settings-close-requested', { quit: false });
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Save the changes before closing?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Discard and close' }));
+    await waitFor(() => expect(cmds('settings_close').length).toBe(1));
+    expect(cmds('settings_close')[0]!.args).toEqual({ quit: false });
+    await emit('settings-close-requested', { quit: true });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Discard and quit' }));
+    await waitFor(() => expect(cmds('settings_close').length).toBe(2));
+    expect(cmds('settings_close')[1]!.args).toEqual({ quit: true });
+    expect(cmds('settings_save').length).toBe(0);
+  });
+
+  it('does not quit when saving fails', async () => {
+    saveResult = { result: 'conflict' };
+    await editAutostart();
+    await emit('settings-close-requested', { quit: true });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save and quit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(cmds('settings_close').length).toBe(0);
   });
 });
 
@@ -205,6 +288,37 @@ describe('Settings: language and notices', () => {
     current = () => ({ ...snapshot(), autostart: { state: 'disabled-by-user', error: null } });
     render(Settings);
     expect(await screen.findByText(/Task Manager/)).toBeTruthy();
+    // Only while "Start with Windows" is on: otherwise there is nothing to switch on there.
+    await fireEvent.click(screen.getByLabelText('Start with Windows'));
+    expect(screen.queryByText(/Task Manager/)).toBeNull();
+  });
+
+  it('says nothing about Windows when autostart is off here', async () => {
+    current = () => {
+      const s = snapshot();
+      return {
+        ...s,
+        config: { ...s.config, general: { ...(s.config.general as object), autostart: false } },
+        autostart: { state: 'disabled-by-user', error: null },
+      };
+    };
+    render(Settings);
+    await screen.findByLabelText('Start with Windows');
+    expect(screen.queryByText(/Task Manager/)).toBeNull();
+  });
+
+  it('shows why the autostart entry could not be written', async () => {
+    current = () => ({ ...snapshot(), autostart: { state: 'off', error: 'Zugriff verweigert (os error 5)' } });
+    render(Settings);
+    expect(await screen.findByText(/The autostart entry could not be changed: Zugriff verweigert/)).toBeTruthy();
+  });
+
+  it('shows a file that cannot be read instead of loading forever', async () => {
+    current = () => {
+      throw { code: 'read', message: 'cannot read C:/x/scry.toml: access denied' };
+    };
+    render(Settings);
+    expect(await screen.findByRole('status')).toHaveTextContent('cannot read C:/x/scry.toml: access denied');
   });
 
   it('records a hotkey and saves it', async () => {

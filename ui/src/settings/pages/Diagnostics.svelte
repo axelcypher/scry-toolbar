@@ -2,6 +2,7 @@
   import { CircleCheck, TriangleAlert, CircleX } from '@lucide/svelte';
   import { settingsApi } from '../../lib/ipc';
   import type { Diagnostic } from '../../lib/types';
+  import { commandErrorText, diagnosticText } from '../messages';
   import { tx } from '../texts';
 
   let { diagnostics }: { diagnostics: Diagnostic[] } = $props();
@@ -13,7 +14,7 @@
       const outcome = await settingsApi.reload();
       message = { text: outcome.message ?? tx('reload'), tone: 'ok' };
     } catch (e) {
-      message = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      message = { text: tx('action.failed', { error: commandErrorText(e) }), tone: 'error' };
     }
   }
 
@@ -21,7 +22,7 @@
     try {
       await settingsApi.open('config');
     } catch (e) {
-      message = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      message = { text: tx('action.failed', { error: commandErrorText(e) }), tone: 'error' };
     }
   }
 </script>
@@ -43,7 +44,7 @@
           {#if d.line !== null}{tx('diagnostics.line', { line: d.line })}{/if}
           {#if d.path}<code>{d.path}</code>{/if}
         </span>
-        <span class="message">{d.message}</span>
+        <span class="message">{diagnosticText(d)}</span>
       </li>
     {/each}
   </ul>

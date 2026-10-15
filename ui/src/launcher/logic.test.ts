@@ -7,6 +7,7 @@ import {
   keepSelection,
   keyToCommand,
   normaliseShortcut,
+  repeatsWhileHeld,
   type KeyInput,
 } from './logic';
 
@@ -79,6 +80,26 @@ describe('keyToCommand', () => {
     const copy: Action = { id: 'copy-url', title: 'Copy', risk: 'safe', kind: { type: 'copy', text: 'x' }, shortcut: 'ctrl+c' };
     expect(keyToCommand(key('c', { ctrlKey: true }), ctx([copy]))).toEqual({ type: 'shortcut', actionId: 'copy-url' });
     expect(keyToCommand(key('c', { ctrlKey: true }), ctx([copy], true))).toEqual({ type: 'none' });
+  });
+});
+
+describe('repeatsWhileHeld', () => {
+  it('lets only moving repeat', () => {
+    expect(repeatsWhileHeld({ type: 'move', by: 1 })).toBe(true);
+    expect(repeatsWhileHeld({ type: 'page', by: -1 })).toBe(true);
+    for (const cmd of [
+      { type: 'run', action: 0 },
+      { type: 'run-nth', index: 0 },
+      { type: 'shortcut', actionId: 'toggle' },
+      { type: 'forget' },
+      { type: 'toggle-actions' },
+      { type: 'details' },
+      { type: 'escape' },
+      { type: 'refresh' },
+      { type: 'settings' },
+    ] as const) {
+      expect(repeatsWhileHeld(cmd), cmd.type).toBe(false);
+    }
   });
 });
 

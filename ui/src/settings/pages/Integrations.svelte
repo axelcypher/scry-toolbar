@@ -3,6 +3,7 @@
   import { settingsApi, type CertificateInfo, type JsonSchema } from '../../lib/ipc';
   import SchemaForm from '../SchemaForm.svelte';
   import { defaultsOf } from '../schema';
+  import { commandErrorText } from '../messages';
   import { tx } from '../texts';
 
   let {
@@ -43,7 +44,7 @@
     try {
       certs = { ...certs, [url]: await settingsApi.inspectCertificate(url) };
     } catch (e) {
-      certs = { ...certs, [url]: tx('action.failed', { error: String(e) }) };
+      certs = { ...certs, [url]: tx('action.failed', { error: commandErrorText(e) }) };
     }
   }
 

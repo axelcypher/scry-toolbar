@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { KeyRound, Plus, Trash2 } from '@lucide/svelte';
   import { settingsApi, type CredentialInfo } from '../../lib/ipc';
+  import { commandErrorText } from '../messages';
   import { tx } from '../texts';
 
   let list = $state<CredentialInfo[]>([]);
@@ -15,7 +16,7 @@
       list = await settingsApi.listSecrets();
       error = '';
     } catch (e) {
-      error = String(e);
+      error = commandErrorText(e);
     }
   }
 
@@ -26,7 +27,7 @@
       editing = null;
       await refresh();
     } catch (e) {
-      error = String(e);
+      error = commandErrorText(e);
     } finally {
       secretValue = '';
     }
@@ -38,7 +39,7 @@
       confirmDelete = null;
       await refresh();
     } catch (e) {
-      error = String(e);
+      error = commandErrorText(e);
     }
   }
 

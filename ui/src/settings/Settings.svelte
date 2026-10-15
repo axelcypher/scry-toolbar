@@ -20,6 +20,7 @@
   import { applyTheme } from '../lib/theme';
   import type { Diagnostic } from '../lib/types';
   import { diffOps, equal } from './diff';
+  import { commandErrorText, diagnosticText } from './messages';
   import SchemaForm from './SchemaForm.svelte';
   import About from './pages/About.svelte';
   import Audit from './pages/Audit.svelte';
@@ -77,9 +78,13 @@
   /** The file changed on disk while there were unsaved edits here. */
   let externalChange = $state(false);
   let closeAsked = $state(false);
+  /** The question is about quitting Scry ("Quit" in the tray or `>quit`), not only the window. */
+  let quitAsked = $state(false);
 
   const dirty = $derived(!equal(original, draft));
   const errorCount = $derived(snapshot?.diagnostics.filter((d) => d.severity === 'error').length ?? 0);
+  /** "Start with Windows" as the form shows it. */
+  const autostartWanted = $derived((draft.general as { autostart?: unknown } | undefined)?.autostart === true);
 
   // The backend asks before closing the window only while there is something to lose.
   $effect(() => {
@@ -91,18 +96,27 @@
     return nav.some((n) => n.id === id) ? (id as Section) : null;
   }
 
-  async function load(): Promise<void> {
-    const s = await settingsApi.load();
-    snapshot = s;
-    original = structuredClone(s.config);
-    draft = structuredClone(s.config);
-    externalChange = false;
+  /** Shows the file as it is now; returns whether it could be read. */
+  async function load(): Promise<boolean> {
+    try {
+      const s = await settingsApi.load();
+      snapshot = s;
+      original = structuredClone(s.config);
+      draft = structuredClone(s.config);
+      externalChange = false;
+      return true;
+    } catch (e) {
+      status = { text: commandErrorText(e), tone: 'error' };
+      return false;
+    }
   }
 
   function failureText(result: Extract<SaveResult, { result: 'failed' }>): string {
     switch (result.code) {
       case 'io':
         return tx('save.failed.io', { message: result.message });
+      case 'unchanged':
+        return tx('save.unchanged');
       case 'parse':
         return tx('save.failed.parse');
       default:
@@ -122,7 +136,7 @@
       const result = await settingsApi.save(ops, snapshot?.revision ?? null);
       switch (result.result) {
         case 'saved':
-          await load();
+          if (!(await load())) return true;
           warnings = result.diagnostics.filter((d) => d.severity === 'warning');
           status = { text: warnings.length ? tx('saved.warnings', { count: warnings.length }) : tx('saved'), tone: 'ok' };
           return true;
@@ -134,12 +148,16 @@
           externalChange = true;
           status = { text: tx('save.conflict'), tone: 'error' };
           return false;
+        case 'unchanged':
+          // Nothing to write: say so instead of "Saved" (the edits stay, so they can be checked).
+          status = { text: tx('save.unchanged'), tone: 'error' };
+          return false;
         case 'failed':
           status = { text: failureText(result), tone: 'error' };
           return false;
       }
     } catch (e) {
-      status = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      status = { text: tx('action.failed', { error: commandErrorText(e) }), tone: 'error' };
       return false;
     } finally {
       saving = false;
@@ -161,17 +179,21 @@
   }
 
   async function saveAndClose(): Promise<void> {
-    if (await save()) {
-      closeAsked = false;
-      await settingsApi.close();
-    } else {
-      closeAsked = false;
-    }
+    const quit = quitAsked;
+    const saved = await save();
+    cancelClose();
+    if (saved) await settingsApi.close(quit);
   }
 
   async function discardAndClose(): Promise<void> {
+    const quit = quitAsked;
+    cancelClose();
+    await settingsApi.close(quit);
+  }
+
+  function cancelClose(): void {
     closeAsked = false;
-    await settingsApi.close();
+    quitAsked = false;
   }
 
   function onkeydown(e: KeyboardEvent): void {
@@ -179,7 +201,7 @@
       e.preventDefault();
       void save();
     } else if (e.key === 'Escape' && closeAsked) {
-      closeAsked = false;
+      cancelClose();
     }
   }
 
@@ -198,18 +220,24 @@
         setLanguage(ui.language);
         applyTheme(ui);
         // Changes made elsewhere show up at once; with unsaved edits here, the user decides.
-        void settingsApi.load().then((s) => {
-          if (snapshot && s.revision === snapshot.revision) {
-            snapshot = { ...snapshot, diagnostics: s.diagnostics, autostart: s.autostart };
-          } else if (!dirty) {
-            void load();
-          } else {
-            externalChange = true;
-          }
-        });
+        settingsApi
+          .load()
+          .then((s) => {
+            if (snapshot && s.revision === snapshot.revision) {
+              snapshot = { ...snapshot, diagnostics: s.diagnostics, autostart: s.autostart };
+            } else if (!dirty) {
+              void load();
+            } else {
+              externalChange = true;
+            }
+          })
+          .catch((e: unknown) => {
+            status = { text: commandErrorText(e), tone: 'error' };
+          });
       }),
-      onCloseRequested(() => {
+      onCloseRequested((request) => {
         closeAsked = true;
+        quitAsked = request.quit;
       }),
     ];
     return () => unlisten.forEach((u) => void u.then((f) => f()));
@@ -259,24 +287,27 @@
     {#if closeAsked}
       <div class="banner dialog" role="alertdialog" aria-labelledby="close-title" aria-describedby="close-text">
         <strong id="close-title">{tx('close.title')}</strong>
-        <span id="close-text">{tx('close.text')}</span>
-        <button class="primary" onclick={saveAndClose} disabled={saving}>{tx('close.save')}</button>
-        <button class="danger" onclick={discardAndClose}>{tx('close.discard')}</button>
-        <button class="ghost" onclick={() => (closeAsked = false)}>{tx('cancel')}</button>
+        <span id="close-text">{quitAsked ? tx('quit.text') : tx('close.text')}</span>
+        <button class="primary" onclick={saveAndClose} disabled={saving}>{quitAsked ? tx('quit.save') : tx('close.save')}</button>
+        <button class="danger" onclick={discardAndClose}>{quitAsked ? tx('quit.discard') : tx('close.discard')}</button>
+        <button class="ghost" onclick={cancelClose}>{tx('cancel')}</button>
       </div>
     {/if}
 
     {#if invalid.length > 0}
       <ul class="invalid">
-        {#each invalid as d, i (i)}<li><code>{d.path}</code> {d.message}</li>{/each}
+        {#each invalid as d, i (i)}<li><code>{d.path}</code> {diagnosticText(d)}</li>{/each}
       </ul>
     {/if}
     {#if warnings.length > 0}
       <ul class="warnings">
-        {#each warnings as d, i (i)}<li><code>{d.path}</code> {d.message}</li>{/each}
+        {#each warnings as d, i (i)}<li><code>{d.path}</code> {diagnosticText(d)}</li>{/each}
       </ul>
     {/if}
-    {#if section === 'general' && snapshot?.autostart.state === 'disabled-by-user'}
+    {#if section === 'general' && snapshot?.autostart.error}
+      <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.error', { error: snapshot.autostart.error })}</p>
+    {/if}
+    {#if section === 'general' && snapshot?.autostart.state === 'disabled-by-user' && autostartWanted}
       <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.disabled.notice')}</p>
     {/if}
 

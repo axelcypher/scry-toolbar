@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { settingsApi, type SettingsSnapshot } from '../../lib/ipc';
+  import { commandErrorText } from '../messages';
   import { tx } from '../texts';
 
   let { snapshot }: { snapshot: SettingsSnapshot } = $props();
@@ -21,7 +22,7 @@
       await action();
       message = done ? { text: done, tone: 'ok' } : null;
     } catch (e) {
-      message = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      message = { text: tx('action.failed', { error: commandErrorText(e) }), tone: 'error' };
     }
   }
 </script>
