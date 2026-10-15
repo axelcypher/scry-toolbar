@@ -11,9 +11,11 @@
 //! `/api/v3/outposts/instances/<uuid>/health/` (one entry per running instance of the outpost):
 //! none is down (not connected), an instance whose version differs from the server's is
 //! degraded (outdated), otherwise ok. At most 25 outposts are asked per poll. A list that cannot
-//! be read once keeps what it held last time (for up to ten times the cache time; marked stale in
-//! the search) and is a check of its own; an outpost whose health cannot be read once keeps its
-//! last health (for up to ten poll intervals).
+//! be read once keeps what it held last time (marked stale in the search) and is a check of its
+//! own; an outpost whose health cannot be read once keeps its last health (both for at most ten
+//! times the cache time, see [`common::stale_limit`]). A token authentik rejects (401, or 403
+//! "Token invalid/expired") is not sent again on every search ([`SignInGuard`]); a 403 for a
+//! missing permission only leaves out that list.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,7 +39,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Credential, Ctx, Kind, SignInGuard};
 use crate::forge::web_address;
 
 pub const KIND: Kind = Kind {
@@ -233,12 +235,17 @@ impl OutpostHealth {
     }
 }
 
+/// The part of an [`Inventory`] with the applications.
+const APPLICATIONS: &str = "applications";
+/// The part of an [`Inventory`] with the outposts.
+const OUTPOSTS: &str = "outposts";
+
 /// The applications and outposts of an instance.
 #[derive(Debug, Default)]
 pub struct Inventory {
     pub applications: Vec<Application>,
     pub outposts: Vec<Outpost>,
-    /// Lists that could not be read (`applications`, `outposts`), with the reason.
+    /// Lists that could not be read (`APPLICATIONS`, `OUTPOSTS`), with the reason.
     pub failed: Vec<(&'static str, String)>,
     /// When each list last answered, and which ones are taken over.
     pub parts: AnsweredParts,
@@ -254,8 +261,8 @@ impl Inventory {
                 continue;
             }
             match *list {
-                "applications" => self.applications = previous.applications.clone(),
-                "outposts" => self.outposts = previous.outposts.clone(),
+                APPLICATIONS => self.applications = previous.applications.clone(),
+                OUTPOSTS => self.outposts = previous.outposts.clone(),
                 _ => {}
             }
         }
@@ -273,6 +280,29 @@ pub struct Authentik {
     /// The health of each outpost from the polls, with the time it was read, for the search
     /// and for an outpost whose health cannot be read once.
     health: Mutex<HashMap<String, (OutpostHealth, Instant)>>,
+    /// A token authentik rejected: not sent again on every search and poll.
+    guard: SignInGuard,
+}
+
+/// Whether authentik rejected the token: 401, or the 403 it answers an unknown or expired
+/// token with ("Token invalid/expired", "Authentication credentials were not provided."). A
+/// 403 "You do not have permission to perform this action." is a missing permission.
+fn rejects_token(e: &NetError) -> bool {
+    match e {
+        NetError::Unauthorized { .. } => true,
+        NetError::Forbidden { detail, .. } => {
+            let d = detail.to_ascii_lowercase();
+            [
+                "token invalid",
+                "invalid token",
+                "token expired",
+                "credentials were not provided",
+            ]
+            .iter()
+            .any(|m| d.contains(m))
+        }
+        _ => false,
+    }
 }
 
 impl std::fmt::Debug for Authentik {
@@ -293,6 +323,7 @@ impl Authentik {
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             health: Mutex::new(HashMap::new()),
+            guard: SignInGuard::new(Credential::Token).rejecting(rejects_token),
         }))
     }
 
@@ -300,10 +331,13 @@ impl Authentik {
         self.cfg.common()
     }
 
+    /// The API token; `Err` with the remembered rejection while authentik's last refusal of it
+    /// is recent (see [`SignInGuard`]).
     async fn token(&self) -> Result<SecretString, ProviderError> {
         let token = self.ctx.secret(&self.cfg.token).await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("authentik-token", token.expose());
+        self.guard.check(&token, &self.ctx)?;
         Ok(token)
     }
 
@@ -361,7 +395,7 @@ impl Authentik {
             q.push(("page", page.to_string()));
             let url = self.api_url(http, segments, &q)?;
             let req = self.auth(http, http.request_url(Method::GET, url), token)?;
-            let list: Paged<T> = http.json(req).await?;
+            let list: Paged<T> = self.guard.note(token, http.json(req).await)?;
             let n = list.results.len();
             out.extend(list.results);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -399,24 +433,30 @@ impl Authentik {
                 &[("ordering", "name")],
             ),
         );
+        // A rejected token is no gap of one list.
+        for r in [apps.as_ref().err(), outposts.as_ref().err()] {
+            if let Some(e) = r.filter(|e| self.guard.rejects(e)) {
+                return Err(common::rejection(e));
+            }
+        }
         let mut inv = Inventory::default();
         match (apps, outposts) {
             (Err(e), Err(_)) => return Err(e.into()),
             (apps, outposts) => {
                 match apps {
                     Ok(list) => {
-                        inv.parts.answered("applications");
+                        inv.parts.answered(APPLICATIONS);
                         inv.applications =
                             list.into_iter().filter_map(Application::from_raw).collect();
                     }
-                    Err(e) => inv.failed.push(("applications", e.to_string())),
+                    Err(e) => inv.failed.push((APPLICATIONS, e.to_string())),
                 }
                 match outposts {
                     Ok(list) => {
-                        inv.parts.answered("outposts");
+                        inv.parts.answered(OUTPOSTS);
                         inv.outposts = list.into_iter().filter_map(Outpost::from_raw).collect();
                     }
-                    Err(e) => inv.failed.push(("outposts", e.to_string())),
+                    Err(e) => inv.failed.push((OUTPOSTS, e.to_string())),
                 }
             }
         }
@@ -584,8 +624,8 @@ impl Provider for AuthentikProvider {
         let a = &self.0;
         let inv = a.inventory().await?;
         // Results of a list taken over from an earlier answer are stale.
-        let apps_stale = inv.parts.is_carried("applications");
-        let outposts_stale = inv.parts.is_carried("outposts");
+        let apps_stale = inv.parts.is_carried(APPLICATIONS);
+        let outposts_stale = inv.parts.is_carried(OUTPOSTS);
         let mut items: Vec<Item> = inv
             .applications
             .iter()
@@ -626,7 +666,7 @@ impl StatusSource for Authentik {
         let mut out: Vec<Check> = Vec::new();
         for (list, e) in &inv.failed {
             let (de, en) = match *list {
-                "applications" => ("Anwendungen", "Applications"),
+                APPLICATIONS => ("Anwendungen", "Applications"),
                 _ => ("Outposts", "Outposts"),
             };
             out.push(
@@ -653,12 +693,13 @@ impl StatusSource for Authentik {
                 self.check.request_url(Method::GET, url),
                 &token,
             )?;
-            self.check.json::<Vec<RawHealth>>(req).await
+            self.guard
+                .note(&token, self.check.json::<Vec<RawHealth>>(req).await)
         }))
         .await;
         let mut health = HashMap::new();
         let previous = std::mem::take(&mut *self.health.lock());
-        let keep = self.interval() * common::STALE_FACTOR;
+        let keep = self.cache.max_age();
         let url = self.admin_url("/outpost/outposts");
         for (o, result) in serving.iter().zip(results) {
             let (h, detail) = match result {
@@ -990,9 +1031,9 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_tokens_and_errors_never_show_the_secret() {
-        let (server, p) = instance(false, "").await;
+        // A new instance each: a rejected token is not sent again at once.
         for status in [401, 403, 429, 500] {
-            server.reset().await;
+            let (server, p) = instance(false, "").await;
             Mock::given(method("GET"))
                 .respond_with(
                     ResponseTemplate::new(status)
@@ -1060,5 +1101,50 @@ mod tests {
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
         assert!(p.0.poll().await.is_err());
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// A rejected token (authentik says so with 403 "Token invalid/expired") goes out once for several searches and polls, not again on every one
+    /// (P5v2-M2); after the wait, or with a new value in the Credential Manager, it is tried
+    /// again.
+    #[tokio::test]
+    async fn a_rejected_token_is_sent_once_until_the_wait_ends_or_it_changes() {
+        let (server, p) = instance(false, "").await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_raw(r#"{"detail":"Token invalid/expired"}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized, "{e}");
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(e.message.contains("as soon as the token changes"), "{e}");
+        let first = server.received_requests().await.unwrap().len();
+        assert!((1..=2).contains(&first), "{first} requests in one attempt");
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        assert!(p.search(&q("")).await.is_err());
+        let second = server.received_requests().await.unwrap().len();
+        assert!(second > first, "once more after the wait");
+        assert!(p.search(&q("")).await.is_err());
+        assert!(p.0.poll().await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), second);
+        // A new value in the Credential Manager is tried at once.
+        p.0.ctx
+            .secrets
+            .store()
+            .write(
+                "scry/authentik",
+                &SecretString::new("authentik-token-0003"),
+                None,
+            )
+            .unwrap();
+        assert!(p.search(&q("")).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > second);
     }
 }

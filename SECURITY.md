@@ -63,10 +63,17 @@ Its design rules:
 - **Session credentials stay out of addresses.** Synology DSM is the one system Scry signs in to
   with a password: account and password go in a `POST` body, the session id it returns is kept in
   memory as a secret, sent only in `POST` bodies and removed from every error; when DSM ends the
-  session, Scry signs in again once. A password DSM rejects is not sent again on every search
-  and poll (a wait of one minute that doubles up to 30 minutes, or until the password changes),
-  so DSM's "Auto Block" does not lock the computer out; the same holds for a Home Assistant token
-  that is rejected (`ip_ban_enabled`). API keys and tokens of the other systems go in headers.
+  session, Scry signs in again once. API keys and tokens of the other systems go in headers.
+- **A rejected credential is not sent again and again.** A password, token or API key a system
+  rejects (Synology DSM, Home Assistant, OPNsense, UniFi, authentik, Traefik, Gitea, GitHub) is
+  not sent again on every search, action and poll: a wait of one minute that doubles up to
+  30 minutes, requests under way together counting as one attempt, or until the credential or
+  the entry changes. DSM's "Auto Block", Home Assistant's `ip_ban_enabled`, GitHub's
+  failed-login limit and CrowdSec or fail2ban in front of a web interface would otherwise block
+  the computer's address, the browser included. The rejected value is kept only in memory, as a
+  secret that is zeroed when dropped, to compare it with the next one; it never appears in a
+  message or log. A refusal that only means a missing permission (most 403s, Home Assistant's
+  area template for a token without administrator rights) does not count.
 - **Risky actions are marked as such.** Restarting an OPNsense service or a UniFi device,
   opening a Home Assistant cover (a garage door) and unlocking a lock are dangerous and always
   ask; `mode = "read-only"` hides every action that changes something.

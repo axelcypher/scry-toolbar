@@ -19,7 +19,10 @@
 //! set up (`disabled`: down; `warning`: degraded; with Traefik's errors), and one per service
 //! whose health check fails for some (degraded) or all (down) of its servers. A list (routers
 //! or services) that cannot be read once keeps what it held last time (for up to ten times the
-//! cache time; marked stale in the search) and is a check of its own.
+//! cache time, see [`common::stale_limit`]; marked stale in the search) and is a check of its
+//! own. A password Traefik rejects (401) is not sent again on every search ([`SignInGuard`]):
+//! CrowdSec or fail2ban in front of Traefik would block the computer's address. Without user
+//! name and password a 401 waits just as long.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,7 +44,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Credential, Ctx, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "traefik",
@@ -303,6 +306,11 @@ fn plain_host(h: &str) -> bool {
         })
 }
 
+/// The part of an [`Inventory`] with the routers.
+const ROUTER_LIST: &str = "routers";
+/// The part of an [`Inventory`] with the services.
+const SERVICE_LIST: &str = "services";
+
 /// The routers and services of an instance.
 #[derive(Debug, Default)]
 pub struct Inventory {
@@ -323,12 +331,19 @@ impl Inventory {
                 continue;
             }
             match *list {
-                "routers" => self.routers = previous.routers.clone(),
-                "services" => self.services = previous.services.clone(),
+                ROUTER_LIST => self.routers = previous.routers.clone(),
+                SERVICE_LIST => self.services = previous.services.clone(),
                 _ => {}
             }
         }
     }
+}
+
+/// What [`SignInGuard`] remembers for the authentication sent: the `Authorization` value, or
+/// nothing (an empty value) when the API is asked without one.
+fn guarded(auth: Option<&SecretString>) -> SecretString {
+    auth.cloned()
+        .unwrap_or_else(|| SecretString::new(String::new()))
 }
 
 /// A Traefik instance: search provider and status source.
@@ -342,6 +357,8 @@ pub struct Traefik {
     /// Hosts of the bookmarks in `[[integrations.services]]` (lower case): routers with such
     /// an address are not listed.
     bookmarks: Vec<String>,
+    /// A password Traefik rejected: not sent again on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Traefik {
@@ -379,6 +396,7 @@ impl Traefik {
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             bookmarks: hosts,
+            guard: SignInGuard::new(Credential::Password),
         }))
     }
 
@@ -387,14 +405,20 @@ impl Traefik {
     }
 
     /// The `Authorization` value for HTTP Basic, when user name and password are configured.
+    /// `Err` with the remembered rejection while Traefik's last refusal is recent (see
+    /// [`SignInGuard`]).
     async fn authorization(&self) -> Result<Option<SecretString>, ProviderError> {
-        let (Some(user), Some(password)) = (&self.cfg.username, &self.cfg.password) else {
-            return Ok(None);
+        let auth = match (&self.cfg.username, &self.cfg.password) {
+            (Some(user), Some(password)) => {
+                let password = self.ctx.secret(password).await?;
+                // The bare password is removed from errors too, not only the encoded header.
+                self.http.set_secret("traefik-password", password.expose());
+                Some(common::basic_auth(user, password.expose()))
+            }
+            _ => None,
         };
-        let password = self.ctx.secret(password).await?;
-        // The bare password is removed from errors too, not only the encoded header.
-        self.http.set_secret("traefik-password", password.expose());
-        Ok(Some(common::basic_auth(user, password.expose())))
+        self.guard.check(&guarded(auth.as_ref()), &self.ctx)?;
+        Ok(auth)
     }
 
     fn request(
@@ -426,7 +450,10 @@ impl Traefik {
             url.query_pairs_mut()
                 .append_pair("per_page", &PER_PAGE.to_string())
                 .append_pair("page", &page.to_string());
-            let response = http.send(self.request(http, url, auth)?).await?;
+            let response = self.guard.note(
+                &guarded(auth),
+                http.send(self.request(http, url, auth)?).await,
+            )?;
             let next = response
                 .headers()
                 .get("x-next-page")
@@ -471,10 +498,16 @@ impl Traefik {
             self.list::<RawRouter>(http, "api/http/routers", auth),
             self.list::<RawService>(http, "api/http/services", auth),
         );
+        // A rejected password is no gap of one list.
+        for r in [routers.as_ref().err(), services.as_ref().err()] {
+            if let Some(e) = r.filter(|e| self.guard.rejects(e)) {
+                return Err(common::rejection(e));
+            }
+        }
         let mut inv = Inventory::default();
         match routers {
             Ok(list) => {
-                inv.parts.answered("routers");
+                inv.parts.answered(ROUTER_LIST);
                 inv.routers = list
                     .into_iter()
                     .filter_map(Router::from_raw)
@@ -485,18 +518,18 @@ impl Traefik {
             Err(e) if services.is_err() => return Err(e.into()),
             Err(e) => {
                 tracing::debug!(error = %e, "Traefik routers not readable; the last answer is kept");
-                inv.failed.push(("routers", e.to_string()));
+                inv.failed.push((ROUTER_LIST, e.to_string()));
             }
         }
         if let Some(previous) = self.cache.last()
-            && inv.failed.iter().any(|(l, _)| *l == "routers")
+            && inv.failed.iter().any(|(l, _)| *l == ROUTER_LIST)
         {
             // The services are filtered by their routers: take those over first.
             inv.carry_over(&previous, self.cache.max_age());
         }
         match services {
             Ok(list) => {
-                inv.parts.answered("services");
+                inv.parts.answered(SERVICE_LIST);
                 inv.services = list
                     .into_iter()
                     .filter_map(Service::from_raw)
@@ -511,11 +544,11 @@ impl Traefik {
             }
             Err(e) => {
                 tracing::debug!(error = %e, "Traefik services not readable; the last answer is kept");
-                inv.failed.push(("services", e.to_string()));
+                inv.failed.push((SERVICE_LIST, e.to_string()));
                 if let Some(previous) = self.cache.last()
                     && inv
                         .parts
-                        .carry(&previous.parts, "services", self.cache.max_age())
+                        .carry(&previous.parts, SERVICE_LIST, self.cache.max_age())
                 {
                     inv.services = previous.services.clone();
                 }
@@ -673,7 +706,7 @@ impl Provider for TraefikProvider {
         let t = &self.0;
         let inv = t.inventory().await?;
         // Routers taken over from an earlier answer are stale.
-        let carried = inv.parts.is_carried("routers");
+        let carried = inv.parts.is_carried(ROUTER_LIST);
         let items = inv
             .routers
             .iter()
@@ -742,7 +775,7 @@ impl StatusSource for Traefik {
             );
         }
         for (list, e) in &inv.failed {
-            let title = if *list == "routers" {
+            let title = if *list == ROUTER_LIST {
                 "Router"
             } else {
                 "Services"
@@ -1224,5 +1257,47 @@ timeout = \"30s\"
         assert!(!items.iter().any(|i| i.id == "router/immich@docker"));
         // Its problems are still Traefik's: the status is unchanged.
         assert!(p.0.poll().await.is_ok());
+    }
+
+    /// A rejected password goes out once for several searches and polls, not again on every one
+    /// (P5v2-M2); after the wait, or with a new value in the Credential Manager, it is tried
+    /// again.
+    #[tokio::test]
+    async fn a_rejected_password_is_sent_once_until_the_wait_ends_or_it_changes() {
+        let (server, p) = instance(
+            false,
+            "username = \"admin\"\npassword = \"credman:scry/traefik\"\n",
+        )
+        .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(401).set_body_string("401 Unauthorized"))
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized, "{e}");
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(e.message.contains("as soon as the password changes"), "{e}");
+        let first = server.received_requests().await.unwrap().len();
+        assert!((1..=2).contains(&first), "{first} requests in one attempt");
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        assert!(p.search(&q("")).await.is_err());
+        let second = server.received_requests().await.unwrap().len();
+        assert!(second > first, "once more after the wait");
+        assert!(p.search(&q("")).await.is_err());
+        assert!(p.0.poll().await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), second);
+        // A new value in the Credential Manager is tried at once.
+        p.0.ctx
+            .secrets
+            .store()
+            .write("scry/traefik", &SecretString::new("traefik-pw-0043"), None)
+            .unwrap();
+        assert!(p.search(&q("")).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > second);
     }
 }

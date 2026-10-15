@@ -22,9 +22,14 @@
 //! nothing until it is renewed (`x-ratelimit-reset`, `Retry-After`, else a minute): the search
 //! shows the last answer, the status the last checks and one degraded check "rate limit".
 //!
-//! An owner whose repositories cannot be read once keeps them (for up to ten times the cache
-//! time; marked stale in the search) and is a check of its own; a repository whose runs cannot
-//! be read once keeps its last check (for up to ten poll intervals).
+//! An owner whose repositories cannot be read once keeps them (marked stale in the search) and is
+//! a check of its own; a repository whose runs cannot be read once keeps its last check (both
+//! for at most ten times the cache time, see [`common::stale_limit`]).
+//!
+//! A token GitHub rejects (401 "Bad credentials", for example an expired fine-grained token, or
+//! a 403 "Maximum number of login attempts exceeded") is not sent again on every search
+//! ([`SignInGuard`]): GitHub answers a series of failed sign-ins by refusing even valid ones
+//! for a while.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -43,7 +48,7 @@ use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Credential, Ctx, Kind, SignInGuard};
 use crate::forge::{self, RawRepo, RawRuns, Repo, RunMemory};
 
 pub const KIND: Kind = Kind {
@@ -191,6 +196,20 @@ pub struct Github {
     owners_seen: Mutex<HashMap<String, Owner>>,
     login: Mutex<Option<String>>,
     memory: Mutex<RunMemory>,
+    /// A token GitHub rejected: not sent again on every search and poll.
+    guard: SignInGuard,
+}
+
+/// Whether GitHub rejected the token: 401, or the 403 of its failed-login limit. Other 403s are
+/// a missing permission or a rate limit.
+fn rejects_token(e: &NetError) -> bool {
+    match e {
+        NetError::Unauthorized { .. } => true,
+        NetError::Forbidden { detail, .. } => {
+            detail.to_ascii_lowercase().contains("login attempts")
+        }
+        _ => false,
+    }
 }
 
 impl std::fmt::Debug for Github {
@@ -221,6 +240,7 @@ impl Github {
             owners_seen: Mutex::new(HashMap::new()),
             login: Mutex::new(None),
             memory: Mutex::new(RunMemory::default()),
+            guard: SignInGuard::new(Credential::Token).rejecting(rejects_token),
         }))
     }
 
@@ -240,10 +260,13 @@ impl Github {
         out
     }
 
+    /// The token; `Err` with the remembered rejection while GitHub's last refusal of it is
+    /// recent (see [`SignInGuard`]).
     async fn token(&self) -> Result<SecretString, ProviderError> {
         let token = self.ctx.secret(&self.cfg.token).await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("github-token", token.expose());
+        self.guard.check(&token, &self.ctx)?;
         Ok(token)
     }
 
@@ -372,7 +395,7 @@ impl Github {
             req = req.header(header::IF_NONE_MATCH, tag.as_str());
         }
         let req = self.auth(http, req, token)?;
-        let response = match http.send(req).await {
+        let response = match self.guard.note(token, http.send(req).await) {
             Ok(r) => r,
             Err(e) => {
                 if let NetError::RateLimited { retry_after, .. } = &e {
@@ -528,6 +551,10 @@ impl Github {
                         raw.extend(list);
                     }
                     Err(Failure::Paused(wait)) => return Err(self.paused_error(wait)),
+                    // A rejected token is no gap of one owner; the others are not asked.
+                    Err(Failure::Net(e)) if self.guard.rejects(&e) => {
+                        return Err(common::rejection(&e));
+                    }
                     Err(Failure::Net(e)) => {
                         tracing::debug!(owner = %owner, error = %e, "GitHub owner not readable; the last answer is kept");
                         inv.failed.push((owner.clone(), e.to_string()));
@@ -696,6 +723,10 @@ impl StatusSource for Github {
                     out.extend(checks);
                     return Ok(out);
                 }
+                // A rejected token: the other repositories are not asked with it.
+                Err(Failure::Net(e)) if self.guard.rejects(&e) => {
+                    return Err(common::rejection(&e));
+                }
                 Err(Failure::Net(e))
                     if matches!(e.kind(), ErrorKind::Unauthorized | ErrorKind::Forbidden) =>
                 {
@@ -706,7 +737,7 @@ impl StatusSource for Github {
                         repo,
                         &e.to_string(),
                         ctx,
-                        self.interval() * common::STALE_FACTOR,
+                        self.cache.max_age(),
                     ));
                 }
             }
@@ -1180,9 +1211,9 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_tokens_and_errors_never_show_the_secret() {
-        let (server, p) = instance(false, "").await;
+        // A new instance each: a rejected token is not sent again at once.
         for status in [401, 403, 500, 502] {
-            server.reset().await;
+            let (server, p) = instance(false, "").await;
             Mock::given(method("GET"))
                 .and(header_exists("authorization"))
                 .respond_with(
@@ -1300,5 +1331,46 @@ mod tests {
             etags.bytes,
             etags.map.values().map(|((_, b), _)| b.len()).sum::<usize>()
         );
+    }
+
+    /// A rejected token goes out once for several searches and polls, not again on every one
+    /// (P5v2-M2); after the wait, or with a new value in the Credential Manager, it is tried
+    /// again.
+    #[tokio::test]
+    async fn a_rejected_token_is_sent_once_until_the_wait_ends_or_it_changes() {
+        let (server, p) = instance(false, "").await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_raw(r#"{"message":"Bad credentials"}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized, "{e}");
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(e.message.contains("as soon as the token changes"), "{e}");
+        let first = server.received_requests().await.unwrap().len();
+        assert!((1..=1).contains(&first), "{first} requests in one attempt");
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        assert!(p.search(&q("")).await.is_err());
+        let second = server.received_requests().await.unwrap().len();
+        assert!(second > first, "once more after the wait");
+        assert!(p.search(&q("")).await.is_err());
+        assert!(p.0.poll().await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), second);
+        // A new value in the Credential Manager is tried at once.
+        p.0.ctx
+            .secrets
+            .store()
+            .write("scry/github", &SecretString::new("github_pat_0003"), None)
+            .unwrap();
+        assert!(p.search(&q("")).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > second);
     }
 }

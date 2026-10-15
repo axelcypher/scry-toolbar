@@ -8,7 +8,8 @@
 //! drops off for a minute. Status: every adopted device; an offline access point or switch is
 //! down. A poll asks for the devices only (once, without retries); the clients are left to the
 //! search, so a large network is not read in full every minute, and a client list that cannot
-//! be read does not touch the devices' checks.
+//! be read does not touch the devices' checks. A key the console rejects (401) is not sent again
+//! on every search ([`SignInGuard`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +29,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind, present};
+use crate::common::{self, Cache, Credential, Ctx, Kind, SignInGuard, present};
 
 pub const KIND: Kind = Kind {
     key: "unifi",
@@ -214,6 +215,8 @@ pub struct Unifi {
     cache: Cache<Inventory>,
     /// The clients of the site, for the search only.
     clients: Cache<Vec<Client>>,
+    /// A key the console rejected: not sent again on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Unifi {
@@ -234,6 +237,7 @@ impl Unifi {
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             clients: Cache::new(KIND.inventory_ttl),
+            guard: SignInGuard::new(Credential::Key),
         }))
     }
 
@@ -241,8 +245,12 @@ impl Unifi {
         self.cfg.common()
     }
 
+    /// The API key; `Err` with the remembered rejection while the console's last refusal of
+    /// it is recent (see [`SignInGuard`]).
     async fn key(&self) -> Result<SecretString, ProviderError> {
-        self.ctx.secret(&self.cfg.api_key).await
+        let key = self.ctx.secret(&self.cfg.api_key).await?;
+        self.guard.check(&key, &self.ctx)?;
+        Ok(key)
     }
 
     fn auth(
@@ -281,7 +289,7 @@ impl Unifi {
                 .append_pair("offset", &(page * PAGE).to_string())
                 .append_pair("limit", &PAGE.to_string());
             let req = self.auth(http, key, http.request_url(Method::GET, url))?;
-            let p: Page<T> = http.json(req).await?;
+            let p: Page<T> = self.guard.note(key, http.json(req).await)?;
             let n = p.data.len();
             out.extend(p.data);
             if n < PAGE || p.total_count.is_some_and(|t| out.len() >= t) {
@@ -487,15 +495,21 @@ impl Provider for UnifiProvider {
                 None
             }
         };
-        let mut out =
-            Vec::with_capacity(inv.devices.len() + clients.as_ref().map_or(0, |c| c.len()));
-        out.extend(inv.devices.iter().map(|d| u.device_item(&inv, d)));
+        // A list whose last fetch (or poll) failed shows what the console said before; the
+        // other is fresh.
+        let mut out = common::mark_stale(
+            inv.devices.iter().map(|d| u.device_item(&inv, d)).collect(),
+            u.cache.stale(),
+            &u.ctx,
+        );
         if let Some(clients) = &clients {
-            out.extend(clients.iter().map(|c| u.client_item(&inv, c)));
+            out.extend(common::mark_stale(
+                clients.iter().map(|c| u.client_item(&inv, c)).collect(),
+                u.clients.stale(),
+                &u.ctx,
+            ));
         }
-        // When the console did not answer, everything shown is what it said before.
-        let stale = u.cache.stale() || u.clients.stale();
-        Ok(common::mark_stale(out, stale, &u.ctx))
+        Ok(out)
     }
 
     async fn execute(
@@ -529,7 +543,7 @@ impl Provider for UnifiProvider {
                 .request_url(Method::POST, url)
                 .json(&json!({ "action": "RESTART" })),
         )?;
-        u.http.send(req).await?;
+        u.guard.note(&key, u.http.send(req).await)?;
         u.cache.invalidate();
         let msg = if u.ctx.german {
             format!("{}: Neustart angefordert", d.label())
@@ -881,6 +895,52 @@ mod tests {
         assert_eq!(p.0.poll().await.unwrap().len(), 4);
     }
 
+    /// Only the list that shows an old answer is stale: clients that fail after an answer are
+    /// marked, the devices read anew are not; a failed poll marks the devices only.
+    #[tokio::test]
+    async fn only_the_list_with_an_old_answer_is_stale() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 7);
+        server.reset().await;
+        mock_get(&server, "sites", SITES).await;
+        mock_get(&server, &format!("sites/{SITE}/devices"), DEVICES).await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{SITE}/clients"
+            )))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        tokio::time::pause();
+        tokio::time::advance(KIND.inventory_ttl * 2).await;
+        tokio::time::resume();
+        let stale = |i: &Item| i.badges.iter().any(|b| b.text == "stale");
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 7, "the clients of before");
+        for i in &items {
+            assert_eq!(stale(i), i.id.starts_with("client/"), "{}", i.id);
+        }
+        // The poll cannot read the devices: now they are stale, the clients still are.
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        assert!(p.0.poll().await.is_err());
+        let items = p.search(&q("")).await.unwrap();
+        assert!(items.iter().all(stale));
+        // Devices read anew, clients still failing: the devices are fresh again.
+        server.reset().await;
+        mock_get(&server, "sites", SITES).await;
+        mock_get(&server, &format!("sites/{SITE}/devices"), DEVICES).await;
+        assert!(p.0.poll().await.is_ok());
+        let items = p.search(&q("")).await.unwrap();
+        for i in &items {
+            assert_eq!(stale(i), i.id.starts_with("client/"), "{}", i.id);
+        }
+    }
+
     #[tokio::test]
     async fn rejected_keys_and_failures_are_reported_without_the_secret() {
         let (server, p) = setup(false).await;
@@ -891,7 +951,13 @@ mod tests {
         let e = p.search(&q("")).await.unwrap_err();
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
         assert!(!e.message.contains(KEY), "{}", e.message);
-        server.reset().await;
+        // The rejected key is not sent again at once: the poll answers with the rejection.
+        let sent = server.received_requests().await.unwrap().len();
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        assert!(e.message.contains("as soon as the API key changes"), "{e}");
+        assert_eq!(server.received_requests().await.unwrap().len(), sent);
+        let (server, p) = setup(false).await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(503).set_body_string(format!("down {KEY}")))
             .mount(&server)
@@ -931,5 +997,43 @@ mod tests {
             .await;
         let e = p.0.poll().await.unwrap_err();
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "{e}");
+    }
+
+    /// A rejected key goes out once for several searches and polls, not again on every one
+    /// (P5v2-M2); after the wait, or with a new value in the Credential Manager, it is tried
+    /// again.
+    #[tokio::test]
+    async fn a_rejected_key_is_sent_once_until_the_wait_ends_or_it_changes() {
+        let (server, p) = setup(false).await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(401).set_body_string("invalid key"))
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized, "{e}");
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(e.message.contains("as soon as the API key changes"), "{e}");
+        let first = server.received_requests().await.unwrap().len();
+        assert!((1..=1).contains(&first), "{first} requests in one attempt");
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        assert!(p.search(&q("")).await.is_err());
+        let second = server.received_requests().await.unwrap().len();
+        assert!(second > first, "once more after the wait");
+        assert!(p.search(&q("")).await.is_err());
+        assert!(p.0.poll().await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), second);
+        // A new value in the Credential Manager is tried at once.
+        p.0.ctx
+            .secrets
+            .store()
+            .write("scry/unifi", &SecretString::new("unifi-key-0003"), None)
+            .unwrap();
+        assert!(p.search(&q("")).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > second);
     }
 }

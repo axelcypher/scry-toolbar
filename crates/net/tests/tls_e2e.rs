@@ -87,6 +87,7 @@ fn client(host: &str, port: u16, tls: Tls) -> Http {
         // Generous: Windows may look up an unknown root online (automatic root certificate
         // update) before it reports the certificate as untrusted.
         timeout: Duration::from_secs(30),
+        connect_timeout: Duration::from_secs(30),
         ..HttpOptions::default()
     };
     Http::new("Test", base, &options).unwrap()

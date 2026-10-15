@@ -36,7 +36,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::form_urlencoded;
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, SignInGuard, present};
+use crate::common::{self, AnsweredParts, Cache, Credential, Ctx, Kind, SignInGuard, present};
 
 pub const KIND: Kind = Kind {
     key: "synology",
@@ -340,7 +340,7 @@ impl Synology {
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             session: tokio::sync::Mutex::new(None),
-            guard: SignInGuard::default(),
+            guard: SignInGuard::new(Credential::Password),
             legacy_auth: AtomicBool::new(false),
         }))
     }

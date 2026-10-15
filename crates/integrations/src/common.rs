@@ -12,7 +12,7 @@ use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
 use scry_config::{CommonFields, HttpUrl, SecretRef};
 use scry_core::{Badge, Icon, Item, ProviderError, ProviderInfo, Tone};
-use scry_net::{Http, HttpOptions, RetryPolicy};
+use scry_net::{ErrorKind, Http, HttpOptions, NetError, RetryPolicy};
 use scry_secrets::{SecretString, Secrets};
 use serde::{Deserialize, Deserializer};
 use tokio::time::Instant;
@@ -123,10 +123,12 @@ fn client(
     url: &HttpUrl,
     retry: RetryPolicy,
 ) -> Result<Http, ProviderError> {
+    let timeout = common.timeout.map(|d| d.get());
     let options = HttpOptions {
-        timeout: common
-            .timeout
-            .map_or_else(|| default_timeout(kind), |d| d.get()),
+        timeout: timeout.unwrap_or_else(|| default_timeout(kind)),
+        // An entry with a time limit of its own may also take that long to connect (a system
+        // behind a VPN or a slow link); otherwise connecting gets a few seconds.
+        connect_timeout: timeout.unwrap_or_else(default_connect_timeout),
         tls: common.tls.clone(),
         retry,
         ..HttpOptions::default()
@@ -158,6 +160,19 @@ fn default_timeout(_kind: &Kind) -> Duration {
     Duration::from_secs(60)
 }
 
+/// The time to connect when the instance sets no time limit.
+#[cfg(not(test))]
+fn default_connect_timeout() -> Duration {
+    HttpOptions::default().connect_timeout
+}
+
+/// In the unit tests patient as well: a busy machine may take seconds to accept a local
+/// connection.
+#[cfg(test)]
+fn default_connect_timeout() -> Duration {
+    Duration::from_secs(30)
+}
+
 /// The poll interval of an instance.
 pub fn poll_interval(kind: &Kind, common: &CommonFields<'_>) -> Duration {
     common.poll_interval.map_or(kind.poll, |d| d.get())
@@ -181,8 +196,23 @@ impl<T> std::fmt::Debug for Cache<T> {
     }
 }
 
-/// How much older than its time to live a value may be when a fetch fails.
+/// How much older than its time to live a value may be when a fetch fails (see
+/// [`stale_limit`]).
 pub const STALE_FACTOR: u32 = 10;
+/// The longest an answer is used in place of one that failed, whatever the cache time (see
+/// [`stale_limit`]).
+pub const STALE_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// How old an answer may be when it is still used in place of one that could not be read: ten
+/// times the cache time of the module ([`Kind::inventory_ttl`]), at most [`STALE_MAX`].
+///
+/// One rule for everything a module takes over from an earlier answer: a whole inventory the
+/// search serves after a failed fetch ([`Cache::get`]), the parts of an inventory a fetch carries
+/// over ([`AnsweredParts::carry`]), and what only the status polls read (workflow verdicts,
+/// firmware checks, the health of outposts). After that only the gap is reported.
+pub fn stale_limit(ttl: Duration) -> Duration {
+    (ttl * STALE_FACTOR).min(STALE_MAX)
+}
 
 impl<T: Send + Sync> Cache<T> {
     pub fn new(ttl: Duration) -> Self {
@@ -210,7 +240,8 @@ impl<T: Send + Sync> Cache<T> {
     }
 
     /// The value, fetched with `fetch` if it is missing or too old. When the fetch fails, the
-    /// previous value is served for up to ten times the time to live (see [`Cache::stale`]).
+    /// previous value is served while it is younger than [`Cache::max_age`] (see
+    /// [`Cache::stale`]).
     pub async fn get<F, Fut>(&self, fetch: F) -> Result<Arc<T>, ProviderError>
     where
         F: FnOnce() -> Fut,
@@ -228,11 +259,12 @@ impl<T: Send + Sync> Cache<T> {
             Ok(v) => Ok(self.store(v)),
             Err(e) => {
                 self.failed.store(true, Ordering::Relaxed);
+                let limit = self.max_age();
                 let stale = self
                     .value
                     .lock()
                     .as_ref()
-                    .filter(|(at, _)| at.elapsed() < self.ttl * STALE_FACTOR)
+                    .filter(|(at, _)| at.elapsed() < limit)
                     .map(|(_, v)| v.clone());
                 match stale {
                     Some(v) => {
@@ -263,20 +295,22 @@ impl<T: Send + Sync> Cache<T> {
         }
     }
 
-    /// How old an answer may be when it is still served in place of a failed one: ten times
-    /// the time to live. Also the limit for parts taken over with [`AnsweredParts::carry`].
+    /// How old an answer may be when it is still served in place of a failed one
+    /// ([`stale_limit`] of the time to live). Also the limit for parts taken over with
+    /// [`AnsweredParts::carry`] and for what the polls keep of an earlier answer.
     pub fn max_age(&self) -> Duration {
-        self.ttl * STALE_FACTOR
+        stale_limit(self.ttl)
     }
 
-    /// The value of the last successful fetch (at most ten times the time to live old): what a
-    /// fetch takes over for the parts it could not read this time. The value may itself hold
-    /// parts taken over from before; their own age is in [`AnsweredParts`], not here.
+    /// The value of the last successful fetch (at most [`Cache::max_age`] old): what a fetch
+    /// takes over for the parts it could not read this time. The value may itself hold parts
+    /// taken over from before; their own age is in [`AnsweredParts`], not here.
     pub fn last(&self) -> Option<Arc<T>> {
+        let limit = self.max_age();
         self.value
             .lock()
             .as_ref()
-            .filter(|(at, _)| at.elapsed() < self.ttl * STALE_FACTOR)
+            .filter(|(at, _)| at.elapsed() < limit)
             .map(|(_, v)| v.clone())
     }
 
@@ -297,18 +331,65 @@ pub const SIGN_IN_BACKOFF: Duration = Duration::from_secs(60);
 /// The longest wait between two sign-ins with a rejected credential.
 pub const SIGN_IN_BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
 
-/// Remembers a credential the system rejected, so it is not sent again on every search and
-/// every poll: DSM's "Auto Block" and Home Assistant's `ip_ban_enabled` block the address of
-/// the computer after a few failed sign-ins, and the block then hits the user's browser too.
+/// What kind of credential a [`SignInGuard`] watches, for its message ("as soon as the token
+/// changes").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    Password,
+    Token,
+    /// An API key (or key and secret).
+    Key,
+}
+
+impl Credential {
+    fn noun(self, german: bool) -> &'static str {
+        match (self, german) {
+            (Self::Password, true) => "das Passwort",
+            (Self::Password, false) => "the password",
+            (Self::Token, true) => "das Token",
+            (Self::Token, false) => "the token",
+            (Self::Key, true) => "der API-Schlüssel",
+            (Self::Key, false) => "the API key",
+        }
+    }
+}
+
+/// Whether an error says the system rejected the credential: HTTP 401. A 403 only means the
+/// credential lacks a permission for that request (modules whose API answers a bad key with
+/// 403 pass their own test to [`SignInGuard::rejecting`]).
+pub fn rejected_with_401(e: &NetError) -> bool {
+    e.kind() == ErrorKind::Unauthorized
+}
+
+/// The error of a rejected credential, from the error that said so: always of the kind
+/// `Unauthorized` (also for a 403 a module counts as a rejection).
+pub fn rejection(e: &NetError) -> ProviderError {
+    let code = if e.kind() == ErrorKind::Forbidden {
+        "forbidden"
+    } else {
+        "unauthorized"
+    };
+    ProviderError::new(scry_core::ProviderErrorKind::Unauthorized, e.to_string()).with_code(code)
+}
+
+/// Remembers a credential the system rejected, so it is not sent again on every search, every
+/// action and every poll: DSM's "Auto Block", Home Assistant's `ip_ban_enabled`, GitHub's
+/// failed-login limit, and CrowdSec or fail2ban in front of a web interface block the address
+/// of the computer after a series of failed sign-ins, and the block then hits the user's
+/// browser too.
 ///
 /// After a rejection the same credential is tried again only after a wait that starts at
 /// [`SIGN_IN_BACKOFF`] and doubles with every further rejection up to [`SIGN_IN_BACKOFF_MAX`];
 /// until then [`SignInGuard::check`] returns the remembered error without asking the system.
-/// A changed credential (a new password in the Credential Manager) is tried at once, and an
-/// accepted one forgets the rejection. A new instance (a reloaded configuration, the "check
-/// connection" button) starts without a rejection, so it may try once.
-#[derive(Default)]
+/// Requests that were already under way when a rejection was noted (a search and a poll at the
+/// same moment, two lists fetched together) belong to the same attempt: their rejections do not
+/// make the wait any longer. A changed credential (a new value in the Credential Manager) is
+/// tried at once, and an accepted one forgets the rejection. A new instance (a reloaded
+/// configuration, the "check connection" button) starts without a rejection, so it may try
+/// once.
 pub struct SignInGuard {
+    credential: Credential,
+    rejects: fn(&NetError) -> bool,
     state: Mutex<Option<Rejected>>,
 }
 
@@ -320,15 +401,43 @@ struct Rejected {
     wait: Duration,
 }
 
+impl Rejected {
+    fn left(&self) -> Duration {
+        (self.at + self.wait).saturating_duration_since(Instant::now())
+    }
+}
+
 impl std::fmt::Debug for SignInGuard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SignInGuard")
+            .field("credential", &self.credential)
             .field("rejected", &self.state.lock().is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl SignInGuard {
+    /// A guard for a credential of this kind; an HTTP 401 rejects it ([`rejected_with_401`]).
+    pub fn new(credential: Credential) -> Self {
+        Self {
+            credential,
+            rejects: rejected_with_401,
+            state: Mutex::new(None),
+        }
+    }
+
+    /// The same with the module's own test of which errors reject the credential.
+    #[must_use]
+    pub fn rejecting(mut self, rejects: fn(&NetError) -> bool) -> Self {
+        self.rejects = rejects;
+        self
+    }
+
+    /// Whether `e` says the system rejected the credential.
+    pub fn rejects(&self, e: &NetError) -> bool {
+        (self.rejects)(e)
+    }
+
     /// Whether `credential` may be sent now: `Err` with the remembered rejection while its wait
     /// lasts.
     pub fn check(&self, credential: &SecretString, ctx: &Ctx) -> Result<(), ProviderError> {
@@ -341,30 +450,34 @@ impl SignInGuard {
             *state = None;
             return Ok(());
         }
-        let left = (r.at + r.wait).saturating_duration_since(Instant::now());
+        let left = r.left();
         if left.is_zero() {
             return Ok(());
         }
         let minutes = left.as_secs().div_ceil(60).max(1);
+        let noun = self.credential.noun(ctx.german);
         let mut error = r.error.clone();
         error.message = if ctx.german {
             format!(
-                "{}; Scry versucht es in {minutes} Min. wieder oder sobald sich das Passwort ändert",
+                "{}; Scry versucht es in {minutes} Min. wieder oder sobald sich {noun} ändert",
                 r.error.message
             )
         } else {
             format!(
-                "{}; Scry tries again in {minutes} min or as soon as the password changes",
+                "{}; Scry tries again in {minutes} min or as soon as {noun} changes",
                 r.error.message
             )
         };
         Err(error)
     }
 
-    /// The system rejected `credential`: wait before it is sent again (longer each time).
+    /// The system rejected `credential`: wait before it is sent again (longer each time). A
+    /// rejection that arrives while the wait of an earlier one lasts belongs to a request sent
+    /// before that one was noted (nothing is sent during the wait), so it changes nothing.
     pub fn rejected(&self, credential: &SecretString, error: &ProviderError) {
         let mut state = self.state.lock();
         let wait = match state.as_ref() {
+            Some(r) if r.credential == *credential && !r.left().is_zero() => return,
             Some(r) if r.credential == *credential => (r.wait * 2).min(SIGN_IN_BACKOFF_MAX),
             _ => SIGN_IN_BACKOFF,
         };
@@ -384,9 +497,30 @@ impl SignInGuard {
     pub fn accepted(&self) {
         *self.state.lock() = None;
     }
+
+    /// Notes what the system answered to a request sent with `credential`: a rejection
+    /// ([`SignInGuard::rejects`]) is remembered; any other answer of the system, also "not
+    /// found" or "no permission for this", shows the credential was taken and ends a remembered
+    /// rejection. Errors without such an answer (unreachable, a time limit, a server error)
+    /// change nothing.
+    pub fn note<T>(
+        &self,
+        credential: &SecretString,
+        r: Result<T, NetError>,
+    ) -> Result<T, NetError> {
+        match &r {
+            Ok(_) => self.accepted(),
+            Err(e) if self.rejects(e) => self.rejected(credential, &rejection(e)),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::Forbidden) => {
+                self.accepted();
+            }
+            Err(_) => {}
+        }
+        r
+    }
 }
 
-/// When the system last answered for each part of an inventory (one list of several: a
+// When the system last answered for each part of an inventory (one list of several: a
 /// namespace's pods, one of Komodo's lists, a datastore's backup groups, an owner's
 /// repositories), and which parts a fetch took over from the previous inventory because it
 /// could not read them this time.
@@ -394,7 +528,7 @@ impl SignInGuard {
 /// A fetch records each part that answered with [`AnsweredParts::answered`]. For a part that
 /// failed, [`AnsweredParts::carry`] takes over the time of its last real answer from the
 /// previous inventory, so carrying a part again and again does not make it any younger: once
-/// that answer is older than the limit (ten times the cache time, [`Cache::max_age`]) the part
+/// that answer is older than the limit ([`Cache::max_age`], see [`stale_limit`]) the part
 /// is no longer carried, and only its gap is reported. Results from a carried part are stale
 /// ([`AnsweredParts::is_carried`], [`stale_badge`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -591,7 +725,7 @@ mod tests {
             secrets: Secrets::new(Arc::new(scry_secrets::MemoryStore::default()), None),
             german: false,
         };
-        let guard = SignInGuard::default();
+        let guard = SignInGuard::new(Credential::Password);
         let old = SecretString::new("old-password");
         let rejection =
             ProviderError::new(scry_core::ProviderErrorKind::Unauthorized, "wrong password");
@@ -601,6 +735,11 @@ mod tests {
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
         assert!(e.message.starts_with("wrong password; "), "{}", e.message);
         assert!(e.message.contains("1 min"), "{}", e.message);
+        assert!(
+            e.message.ends_with("as soon as the password changes"),
+            "{}",
+            e.message
+        );
         assert!(!e.message.contains("old-password"));
         tokio::time::advance(SIGN_IN_BACKOFF).await;
         assert!(
@@ -612,10 +751,14 @@ mod tests {
         assert!(guard.check(&old, &ctx).is_err(), "twice as long now");
         tokio::time::advance(SIGN_IN_BACKOFF).await;
         assert!(guard.check(&old, &ctx).is_ok());
-        // The wait stops growing.
+        // The wait stops growing (each rejection after the wait of the one before).
+        let mut wait = SIGN_IN_BACKOFF * 2;
         for _ in 0..10 {
             guard.rejected(&old, &rejection);
+            wait = (wait * 2).min(SIGN_IN_BACKOFF_MAX);
+            tokio::time::advance(wait).await;
         }
+        guard.rejected(&old, &rejection);
         tokio::time::advance(SIGN_IN_BACKOFF_MAX - Duration::from_secs(1)).await;
         assert!(guard.check(&old, &ctx).is_err());
         tokio::time::advance(Duration::from_secs(1)).await;
@@ -630,6 +773,110 @@ mod tests {
         guard.rejected(&old, &rejection);
         guard.accepted();
         assert!(guard.check(&old, &ctx).is_ok());
+    }
+
+    fn test_ctx(german: bool) -> Ctx {
+        Ctx {
+            secrets: Secrets::new(Arc::new(scry_secrets::MemoryStore::default()), None),
+            german,
+        }
+    }
+
+    fn unauthorized() -> NetError {
+        NetError::Unauthorized {
+            service: "Test".to_owned(),
+            status: 401,
+        }
+    }
+
+    fn forbidden(detail: &str) -> NetError {
+        NetError::Forbidden {
+            service: "Test".to_owned(),
+            detail: detail.to_owned(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejections_of_one_attempt_double_the_wait_once() {
+        let ctx = test_ctx(false);
+        let guard = SignInGuard::new(Credential::Token);
+        let token = SecretString::new("token-0001");
+        let rejection = ProviderError::new(scry_core::ProviderErrorKind::Unauthorized, "401");
+        // Three requests at once (search, areas, poll): one wait of a minute.
+        for _ in 0..3 {
+            guard.rejected(&token, &rejection);
+        }
+        tokio::time::advance(SIGN_IN_BACKOFF).await;
+        assert!(guard.check(&token, &ctx).is_ok(), "not three times as long");
+        // The next attempt, again three requests at once: twice as long, not eight times.
+        for _ in 0..3 {
+            guard.rejected(&token, &rejection);
+        }
+        tokio::time::advance(SIGN_IN_BACKOFF * 2 - Duration::from_secs(1)).await;
+        assert!(guard.check(&token, &ctx).is_err());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(guard.check(&token, &ctx).is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_guard_notes_answers_and_names_the_credential() {
+        let guard = SignInGuard::new(Credential::Token);
+        let token = SecretString::new("token-0002");
+        // A rejection is remembered, with the kind of credential in the message.
+        assert!(guard.note::<()>(&token, Err(unauthorized())).is_err());
+        let e = guard.check(&token, &test_ctx(false)).unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        assert_eq!(e.code.as_deref(), Some("unauthorized"));
+        assert!(
+            e.message.ends_with("as soon as the token changes"),
+            "{}",
+            e.message
+        );
+        let e = guard.check(&token, &test_ctx(true)).unwrap_err();
+        assert!(
+            e.message.ends_with("sobald sich das Token ändert"),
+            "{}",
+            e.message
+        );
+        // A missing permission is an answer with the credential accepted: it ends the wait.
+        let _ = guard.note::<()>(&token, Err(forbidden("no permission")));
+        assert!(guard.check(&token, &test_ctx(false)).is_ok());
+        // A failure without an answer changes nothing.
+        let _ = guard.note::<()>(&token, Err(unauthorized()));
+        let _ = guard.note::<()>(
+            &token,
+            Err(NetError::Timeout {
+                service: "Test".to_owned(),
+                host: "example.internal".to_owned(),
+            }),
+        );
+        assert!(guard.check(&token, &test_ctx(false)).is_err());
+        assert!(guard.note(&token, Ok(1)).is_ok());
+        assert!(guard.check(&token, &test_ctx(false)).is_ok(), "accepted");
+        // A module's own test: here a 403 that names the token rejects it.
+        let keyed = SignInGuard::new(Credential::Key)
+            .rejecting(|e| rejected_with_401(e) || e.to_string().contains("Token invalid"));
+        let _ = keyed.note::<()>(&token, Err(forbidden(": Token invalid/expired")));
+        let e = keyed.check(&token, &test_ctx(false)).unwrap_err();
+        assert_eq!(e.code.as_deref(), Some("forbidden"));
+        assert!(
+            e.message.ends_with("as soon as the API key changes"),
+            "{}",
+            e.message
+        );
+        assert!(format!("{keyed:?}").contains("rejected: true"));
+        assert!(!format!("{keyed:?}").contains("token-0002"));
+    }
+
+    #[test]
+    fn answers_are_kept_ten_cache_times_at_most_a_quarter_hour() {
+        assert_eq!(
+            stale_limit(Duration::from_secs(30)),
+            Duration::from_secs(300)
+        );
+        assert_eq!(stale_limit(Duration::from_secs(120)), STALE_MAX);
+        let cache: Cache<u32> = Cache::new(Duration::from_secs(10));
+        assert_eq!(cache.max_age(), Duration::from_secs(100));
     }
 
     #[tokio::test(start_paused = true)]

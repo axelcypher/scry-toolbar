@@ -390,9 +390,9 @@ impl WorkloadKind {
     /// The resource in API paths (`deployments`).
     fn resource(self) -> &'static str {
         match self {
-            Self::Deployment => "deployments",
-            Self::StatefulSet => "statefulsets",
-            Self::DaemonSet => "daemonsets",
+            Self::Deployment => resource::DEPLOYMENTS,
+            Self::StatefulSet => resource::STATEFULSETS,
+            Self::DaemonSet => resource::DAEMONSETS,
         }
     }
 
@@ -768,6 +768,17 @@ pub struct Inventory {
     pub parts: AnsweredParts,
 }
 
+/// The resources Scry lists, as in the API paths; with a namespace each is a part of
+/// [`Inventory::parts`] ([`part_key`]).
+mod resource {
+    pub const NODES: &str = "nodes";
+    pub const DEPLOYMENTS: &str = "deployments";
+    pub const STATEFULSETS: &str = "statefulsets";
+    pub const DAEMONSETS: &str = "daemonsets";
+    pub const PODS: &str = "pods";
+    pub const INGRESSES: &str = "ingresses";
+}
+
 /// The key of a list in [`Inventory::parts`]: `pods@apps`, `nodes@*` for the whole cluster.
 fn part_key(resource: &str, namespace: Option<&str>) -> String {
     format!("{resource}@{}", namespace.unwrap_or("*"))
@@ -790,11 +801,11 @@ impl Inventory {
             }
             let here = |namespace: &str| g.namespace.as_deref().is_none_or(|n| n == namespace);
             match g.resource {
-                "nodes" => self.nodes = previous.nodes.clone(),
-                "pods" => self
+                resource::NODES => self.nodes = previous.nodes.clone(),
+                resource::PODS => self
                     .pods
                     .extend(previous.pods.iter().filter(|p| here(&p.namespace)).cloned()),
-                "ingresses" => self.ingresses.extend(
+                resource::INGRESSES => self.ingresses.extend(
                     previous
                         .ingresses
                         .iter()
@@ -1024,12 +1035,12 @@ impl Kubernetes {
         let bearer = self.bearer().await?;
         let b = &bearer;
         let (nodes, deployments, statefulsets, daemonsets, pods, ingresses) = tokio::join!(
-            self.list::<RawNode>(http, CORE, None, "nodes", None, b),
-            self.namespaced::<RawWorkload>(http, APPS, "deployments", None, b),
-            self.namespaced::<RawWorkload>(http, APPS, "statefulsets", None, b),
-            self.namespaced::<RawWorkload>(http, APPS, "daemonsets", None, b),
-            self.namespaced::<RawPod>(http, CORE, "pods", Some(POD_SELECTOR), b),
-            self.namespaced::<RawIngress>(http, NETWORKING, "ingresses", None, b),
+            self.list::<RawNode>(http, CORE, None, resource::NODES, None, b),
+            self.namespaced::<RawWorkload>(http, APPS, resource::DEPLOYMENTS, None, b),
+            self.namespaced::<RawWorkload>(http, APPS, resource::STATEFULSETS, None, b),
+            self.namespaced::<RawWorkload>(http, APPS, resource::DAEMONSETS, None, b),
+            self.namespaced::<RawPod>(http, CORE, resource::PODS, Some(POD_SELECTOR), b),
+            self.namespaced::<RawIngress>(http, NETWORKING, resource::INGRESSES, None, b),
         );
         let mut parts = Parts::default();
         let nodes = match nodes {
@@ -1039,13 +1050,17 @@ impl Kubernetes {
                 parts.first_error.get_or_insert(e);
                 Vec::new()
             }
-            other => parts.take("nodes", vec![(None, other)]),
+            other => parts.take(resource::NODES, vec![(None, other)]),
         };
         let mut workloads = Vec::new();
         for (kind, resource, list) in [
-            (WorkloadKind::Deployment, "deployments", deployments),
-            (WorkloadKind::StatefulSet, "statefulsets", statefulsets),
-            (WorkloadKind::DaemonSet, "daemonsets", daemonsets),
+            (WorkloadKind::Deployment, resource::DEPLOYMENTS, deployments),
+            (
+                WorkloadKind::StatefulSet,
+                resource::STATEFULSETS,
+                statefulsets,
+            ),
+            (WorkloadKind::DaemonSet, resource::DAEMONSETS, daemonsets),
         ] {
             workloads.extend(
                 parts
@@ -1055,12 +1070,12 @@ impl Kubernetes {
             );
         }
         let pods: Vec<Pod> = parts
-            .take("pods", pods)
+            .take(resource::PODS, pods)
             .into_iter()
             .filter_map(Pod::from_raw)
             .collect();
         let ingresses = parts
-            .take("ingresses", ingresses)
+            .take(resource::INGRESSES, ingresses)
             .into_iter()
             .filter_map(Ingress::from_raw)
             .collect();
@@ -1633,7 +1648,7 @@ impl Provider for KubernetesProvider {
         out.extend(
             inv.nodes
                 .iter()
-                .map(|n| mark(k.node_item(n), inv.carried("nodes", ""))),
+                .map(|n| mark(k.node_item(n), inv.carried(resource::NODES, ""))),
         );
         out.extend(inv.workloads.iter().map(|w| {
             mark(
@@ -1641,18 +1656,23 @@ impl Provider for KubernetesProvider {
                 inv.carried(w.kind.resource(), &w.namespace),
             )
         }));
-        out.extend(
-            inv.ingresses
-                .iter()
-                .map(|i| mark(k.ingress_item(i), inv.carried("ingresses", &i.namespace))),
-        );
+        out.extend(inv.ingresses.iter().map(|i| {
+            mark(
+                k.ingress_item(i),
+                inv.carried(resource::INGRESSES, &i.namespace),
+            )
+        }));
         // Pods come and go; only those with a problem, and only when the cluster is asked. The
         // namespaces as well, to step into one.
         if let Some(keyword) = &query.keyword {
             let now = (k.clock)();
             out.extend(inv.pods.iter().filter_map(|p| {
-                p.problem(now)
-                    .map(|pr| mark(k.pod_item(p, &pr), inv.carried("pods", &p.namespace)))
+                p.problem(now).map(|pr| {
+                    mark(
+                        k.pod_item(p, &pr),
+                        inv.carried(resource::PODS, &p.namespace),
+                    )
+                })
             }));
             out.extend(k.namespace_items(&inv, keyword, now));
         }
@@ -2766,5 +2786,83 @@ mod tests {
         assert!(!server.received_requests().await.unwrap().is_empty());
         let e = p.0.poll().await.unwrap_err();
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable);
+    }
+
+    /// Advances the paused clock the cache and the carried parts measure.
+    async fn later(d: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(d).await;
+        tokio::time::resume();
+    }
+
+    /// A deployment list that keeps failing is carried (its deployments stale in the search)
+    /// only until ten cache times after its last real answer (150 s), however often it is
+    /// carried; a new pod of a carried deployment shows that deployment, as the owners are
+    /// resolved after the carry-over.
+    #[tokio::test]
+    async fn a_failing_list_is_carried_for_its_time_limit_and_still_owns_new_pods() {
+        let (server, p) = setup(false).await;
+        mock_cluster(&server).await;
+        p.0.poll().await.unwrap();
+        server.reset().await;
+        mock_list(&server, "/api/v1/nodes", NODES).await;
+        mock_list(&server, "/apis/apps/v1/statefulsets", STATEFULSETS).await;
+        mock_list(&server, "/apis/apps/v1/daemonsets", DAEMONSETS).await;
+        mock_list(&server, "/apis/networking.k8s.io/v1/ingresses", INGRESSES).await;
+        Mock::given(method("GET"))
+            .and(path("/apis/apps/v1/deployments"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("etcd leader changed"))
+            .mount(&server)
+            .await;
+        // A new pod of the ReplicaSet of "web", in a crash loop (so the search lists it).
+        mock_list(
+            &server,
+            "/api/v1/pods",
+            r#"{"items":[
+                {"metadata":{"name":"web-5d4f8c7b9-new01","namespace":"apps","creationTimestamp":"2026-10-15T11:00:00Z",
+                             "ownerReferences":[{"kind":"ReplicaSet","name":"web-5d4f8c7b9","controller":true}]},
+                 "status":{"phase":"Running","containerStatuses":[{"name":"web","restartCount":9,"ready":false,
+                           "state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}
+            ]}"#,
+        )
+        .await;
+        let stale = |i: &Item| i.badges.iter().any(|b| b.text == "stale");
+        for (step, carried) in [(1, true), (2, true), (3, false)] {
+            later(Duration::from_secs(60)).await;
+            let checks = p.0.poll().await.unwrap();
+            assert!(
+                checks.iter().any(|c| c.id == "cluster"),
+                "{step}: the gap is reported: {checks:#?}"
+            );
+            let items = p.search(&q("")).await.unwrap();
+            let web = items
+                .iter()
+                .find(|i| i.id.starts_with("deployment/") && i.title == "web");
+            let pod = items
+                .iter()
+                .find(|i| i.title == "web-5d4f8c7b9-new01")
+                .unwrap_or_else(|| panic!("{step}: {items:#?}"));
+            let owner = pod
+                .subtitle
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Deployment web");
+            assert!(!stale(pod), "{step}: the pod list is current");
+            if carried {
+                assert!(web.is_some_and(stale), "{step}: {web:?}");
+                assert!(owner, "{step}: {:?}", pod.subtitle);
+            } else {
+                assert!(web.is_none(), "{step}: past its time limit");
+                assert!(!owner, "{step}: {:?}", pod.subtitle);
+            }
+        }
+        // The nodes, read anew each time, are never stale.
+        let items = p.search(&q("")).await.unwrap();
+        assert!(
+            items
+                .iter()
+                .filter(|i| i.id.starts_with("node/"))
+                .all(|i| !stale(i))
+        );
     }
 }

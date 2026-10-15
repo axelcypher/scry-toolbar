@@ -3,7 +3,10 @@
 //! `GET /api/states` lists every entity with its state and attributes; it is cached briefly, so
 //! typing does not ask Home Assistant on every key. The areas of the entities come from one
 //! template (`POST /api/template` with `area_name()`), which needs an administrator's token;
-//! without it the results simply have no area. Actions call services
+//! without it the results simply have no area. Home Assistant answers a token without
+//! administrator rights there with 401 as well: that 401 means "no areas", not a rejected token,
+//! and the template is not sent again with the same token (Home Assistant may log each such
+//! refusal as a failed login). Actions call services
 //! (`POST /api/services/<domain>/<service>` with the entity id): toggle, turn on and off,
 //! brightness, run scripts and scenes, trigger automations, change a thermostat's target, open,
 //! close and stop covers, lock and unlock, start and dock vacuums. Opening a cover and unlocking
@@ -11,9 +14,9 @@
 //! Status: the configured `status_entities`, pending updates (`update.*` entities that are `on`)
 //! and whether the API answers; asked once per poll, without retries, while the search keeps
 //! the last list (marked stale after a failed poll). Repairs are only available through the
-//! WebSocket API, which Scry does not use. A token Home Assistant rejects (401) is not sent
-//! again on every search ([`SignInGuard`]): with `ip_ban_enabled` Home Assistant would block the
-//! computer's address.
+//! WebSocket API, which Scry does not use. A token Home Assistant rejects (401 on the states, an
+//! entity or a service call) is not sent again on every search ([`SignInGuard`]): with
+//! `ip_ban_enabled` Home Assistant would block the computer's address.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,7 +39,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind, SignInGuard};
+use crate::common::{self, Cache, Credential, Ctx, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "homeassistant",
@@ -601,6 +604,9 @@ pub struct HomeAssistant {
     areas: Cache<HashMap<String, String>>,
     /// When the areas last could not be read (they are not asked again for a while).
     areas_failed: Mutex<Option<Instant>>,
+    /// The token that may not render templates (no administrator): the areas are not asked
+    /// with it again.
+    no_admin: Mutex<Option<SecretString>>,
     /// A token Home Assistant rejected: not sent again on every search and poll.
     guard: SignInGuard,
 }
@@ -624,7 +630,8 @@ impl HomeAssistant {
             cache: Cache::new(KIND.inventory_ttl),
             areas: Cache::new(AREA_TTL),
             areas_failed: Mutex::new(None),
-            guard: SignInGuard::default(),
+            no_admin: Mutex::new(None),
+            guard: SignInGuard::new(Credential::Token),
         }))
     }
 
@@ -666,23 +673,9 @@ impl HomeAssistant {
         )
     }
 
-    /// Notes what Home Assistant said about the token: a 401 is remembered, so the token is
-    /// not sent again at once; an answer ends a remembered rejection.
-    fn seen<T>(&self, token: &SecretString, r: Result<T, NetError>) -> Result<T, NetError> {
-        match &r {
-            Ok(_) => self.guard.accepted(),
-            Err(e) if e.kind() == ErrorKind::Unauthorized => {
-                let error =
-                    ProviderError::new(scry_core::ProviderErrorKind::Unauthorized, e.to_string())
-                        .with_code("unauthorized");
-                self.guard.rejected(token, &error);
-            }
-            Err(_) => {}
-        }
-        r
-    }
-
-    /// A request with the token, sent and noted (see [`HomeAssistant::seen`]).
+    /// A request with the token, sent and noted: a 401 on the states, an entity or a service
+    /// call is a rejected token (see [`SignInGuard::note`]). The area template does not go
+    /// through here (see [`HomeAssistant::areas`]).
     async fn send_json<T: serde::de::DeserializeOwned>(
         &self,
         http: &Http,
@@ -690,7 +683,7 @@ impl HomeAssistant {
     ) -> Result<T, ProviderError> {
         let token = self.token().await?;
         let req = self.auth(http, builder, &token)?;
-        Ok(self.seen(&token, http.json(req).await)?)
+        Ok(self.guard.note(&token, http.json(req).await)?)
     }
 
     /// `<base>/api/<segments…>`, each segment percent-encoded.
@@ -716,8 +709,11 @@ impl HomeAssistant {
     }
 
     /// The area names of the searched entities, by entity id. Empty when the token may not
-    /// render templates (only administrators may). When they cannot be read, they are not
-    /// asked again for [`AREA_RETRY`]; the last ones are used meanwhile.
+    /// render templates (only administrators may): Home Assistant answers that with 401 or 403,
+    /// which says nothing about the token itself, so it does not count as a rejection, and the
+    /// template is not sent with that token again (a changed token or a reloaded configuration
+    /// asks once more). When the areas cannot be read for another reason, they are not asked
+    /// again for [`AREA_RETRY`]; the last ones are used meanwhile.
     async fn areas(&self) -> Arc<HashMap<String, String>> {
         let failed_recently = self
             .areas_failed
@@ -726,38 +722,13 @@ impl HomeAssistant {
         if failed_recently {
             return self.areas.last().unwrap_or_default();
         }
-        let fetched = self
-            .areas
-            .get(|| async {
-                // The domains are plain identifiers (checked by the configuration).
-                let domains = serde_json::to_string(&self.domains()).unwrap_or_default();
-                let template = format!(
-                    "{{% for s in states if s.domain in {domains} %}}{{% set a = area_name(s.entity_id) %}}{{% if a %}}{{{{ s.entity_id }}}}\t{{{{ a }}}}\n{{% endif %}}{{% endfor %}}"
-                );
-                let token = self.token().await?;
-                let req = self.auth(
-                    &self.http,
-                    self.http.post("api/template")?.json(&json!({ "template": template })),
-                    &token,
-                )?;
-                let body = match self.seen(&token, self.http.body(req).await) {
-                    Ok((body, _)) => body,
-                    // No administrator: no areas, and no need to ask again soon.
-                    Err(e) if matches!(e.kind(), ErrorKind::Unauthorized | ErrorKind::Forbidden) => {
-                        tracing::debug!(error = %e, "Home Assistant areas need an administrator's token");
-                        return Ok(HashMap::new());
-                    }
-                    Err(e) => return Err(e.into()),
-                };
-                let text = String::from_utf8_lossy(&body);
-                Ok(text
-                    .lines()
-                    .filter_map(|l| l.split_once('\t'))
-                    .map(|(id, area)| (id.trim().to_owned(), area.trim().to_owned()))
-                    .filter(|(id, area)| !id.is_empty() && !area.is_empty())
-                    .collect())
-            })
-            .await;
+        let fetched = match self.token().await {
+            Ok(token) if self.no_admin.lock().as_ref() == Some(&token) => {
+                return Arc::new(HashMap::new());
+            }
+            Ok(token) => self.areas.get(|| self.fetch_areas(&token)).await,
+            Err(e) => Err(e),
+        };
         match fetched {
             Ok(a) => {
                 *self.areas_failed.lock() = None;
@@ -766,9 +737,48 @@ impl HomeAssistant {
             Err(e) => {
                 tracing::debug!(error = %e, "Home Assistant areas not available; not asked again for a while");
                 *self.areas_failed.lock() = Some(Instant::now());
-                Arc::new(HashMap::new())
+                self.areas.last().unwrap_or_default()
             }
         }
+    }
+
+    /// Renders the area template with `token`.
+    async fn fetch_areas(
+        &self,
+        token: &SecretString,
+    ) -> Result<HashMap<String, String>, ProviderError> {
+        // The domains are plain identifiers (checked by the configuration).
+        let domains = serde_json::to_string(&self.domains()).unwrap_or_default();
+        let template = format!(
+            "{{% for s in states if s.domain in {domains} %}}{{% set a = area_name(s.entity_id) %}}{{% if a %}}{{{{ s.entity_id }}}}\t{{{{ a }}}}\n{{% endif %}}{{% endfor %}}"
+        );
+        let req = self.auth(
+            &self.http,
+            self.http
+                .post("api/template")?
+                .json(&json!({ "template": template })),
+            token,
+        )?;
+        let body = match self.http.body(req).await {
+            Ok((body, _)) => {
+                self.guard.accepted();
+                body
+            }
+            // No administrator: no areas, and not asked again with this token.
+            Err(e) if matches!(e.kind(), ErrorKind::Unauthorized | ErrorKind::Forbidden) => {
+                tracing::debug!(error = %e, "Home Assistant areas need an administrator's token");
+                *self.no_admin.lock() = Some(token.clone());
+                return Ok(HashMap::new());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let text = String::from_utf8_lossy(&body);
+        Ok(text
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(id, area)| (id.trim().to_owned(), area.trim().to_owned()))
+            .filter(|(id, area)| !id.is_empty() && !area.is_empty())
+            .collect())
     }
 
     /// The page of an entity: the editor of an automation, script or scene, else its history.
@@ -998,7 +1008,7 @@ impl Provider for HomeAssistantProvider {
             h.http.request_url(Method::POST, url).json(&body),
             &token,
         )?;
-        h.seen(&token, h.http.send(req).await)?;
+        h.guard.note(&token, h.http.send(req).await)?;
         h.cache.invalidate();
         let name = e.name();
         let msg = match (done, h.ctx.german) {
@@ -1348,6 +1358,49 @@ mod tests {
             .filter(|r| r.url.path() == "/api/template")
             .count();
         assert_eq!(templates, 1);
+    }
+
+    /// The template's 401 for a token without administrator rights is no rejected token:
+    /// status and actions work right after it, and the template is not sent with that token
+    /// again, not even after the areas would be read anew.
+    #[tokio::test]
+    async fn a_token_without_admin_rights_keeps_status_and_actions_and_asks_areas_once() {
+        let (server, p) = setup(false, "status_entities = [\"switch.server_plug\"]\n").await;
+        mock_states(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/api/template"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("401: Unauthorized"))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/services/switch/toggle"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("[]", "application/json"))
+            .mount(&server)
+            .await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 11, "the entities, without areas");
+        let checks = p.0.poll().await.unwrap();
+        assert_eq!(checks[0].health, Health::Ok);
+        p.execute(
+            "switch.server_plug",
+            "toggle",
+            &json!({ "entity_id": "switch.server_plug" }),
+        )
+        .await
+        .unwrap();
+        tokio::time::pause();
+        tokio::time::advance(AREA_TTL + AREA_RETRY).await;
+        tokio::time::resume();
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 11);
+        assert!(p.0.poll().await.is_ok());
+        let templates = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/api/template")
+            .count();
+        assert_eq!(templates, 1, "the template once per token");
     }
 
     #[tokio::test]

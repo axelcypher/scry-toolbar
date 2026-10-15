@@ -5,7 +5,9 @@
 // Geprüfter Stand: `601bd89`. Die Tests, die P5-H1, M1, M2, N1, N2 und N3 belegten (vorher mit
 // dem Präfix `befund_`), bestehen nach der Behebung und tragen das Präfix nicht mehr. Angepasst:
 // Die Konfigurationen setzen ein großzügiges Zeitlimit (60 s), damit ein ausgelasteter Rechner
-// aus einer lokalen Antwort keine Zeitüberschreitung macht.
+// aus einer lokalen Antwort keine Zeitüberschreitung macht. Angepasst nach P5v2-N1 (Abnahme
+// Phase 5, Versuch 2): `opnsense_search_keeps_the_last_list_after_a_failed_poll` erwartet
+// „stale“ nur noch an den Gateways, die die Statusabfrage nicht lesen konnte.
 //
 // Kein Test spricht mit einem echten System: alle Server sind wiremock-Instanzen auf 127.0.0.1,
 // alle Namen nutzen `example.internal`.
@@ -247,6 +249,9 @@ async fn home_assistant_search_keeps_the_last_list_after_a_failed_poll() {
 }
 
 /// P5-M1: dasselbe für OPNsense (`opnsense.rs:634`).
+///
+/// Angepasst nach P5v2-N1 (Abnahme Phase 5, Versuch 2): Die Statusabfrage liest nur die
+/// Gateways neu; nur sie tragen danach „stale“, die Dienste aus der aktuellen Liste nicht.
 #[tokio::test]
 async fn opnsense_search_keeps_the_last_list_after_a_failed_poll() {
     let (server, p) = opnsense().await;
@@ -262,7 +267,16 @@ async fn opnsense_search_keeps_the_last_list_after_a_failed_poll() {
         .search(&query("fw"))
         .await
         .expect("die letzte Liste nach einer fehlgeschlagenen Statusabfrage");
-    assert!(stale(&items));
+    assert_eq!(items.len(), 2);
+    let (gateways, rest): (Vec<Item>, Vec<Item>) = items
+        .into_iter()
+        .partition(|i| i.id.starts_with("gateway/"));
+    assert!(!gateways.is_empty() && stale(&gateways), "{gateways:#?}");
+    assert!(
+        rest.iter()
+            .all(|i| i.badges.iter().all(|b| b.text != "stale")),
+        "{rest:#?}"
+    );
 }
 
 /// P5-M1: dasselbe für UniFi (`unifi.rs:534`).

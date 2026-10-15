@@ -13,9 +13,11 @@
 //! Forgejo) or else `actions/tasks` (Gitea 1.22+), the newest 20 each. A repository whose
 //! newest decisive run of a workflow on the default branch failed is degraded (see
 //! [`forge::Verdict`]); one without any run is left alone for an hour. An owner whose
-//! repositories cannot be read once keeps them (for up to ten times the cache time; marked stale
-//! in the search) and is a check of its own; a repository whose runs cannot be read once keeps
-//! its last check (for up to ten poll intervals).
+//! repositories cannot be read once keeps them (marked stale in the search) and is a check of
+//! its own; a repository whose runs cannot be read once keeps its last check (both for at most
+//! ten times the cache time, see [`common::stale_limit`]). A token the server rejects (401) is
+//! not sent again on every search ([`SignInGuard`]); a 403 (a missing scope) only leaves out
+//! what it was for.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,7 +36,7 @@ use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Credential, Ctx, Kind, SignInGuard};
 use crate::forge::{self, RawRepo, RawRun, RawRuns, Repo, RunMemory};
 
 pub const KIND: Kind = Kind {
@@ -104,6 +106,8 @@ pub struct Gitea {
     cache: Cache<Inventory>,
     runs_api: Mutex<RunsApi>,
     memory: Mutex<RunMemory>,
+    /// A token the server rejected: not sent again on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Gitea {
@@ -125,6 +129,7 @@ impl Gitea {
             cache: Cache::new(KIND.inventory_ttl),
             runs_api: Mutex::new(RunsApi::Runs),
             memory: Mutex::new(RunMemory::default()),
+            guard: SignInGuard::new(Credential::Token),
         }))
     }
 
@@ -144,10 +149,13 @@ impl Gitea {
         out
     }
 
+    /// The access token; `Err` with the remembered rejection while the server's last refusal
+    /// of it is recent (see [`SignInGuard`]).
     async fn token(&self) -> Result<SecretString, ProviderError> {
         let token = self.ctx.secret(&self.cfg.token).await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("gitea-token", token.expose());
+        self.guard.check(&token, &self.ctx)?;
         Ok(token)
     }
 
@@ -204,7 +212,7 @@ impl Gitea {
             q.push(("page", page.to_string()));
             let url = self.api_url(http, segments, &q)?;
             let req = self.auth(http, http.request_url(Method::GET, url), token)?;
-            let response = http.send(req).await?;
+            let response = self.guard.note(token, http.send(req).await)?;
             let total = response
                 .headers()
                 .get("x-total-count")
@@ -268,6 +276,14 @@ impl Gitea {
                 .await?;
         } else {
             let results = join_all(owners.iter().map(|o| self.owner_repos(http, &token, o))).await;
+            // A rejected token is no gap of one owner.
+            if let Some(e) = results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .find(|e| self.guard.rejects(e))
+            {
+                return Err(common::rejection(e));
+            }
             let mut first_error = None;
             for (owner, result) in owners.iter().zip(results) {
                 match result {
@@ -321,7 +337,7 @@ impl Gitea {
                 &query,
             )?;
             let req = self.auth(http, http.request_url(Method::GET, url), token)?;
-            match http.json::<RawRuns>(req).await {
+            match self.guard.note(token, http.json::<RawRuns>(req).await) {
                 Ok(r) => {
                     if api != first {
                         *self.runs_api.lock() = api;
@@ -410,18 +426,21 @@ impl StatusSource for Gitea {
         let results = join_all(candidates.iter().map(|r| self.runs(&self.check, &token, r))).await;
         let mut denied = None;
         let mut memory = self.memory.lock();
+        if let Some(e) = results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .find(|e| self.guard.rejects(e))
+        {
+            return Err(common::rejection(e));
+        }
+        let keep = self.cache.max_age();
         for (repo, result) in candidates.iter().zip(results) {
             match result {
                 Ok(runs) => out.extend(memory.record(repo, runs.as_deref(), now, ctx)),
                 Err(e) if matches!(e.kind(), ErrorKind::Unauthorized | ErrorKind::Forbidden) => {
                     denied.get_or_insert(e.to_string());
                 }
-                Err(e) => out.push(memory.unreadable(
-                    repo,
-                    &e.to_string(),
-                    ctx,
-                    self.interval() * common::STALE_FACTOR,
-                )),
+                Err(e) => out.push(memory.unreadable(repo, &e.to_string(), ctx, keep)),
             }
         }
         if let Some(e) = denied {
@@ -856,9 +875,9 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_tokens_and_errors_never_show_the_secret() {
-        let (server, p) = instance(false, "").await;
+        // A new instance each: a rejected token is not sent again at once.
         for status in [401, 403, 429, 500] {
-            server.reset().await;
+            let (server, p) = instance(false, "").await;
             Mock::given(method("GET"))
                 .respond_with(
                     ResponseTemplate::new(status)
@@ -966,5 +985,46 @@ mod tests {
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
         assert!(p.0.poll().await.is_err());
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// A rejected token goes out once for several searches and polls, not again on every one
+    /// (P5v2-M2); after the wait, or with a new value in the Credential Manager, it is tried
+    /// again.
+    #[tokio::test]
+    async fn a_rejected_token_is_sent_once_until_the_wait_ends_or_it_changes() {
+        let (server, p) = instance(false, "").await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_raw(r#"{"message":"user does not exist"}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized, "{e}");
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(e.message.contains("as soon as the token changes"), "{e}");
+        let first = server.received_requests().await.unwrap().len();
+        assert!((1..=1).contains(&first), "{first} requests in one attempt");
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        assert!(p.search(&q("")).await.is_err());
+        let second = server.received_requests().await.unwrap().len();
+        assert!(second > first, "once more after the wait");
+        assert!(p.search(&q("")).await.is_err());
+        assert!(p.0.poll().await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), second);
+        // A new value in the Credential Manager is tried at once.
+        p.0.ctx
+            .secrets
+            .store()
+            .write("scry/gitea", &SecretString::new("gitea-token-0003"), None)
+            .unwrap();
+        assert!(p.search(&q("")).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > second);
     }
 }

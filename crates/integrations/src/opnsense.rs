@@ -12,7 +12,8 @@
 //! firewall's state). A poll asks for these two only, once and without retries; interfaces and
 //! services are left to the search. The gateways a poll reads are the search's as well. A list
 //! that cannot be read once keeps what it held last time (marked stale in the search; the
-//! firmware check as it was) and is reported as a check of its own.
+//! firmware check as it was) and is reported as a check of its own. A key OPNsense rejects
+//! (401) is not sent again on every search ([`SignInGuard`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,7 +35,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use url::Url;
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, present};
+use crate::common::{self, AnsweredParts, Cache, Credential, Ctx, Kind, SignInGuard, present};
 
 pub const KIND: Kind = Kind {
     key: "opnsense",
@@ -197,12 +198,17 @@ struct Product {
     product_latest: Option<String>,
 }
 
+/// The part of [`Lists`] with the interfaces.
+const INTERFACES: &str = "interfaces";
+/// The part of [`Lists`] with the services.
+const SERVICES: &str = "services";
+
 /// Interfaces and services (the lists only the search needs).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Lists {
     pub interfaces: Vec<Interface>,
     pub services: Vec<Service>,
-    /// Lists that could not be read this time (`interfaces`, `services`), with the reason.
+    /// Lists that could not be read this time (`INTERFACES`, `SERVICES`), with the reason.
     pub failed: Vec<(&'static str, String)>,
     /// When each list last answered, and which ones are taken over.
     pub parts: AnsweredParts,
@@ -217,8 +223,8 @@ impl Lists {
                 continue;
             }
             match *list {
-                "interfaces" => self.interfaces = previous.interfaces.clone(),
-                "services" => self.services = previous.services.clone(),
+                INTERFACES => self.interfaces = previous.interfaces.clone(),
+                SERVICES => self.services = previous.services.clone(),
                 _ => {}
             }
         }
@@ -267,6 +273,8 @@ pub struct Opnsense {
     lists: Cache<Lists>,
     /// The last firmware check that could be read, and when.
     firmware: Mutex<Option<(Instant, Check)>>,
+    /// A key OPNsense rejected: not sent again on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Opnsense {
@@ -288,6 +296,7 @@ impl Opnsense {
             gateways: Cache::new(KIND.inventory_ttl),
             lists: Cache::new(KIND.inventory_ttl),
             firmware: Mutex::new(None),
+            guard: SignInGuard::new(Credential::Key),
         }))
     }
 
@@ -295,14 +304,18 @@ impl Opnsense {
         self.cfg.common()
     }
 
-    /// The `Authorization` value: key and secret as HTTP basic authentication.
+    /// The `Authorization` value: key and secret as HTTP basic authentication. `Err` with the
+    /// remembered rejection while OPNsense's last refusal of it is recent (see
+    /// [`SignInGuard`]).
     async fn authorization(&self) -> Result<SecretString, ProviderError> {
         let key = self.ctx.secret(&self.cfg.api_key).await?;
         let secret = self.ctx.secret(&self.cfg.api_secret).await?;
         // The bare values are removed from errors too, not only the encoded header.
         self.http.set_secret("opnsense-key", key.expose());
         self.http.set_secret("opnsense-secret", secret.expose());
-        Ok(common::basic_auth(key.expose(), secret.expose()))
+        let auth = common::basic_auth(key.expose(), secret.expose());
+        self.guard.check(&auth, &self.ctx)?;
+        Ok(auth)
     }
 
     fn auth(
@@ -325,7 +338,7 @@ impl Opnsense {
         path: &str,
     ) -> Result<T, NetError> {
         let req = self.auth(http, auth, http.get(path)?)?;
-        http.json(req).await
+        self.guard.note(auth, http.json(req).await)
     }
 
     /// The gateways (cached; every poll asks anew).
@@ -357,27 +370,33 @@ impl Opnsense {
             // `rowCount=-1`: every row, also on versions that answer page by page.
             self.get::<Rows<Service>>(http, &auth, "api/core/service/search?rowCount=-1"),
         );
+        // A rejected key is no gap of one list.
+        for r in [interfaces.as_ref().err(), services.as_ref().err()] {
+            if let Some(e) = r.filter(|e| self.guard.rejects(e)) {
+                return Err(common::rejection(e));
+            }
+        }
         let mut lists = Lists::default();
         let mut errors: Vec<NetError> = Vec::new();
         match interfaces {
             Ok(r) => {
-                lists.parts.answered("interfaces");
+                lists.parts.answered(INTERFACES);
                 lists.interfaces = r.rows;
             }
             // Versions before 23.1 have no interface overview.
-            Err(e) if e.kind() == ErrorKind::NotFound => lists.parts.answered("interfaces"),
+            Err(e) if e.kind() == ErrorKind::NotFound => lists.parts.answered(INTERFACES),
             Err(e) => {
-                lists.failed.push(("interfaces", e.to_string()));
+                lists.failed.push((INTERFACES, e.to_string()));
                 errors.push(e);
             }
         }
         match services {
             Ok(r) => {
-                lists.parts.answered("services");
+                lists.parts.answered(SERVICES);
                 lists.services = r.rows;
             }
             Err(e) => {
-                lists.failed.push(("services", e.to_string()));
+                lists.failed.push((SERVICES, e.to_string()));
                 errors.push(e);
             }
         }
@@ -626,29 +645,24 @@ impl Provider for OpnsenseProvider {
             (Err(e), Err(_)) => return Err(e),
             (g, l) => (g.ok(), l.ok()),
         };
-        // When the firewall did not answer (a failed poll or fetch), everything shown is what
-        // it said before.
-        let stale = o.gateways.stale() || o.lists.stale();
-        let mark = |item: Item, carried: bool| common::mark_stale_one(item, carried, &o.ctx);
+        // What the firewall said before is stale: a list whose last fetch (or poll) failed,
+        // and a list a fetch took over from the previous one. The rest is fresh.
+        let mark = |item: Item, old: bool| common::mark_stale_one(item, old, &o.ctx);
+        let lists_stale = o.lists.stale();
         let mut out = Vec::new();
         if let Some(l) = &lists {
-            out.extend(
-                l.interfaces
-                    .iter()
-                    .map(|i| mark(o.interface_item(i), l.parts.is_carried("interfaces"))),
-            );
+            let old = lists_stale || l.parts.is_carried(INTERFACES);
+            out.extend(l.interfaces.iter().map(|i| mark(o.interface_item(i), old)));
         }
         if let Some(g) = &gateways {
-            out.extend(g.iter().map(|g| o.gateway_item(g)));
+            let old = o.gateways.stale();
+            out.extend(g.iter().map(|g| mark(o.gateway_item(g), old)));
         }
         if let Some(l) = &lists {
-            out.extend(
-                l.services
-                    .iter()
-                    .map(|s| mark(o.service_item(s), l.parts.is_carried("services"))),
-            );
+            let old = lists_stale || l.parts.is_carried(SERVICES);
+            out.extend(l.services.iter().map(|s| mark(o.service_item(s), old)));
         }
-        Ok(common::mark_stale(out, stale, &o.ctx))
+        Ok(out)
     }
 
     async fn execute(
@@ -690,7 +704,7 @@ impl Provider for OpnsenseProvider {
             &auth,
             o.http.request_url(Method::POST, url).json(&json!({})),
         )?;
-        let answer: Value = o.http.json(req).await?;
+        let answer: Value = o.guard.note(&auth, o.http.json(req).await)?;
         let result = answer.get("result").and_then(Value::as_str).unwrap_or("ok");
         if !result.eq_ignore_ascii_case("ok") {
             return Err(ProviderError::failed(format!(
@@ -777,10 +791,10 @@ impl StatusSource for Opnsense {
                     )),
                 );
             }
-            // Not readable this time: the last check stays (for up to ten poll intervals), the
-            // gap is a check of its own.
+            // Not readable this time: the last check stays (as long as any answer is kept, see
+            // `common::stale_limit`), the gap is a check of its own.
             Err(e) => {
-                let limit = self.interval() * common::STALE_FACTOR;
+                let limit = self.gateways.max_age();
                 let last = self
                     .firmware
                     .lock()
@@ -1276,7 +1290,13 @@ mod tests {
         for s in [KEY, SECRET, BASIC] {
             assert!(!e.message.contains(s), "{}", e.message);
         }
-        server.reset().await;
+        // The rejected key is not sent again at once: the poll answers with the rejection.
+        let sent = server.received_requests().await.unwrap().len();
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        assert!(e.message.contains("as soon as the API key changes"), "{e}");
+        assert_eq!(server.received_requests().await.unwrap().len(), sent);
+        let (server, p) = setup(false).await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(500).set_body_string(format!("crash {SECRET}")))
             .mount(&server)
@@ -1333,5 +1353,43 @@ mod tests {
             .await;
         let e = p.0.poll().await.unwrap_err();
         assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "{e}");
+    }
+
+    /// A rejected key goes out once for several searches and polls, not again on every one
+    /// (P5v2-M2); after the wait, or with a new value in the Credential Manager, it is tried
+    /// again.
+    #[tokio::test]
+    async fn a_rejected_key_is_sent_once_until_the_wait_ends_or_it_changes() {
+        let (server, p) = setup(false).await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        for _ in 0..5 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized, "{e}");
+            assert!(p.0.poll().await.is_err());
+        }
+        let e = p.search(&q("")).await.unwrap_err();
+        assert!(e.message.contains("as soon as the API key changes"), "{e}");
+        let first = server.received_requests().await.unwrap().len();
+        assert!((1..=3).contains(&first), "{first} requests in one attempt");
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        assert!(p.search(&q("")).await.is_err());
+        let second = server.received_requests().await.unwrap().len();
+        assert!(second > first, "once more after the wait");
+        assert!(p.search(&q("")).await.is_err());
+        assert!(p.0.poll().await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), second);
+        // A new value in the Credential Manager is tried at once.
+        p.0.ctx
+            .secrets
+            .store()
+            .write("scry/opn-key", &SecretString::new("opn-key-0003"), None)
+            .unwrap();
+        assert!(p.search(&q("")).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > second);
     }
 }

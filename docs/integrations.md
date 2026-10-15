@@ -50,24 +50,44 @@ click lists the problems (`!`). `!` alone lists what needs attention (problems, 
 systems whose state is unknown), `! *` every check with the problems first, `! text` searches
 every check. The tray tooltip names the number of problems. When one part of a system fails to
 answer once, what it held last time stays in place (marked as not readable), so its confirmed
-problems do not vanish with a single failed request. A part is taken over only for up to ten
-times the system's cache time after its last real answer (taking it over again does not make it
-younger); after that only the gap is reported. Search results from such a part carry the badge
-*stale*.
+problems do not vanish with a single failed request. A part is taken over only for a limited
+time after its last real answer (taking it over again does not make it younger); after that
+only the gap is reported. Search results from such a part carry the badge *stale*; parts that
+answered this time do not.
+
+**How long an old answer is kept.** One rule holds for everything a system takes over from an
+earlier answer: ten times the system's cache time, at most 15 minutes. It applies to the whole
+list the search shows while the system does not answer, to the parts of a list (a namespace's
+pods, one of Komodo's lists, an owner's repositories, a datastore's backup groups) and to what
+only the status polls read (workflow verdicts of Gitea and GitHub, the firmware check of
+OPNsense, the health of authentik's outposts). The cache times: 10 s (Docker, Glances, Home
+Assistant), 15 s (Proxmox VE, Kubernetes, Komodo, Argo CD, Vault), 30 s (PBS, OPNsense, UniFi,
+Uptime Kuma, Traefik), 60 s (Synology, authentik, Gitea) and 120 s (GitHub, so 15 minutes
+there).
 
 When one part of a system cannot be read (a datastore that is not mounted, a Kubernetes
 namespace the account may not see, one of Komodo's lists), that part is reported as a check of
 its own and everything else stays searchable and checked; only when nothing answers is the whole
 system unreachable.
 
-The search keeps the last answer of a system for up to ten times its cache time while the
-system does not answer, also after a failed status poll; such results carry the badge *stale*.
+The search keeps the last answer of a system for that time while the system does not answer,
+also after a failed status poll; such results carry the badge *stale*. Only the lists that show
+an old answer are marked: when a poll cannot read OPNsense's gateways or UniFi's devices, those
+are stale, not the services or clients the search read just before.
 
-A password or token the system rejects is not sent again on every search and poll (Synology
-DSM, Home Assistant): the error is shown at once, without asking the system, for a minute and
-then twice as long after each further rejection, up to 30 minutes, or until the credential
-changes. Systems that block an address after failed sign-ins would otherwise lock the computer
-out.
+**Rejected credentials.** A password, token or API key the system rejects is not sent again on
+every search, action and poll (Synology DSM, Home Assistant, OPNsense, UniFi, authentik,
+Traefik, Gitea and GitHub): the error is shown at once, without asking the system, for a minute
+and then twice as long after each further rejection, up to 30 minutes. Requests that were
+already under way together (a search and a poll, two lists fetched at once) count as one
+attempt. A changed credential in the Credential Manager, or a changed entry in the
+configuration, is tried at once. Rejected means HTTP 401, the DSM sign-in codes for a wrong
+password, and the 403 that authentik answers an invalid or expired token with ("Token
+invalid/expired") and GitHub its failed-login limit with ("Maximum number of login attempts
+exceeded"); any other 403 only means the credential lacks a permission for that request.
+Systems and the tools in front of them (DSM's Auto Block, Home Assistant's `ip_ban_enabled`,
+GitHub, CrowdSec or fail2ban before Traefik or a web interface) block an address after a series
+of failed sign-ins, and would otherwise lock the computer out, the browser included.
 
 An entry that cannot be set up (for example a `tls.ca_file` that holds no valid certificate) is
 left out; the reason is shown on its card in the settings (*Integrations*), under *Diagnostics*
@@ -361,14 +381,20 @@ A poll asks Home Assistant once, without retries; the search keeps the last list
 *stale*) when a poll fails. A token Home Assistant rejects (HTTP 401) is not sent again on every
 search: Scry returns the error at once for a minute, then for twice as long after each further
 rejection (up to 30 minutes), or until the token in the Credential Manager changes. With
-`ip_ban_enabled` Home Assistant would otherwise block the computer's address. Areas that cannot
-be read are not asked again for five minutes.
+`ip_ban_enabled` Home Assistant would otherwise block the computer's address. Only a 401 on the
+states, an entity or a service call counts as a rejected token, not the 401 of the area
+template (see below). Areas that cannot be read for another reason are not asked again for five
+minutes.
 
 **Token.** Create a long-lived access token (your profile → Security → Long-lived access
 tokens), best for a dedicated user. Every Home Assistant user may read and control every entity;
 there are no finer rights. The area names come from a template (`POST /api/template`), which only
-administrators may render: with a non-administrator's token the results have no area, everything
-else works.
+administrators may render. **A non-administrator's token loses the area names and nothing
+else:** results have no area (no area line, no search by area name), while search, actions and
+status work. Home Assistant refuses the template for such a token with 401 as well; Scry takes
+that as "no areas", not as a rejected token, and does not send the template with that token
+again until the token or the configuration changes (Home Assistant may log each refusal as a
+failed login).
 
 ## OPNsense (`opnsense`)
 
@@ -397,8 +423,9 @@ asks for the gateways and the firmware status only; interfaces and services are 
 search. When the firmware status cannot be read once, the last firmware check stays and the gap
 is a check of its own (`list/firmware`); the same holds for the gateways while the firmware
 answers. In the search, a list that fails once (interfaces or services) keeps its last answer,
-marked *stale*. Services are read with `rowCount=-1`, so versions that answer page by page
-return all of them.
+marked *stale*; only that list is marked. Services are read with `rowCount=-1`, so versions that
+answer page by page return all of them. A rejected key (HTTP 401) is not sent again on every
+search (see [rejected credentials](#status-overview)).
 
 **Key.** Create a user for Scry (System → Access → Users) with the privileges for what it reads:
 the interface overview, the gateways, the services and the firmware status (the API endpoints
@@ -522,7 +549,9 @@ outposts are asked per poll. Search results of outposts show what the last poll 
 that cannot be read (for example the outposts without permission) is a check of its own and
 keeps what it held last time (marked *stale* in the search), so a confirmed outpost problem
 does not vanish; the rest stays searchable. An outpost whose health cannot be read once keeps
-its last health ("not readable now").
+its last health ("not readable now"). A token authentik rejects (401, or 403 "Token
+invalid/expired") is not sent again on every search; a 403 "You do not have permission" only
+leaves out that list.
 
 **Token.** Create a user for Scry (Directory → Users; a service account works too) and give it,
 through a role (Directory → Roles), the permissions to view applications and outposts
@@ -602,7 +631,9 @@ and one per service whose health check fails (`/api/http/services`: some servers
 degraded, all down is down). Services report server health only when a health check is
 configured for them. Routers or services that cannot be read are a check of their own
 (`list/routers`, `list/services`) and keep what they held last time (routers marked *stale* in
-the search), so a confirmed problem does not vanish with one failed request.
+the search), so a confirmed problem does not vanish with one failed request. A password Traefik
+rejects (HTTP 401; also without one configured) is not sent again on every search: CrowdSec or
+fail2ban in front of Traefik would block the computer's address.
 
 **Access.** The API must be enabled (`api: {}` in the static configuration) and reachable
 through a router to `api@internal`, best over HTTPS with a `basicAuth` middleware (create the
@@ -638,8 +669,10 @@ A repository without any run is left alone for an hour. An owner that does not e
 be read is an unknown check of its own; its repositories from the last answer stay (marked
 *stale* in the search) together with their checks. A repository whose runs cannot be read keeps
 its last check ("not readable now") and is unknown only when there is none or it is older than
-ten poll intervals; a token that may not read the runs is one check "Actions". Search results
-show what the last poll found ("workflow failed").
+the [time an old answer is kept](#status-overview); a token that may not read the runs (403) is
+one check "Actions". A token the server rejects (401) is not sent again on every search, and no
+further owner or repository is asked with it. Search results show what the last poll found
+("workflow failed").
 
 **Token.** Create an access token (Settings → Applications → Generate New Token) with the scope
 **repository: Read** (older versions without scopes: any token of the user). The token sees
@@ -674,7 +707,9 @@ request until it is renewed (`x-ratelimit-reset`, `Retry-After`, else one minute
 shows the last list (marked *stale*), the status keeps the last checks and adds a degraded
 check "rate limit" that says when requests resume. The answers kept for conditional requests
 are bounded (128, 4 MiB in all). Owners and runs that cannot be read once are handled as with
-Gitea.
+Gitea. A token GitHub rejects (401 "Bad credentials", for example an expired fine-grained token,
+or 403 "Maximum number of login attempts exceeded") is not sent again on every search: after a
+series of failed sign-ins GitHub refuses even valid ones for a while.
 
 **Token.** Create a fine-grained personal access token (Settings → Developer settings →
 Personal access tokens → Fine-grained tokens) for the owner (your account or an organisation),

@@ -464,6 +464,8 @@ mod tests {
                 ..retry
             },
             timeout,
+            // Patient: a busy machine may take seconds to accept a local connection.
+            connect_timeout: Duration::from_secs(30),
             ..HttpOptions::default()
         };
         Http::new("Test", base, &options).unwrap()
@@ -823,6 +825,8 @@ mod tests {
             base,
             &HttpOptions {
                 retry: RetryPolicy::NONE,
+                // Windows tries a refused connection again for about two seconds.
+                connect_timeout: Duration::from_secs(30),
                 ..HttpOptions::default()
             },
         )

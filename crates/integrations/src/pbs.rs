@@ -1323,4 +1323,56 @@ mod tests {
         assert_eq!(built.sources[0].interval(), KIND.poll);
         assert!(built.failed.is_empty());
     }
+
+    /// The groups of a datastore that keeps failing (500) are carried, stale in the search and
+    /// still judged, only until ten cache times after their last real answer (300 s), however
+    /// often they are carried; the datastore itself is down all along.
+    #[tokio::test]
+    async fn the_groups_of_a_failing_datastore_are_carried_for_their_time_limit() {
+        let (server, p) = setup(false, "").await;
+        mock_inventory(&server).await;
+        mock_tasks(&server, r#"{"data":[]}"#).await;
+        p.0.poll().await.unwrap();
+        server.reset().await;
+        get(&server, "/api2/json/admin/datastore", DATASTORES.to_owned()).await;
+        get(
+            &server,
+            "/api2/json/status/datastore-usage",
+            USAGE.to_owned(),
+        )
+        .await;
+        get(
+            &server,
+            "/api2/json/admin/datastore/main/groups",
+            groups_main(),
+        )
+        .await;
+        get(
+            &server,
+            "/api2/json/admin/datastore/scratch/groups",
+            r#"{"data":[]}"#.to_owned(),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/api2/json/admin/datastore/offsite/groups"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("busy"))
+            .mount(&server)
+            .await;
+        mock_tasks(&server, r#"{"data":[]}"#).await;
+        let stale = |i: &Item| i.badges.iter().any(|b| b.text == "stale");
+        for (step, carried) in [(1, true), (2, true), (3, false)] {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(120)).await;
+            tokio::time::resume();
+            let checks = p.0.poll().await.unwrap();
+            let offsite = checks.iter().find(|c| c.id == "datastore/offsite").unwrap();
+            assert_eq!(offsite.health, Health::Down, "{step}");
+            let items = p.search(&q("")).await.unwrap();
+            let group = items.iter().find(|i| i.id == "group/offsite/host/nas");
+            assert_eq!(group.is_some(), carried, "{step}: {items:#?}");
+            assert!(group.is_none_or(stale), "{step}");
+            let main = items.iter().find(|i| i.id == "group/main/vm/100").unwrap();
+            assert!(!stale(main), "{step}: the other datastores are current");
+        }
+    }
 }
