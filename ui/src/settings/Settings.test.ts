@@ -142,6 +142,13 @@ describe('Settings: saving', () => {
     );
   });
 
+  it('explains why a list with entries that could not be loaded is not replaced', async () => {
+    saveResult = { result: 'failed', code: 'skipped-entries', message: 'integrations.services: …' };
+    await editAutostart();
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('this list has entries Scry could not load');
+  });
+
   it('does not report a save that changed nothing as saved', async () => {
     saveResult = { result: 'unchanged' };
     await editAutostart();

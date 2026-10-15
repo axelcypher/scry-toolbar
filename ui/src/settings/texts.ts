@@ -85,6 +85,7 @@ const texts = {
   'save.unchanged': ['Nicht gespeichert: Die Änderungen ändern die Datei nicht. Ein geleertes Feld, das in der Datei nicht gesetzt ist, behält seine Voreinstellung.', 'Not saved: the changes do not alter the file. A cleared field that the file does not set keeps its default.'],
   'save.failed.parse': ['Nicht gespeichert: Die Datei ist kein gültiges TOML; bitte zuerst von Hand korrigieren.', 'Not saved: the file is not valid TOML; please fix it by hand first.'],
   'save.failed.path': ['Nicht gespeichert: {message}', 'Not saved: {message}'],
+  'save.failed.skipped': ['Nicht gespeichert: In dieser Liste stehen Einträge, die Scry nicht laden konnte (siehe Diagnose); sie gingen verloren. Bitte zuerst in scry.toml korrigieren.', 'Not saved: this list has entries Scry could not load (see Diagnostics); they would be lost. Please fix them in scry.toml first.'],
   'external.changed': ['Die Konfigurationsdatei wurde außerhalb geändert. Neu laden verwirft die Änderungen hier.', 'The configuration file was changed elsewhere. Reloading discards the changes made here.'],
   'external.reload': ['Neu laden', 'Reload'],
   'close.title': ['Ungespeicherte Änderungen', 'Unsaved changes'],

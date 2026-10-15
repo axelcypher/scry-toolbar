@@ -22,7 +22,7 @@ pub use duration::Dur;
 pub use edit::{EditError, EditOp, PathSegment};
 pub use hotkey::{Hotkey, Key, Modifiers};
 pub use integrations::{AccessMode, CommonFields, EntryCheck, Integration, Integrations, Validate};
-pub use load::{Diagnostic, Loaded, ReadError, Severity, load_file, load_str};
+pub use load::{Diagnostic, EntryPositions, Loaded, ReadError, Severity, load_file, load_str};
 pub use model::*;
 pub use secret_ref::{SecretRef, SecretRefError};
 pub use types::{Color, HttpUrl, Tls};

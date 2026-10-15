@@ -117,6 +117,8 @@
         return tx('save.failed.io', { message: result.message });
       case 'unchanged':
         return tx('save.unchanged');
+      case 'skipped-entries':
+        return tx('save.failed.skipped');
       case 'parse':
         return tx('save.failed.parse');
       default:

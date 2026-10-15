@@ -179,6 +179,49 @@ pub struct Loaded {
     pub diagnostics: Vec<Diagnostic>,
     /// The file could not be parsed at all; `config` holds the defaults.
     pub fatal: bool,
+    /// Where the loaded integration entries are in the file.
+    pub positions: EntryPositions,
+}
+
+/// Where the loaded integration entries are in the file. The loader skips broken entries, so
+/// after a skipped one an entry's index in the configuration differs from its index in the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EntryPositions {
+    kinds: BTreeMap<String, Positions>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Positions {
+    /// File index of each loaded entry, in order.
+    loaded: Vec<usize>,
+    /// Number of entries in the file, the skipped ones included.
+    in_file: usize,
+}
+
+impl EntryPositions {
+    /// The file index of entry `index` of the loaded list of `kind`. Indices past the loaded
+    /// entries count on after the last entry of the file (new entries are appended there).
+    pub fn file_index(&self, kind: &str, index: usize) -> usize {
+        match self.kinds.get(kind) {
+            None => index,
+            Some(p) => match p.loaded.get(index) {
+                Some(i) => *i,
+                None => p.in_file + (index - p.loaded.len()),
+            },
+        }
+    }
+
+    /// Whether the file has entries of `kind` that the loader skipped.
+    pub fn has_skipped(&self, kind: &str) -> bool {
+        self.kinds
+            .get(kind)
+            .is_some_and(|p| p.loaded.len() < p.in_file)
+    }
+
+    /// Whether the file has skipped entries of any kind.
+    pub fn any_skipped(&self) -> bool {
+        self.kinds.values().any(|p| p.loaded.len() < p.in_file)
+    }
 }
 
 impl Loaded {
@@ -209,6 +252,7 @@ pub fn load_file(path: &Path) -> Result<Loaded, ReadError> {
             config: Config::default(),
             diagnostics: Vec::new(),
             fatal: false,
+            positions: EntryPositions::default(),
         }),
         Err(source) => Err(ReadError {
             path: path.display().to_string(),
@@ -242,6 +286,7 @@ pub fn load_str(text: &str) -> Loaded {
                     args,
                 }],
                 fatal: true,
+                positions: EntryPositions::default(),
             };
         }
     };
@@ -250,6 +295,7 @@ pub fn load_str(text: &str) -> Loaded {
         text,
         doc: doc.as_ref(),
         diagnostics: Vec::new(),
+        positions: EntryPositions::default(),
     };
     let mut config = Config::default();
 
@@ -304,6 +350,7 @@ pub fn load_str(text: &str) -> Loaded {
         config,
         diagnostics: ctx.diagnostics,
         fatal: false,
+        positions: ctx.positions,
     }
 }
 
@@ -363,6 +410,7 @@ pub struct LoadContext<'a> {
     text: &'a str,
     doc: Option<&'a Document<String>>,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    positions: EntryPositions,
 }
 
 impl<'a> LoadContext<'a> {
@@ -372,6 +420,7 @@ impl<'a> LoadContext<'a> {
             text: "",
             doc: None,
             diagnostics: Vec::new(),
+            positions: EntryPositions::default(),
         }
     }
 
@@ -463,6 +512,7 @@ impl<'a> LoadContext<'a> {
         };
         let mut out = Vec::with_capacity(items.len());
         let mut names = Vec::new();
+        let mut loaded = Vec::with_capacity(items.len());
         for (i, item) in items.iter().enumerate() {
             let mut segs = base.clone();
             segs.push(Seg::Index(i));
@@ -470,6 +520,7 @@ impl<'a> LoadContext<'a> {
                 Some(mut v) => {
                     if crate::integrations::check_entry(self, &mut v, i, &mut names) {
                         out.push(v);
+                        loaded.push(i);
                     }
                 }
                 None => {
@@ -480,6 +531,15 @@ impl<'a> LoadContext<'a> {
                     self.effect_on_last(Effect::EntrySkipped(name));
                 }
             }
+        }
+        if let Some(kind) = path.last() {
+            self.positions.kinds.insert(
+                (*kind).to_owned(),
+                Positions {
+                    loaded,
+                    in_file: items.len(),
+                },
+            );
         }
         out
     }

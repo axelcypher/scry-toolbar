@@ -54,7 +54,10 @@
 - Settings: clearing a field of an inline entry (`services = [{ … }]`) removes the key; removing
   works inside inline tables and lists like setting does. A path that does not fit the file is an
   error instead of being skipped, an entry is never replaced by a plain value, and a save whose
-  changes leave the file as it is reports "unchanged" instead of "Saved" (P2v2-M1).
+  changes leave the file as it is reports "unchanged" instead of "Saved" (P2v2-M1). Edits of
+  integration entries land on the right entry even when the loader skipped a broken one before
+  it; replacing or removing a list with such hidden entries is refused, and errors that only move
+  to another index no longer count as new.
 - Launcher: holding a key repeats only moving the selection; `Alt+1…9`, action shortcuts, `Tab`,
   `Shift+Delete` and the other commands act once per press (P2v2-N1).
 - The settings window shows configuration, diagnostics and revision of one version of the file,

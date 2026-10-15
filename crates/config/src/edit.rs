@@ -15,13 +15,17 @@
 //! plain value, an index beyond a list) is an [`EditError::Path`], and a save whose operations
 //! leave the file exactly as it was is an [`EditError::Unchanged`]. Removing a key that is not in
 //! the file is fine on its own (the key is already absent, its default applies).
+//!
+//! The settings window numbers integration entries as the loaded configuration has them; the
+//! loader skips broken entries, so [`save_if_unchanged`] translates those indices to positions
+//! in the file and never edits an entry the window did not show.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::load::{Diagnostic, Loaded, Severity, load_str};
+use crate::load::{Diagnostic, EntryPositions, Loaded, load_str};
 
 /// One segment of a path: a table key or an array index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +81,12 @@ pub enum EditError {
     /// there, or a cleared field was not set in the file in the first place.
     #[error("the changes do not alter the file")]
     Unchanged,
+    /// The change replaces or removes a whole list whose file has entries Scry could not load
+    /// (and the settings window therefore did not show); they would be lost.
+    #[error(
+        "{path}: the file has entries here that could not be loaded; fix them in scry.toml first"
+    )]
+    SkippedEntries { path: String },
     #[error("cannot read {path}: {source}")]
     Read {
         path: String,
@@ -91,7 +101,8 @@ pub enum EditError {
 
 impl EditError {
     /// Stable code for the user interface: `parse`, `path`, `invalid`, `conflict`, `unchanged`,
-    /// or `io` for a file that cannot be read or written (the message says which).
+    /// `skipped-entries`, or `io` for a file that cannot be read or written (the message says
+    /// which).
     pub fn code(&self) -> &'static str {
         match self {
             Self::Parse(_) => "parse",
@@ -99,6 +110,7 @@ impl EditError {
             Self::Invalid(_) => "invalid",
             Self::Conflict => "conflict",
             Self::Unchanged => "unchanged",
+            Self::SkippedEntries { .. } => "skipped-entries",
             Self::Read { .. } | Self::Write { .. } => "io",
         }
     }
@@ -195,6 +207,10 @@ pub fn save(path: &Path, ops: &[EditOp]) -> Result<Loaded, EditError> {
 }
 
 /// [`save`], but only if the file still has the `expected` [`revision`].
+///
+/// Indices of integration entries (`["integrations", <kind>, <index>, …]`) are positions in the
+/// loaded configuration, as the settings window shows it; they are translated to positions in the
+/// file (see [`file_positions`]).
 pub fn save_if_unchanged(
     path: &Path,
     ops: &[EditOp],
@@ -205,26 +221,13 @@ pub fn save_if_unchanged(
         return Err(EditError::Conflict);
     }
     let before = load_str(&current);
-    let (text, changed) = apply_tracked(&current, ops)?;
+    let ops = file_positions(ops, &before.positions)?;
+    let (text, changed) = apply_tracked(&current, &ops)?;
     if !ops.is_empty() && !changed {
         return Err(EditError::Unchanged);
     }
     let after = load_str(&text);
-    let errors = |l: &Loaded| -> Vec<Diagnostic> {
-        l.diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .cloned()
-            .collect()
-    };
-    let old = errors(&before);
-    let added: Vec<Diagnostic> = errors(&after)
-        .into_iter()
-        .filter(|d| {
-            !old.iter()
-                .any(|o| o.path == d.path && o.message == d.message)
-        })
-        .collect();
+    let added = added_errors(&before, &after);
     if after.fatal {
         return Err(EditError::Invalid(after.diagnostics));
     }
@@ -233,6 +236,74 @@ pub fn save_if_unchanged(
     }
     write_atomic(path, &current, &text)?;
     Ok(after)
+}
+
+/// Translates indices of integration entries from positions in the loaded configuration to
+/// positions in the file, which also holds the entries the loader skipped. Replacing or removing
+/// a whole list (or all integrations) would drop such hidden entries, so that is refused while
+/// there are any.
+pub fn file_positions(
+    ops: &[EditOp],
+    positions: &EntryPositions,
+) -> Result<Vec<EditOp>, EditError> {
+    let integrations =
+        |seg: Option<&PathSegment>| matches!(seg, Some(PathSegment::Key(k)) if k == "integrations");
+    ops.iter()
+        .map(|op| {
+            let mut op = op.clone();
+            if !integrations(op.path.first()) {
+                return Ok(op);
+            }
+            let refused = || EditError::SkippedEntries {
+                path: render(&op.path),
+            };
+            match op.path.get(1..) {
+                Some([]) if positions.any_skipped() => return Err(refused()),
+                Some([PathSegment::Key(kind)]) if positions.has_skipped(kind) => {
+                    return Err(refused());
+                }
+                _ => {}
+            }
+            if let [_, PathSegment::Key(kind), PathSegment::Index(i), ..] = op.path.as_mut_slice() {
+                *i = positions.file_index(kind, *i);
+            }
+            Ok(op)
+        })
+        .collect()
+}
+
+/// The errors of `after` that `before` does not have. Entry indices do not count: removing an
+/// entry moves the errors of the entries after it to other indices, which makes them no new ones.
+fn added_errors(before: &Loaded, after: &Loaded) -> Vec<Diagnostic> {
+    let key = |d: &Diagnostic| {
+        let mut path = String::with_capacity(d.path.len());
+        let mut in_index = false;
+        for c in d.path.chars() {
+            match c {
+                '[' => in_index = true,
+                ']' => in_index = false,
+                _ if !in_index => path.push(c),
+                _ => {}
+            }
+        }
+        (path, d.message.clone())
+    };
+    let mut old: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    for d in before.errors() {
+        *old.entry(key(d)).or_default() += 1;
+    }
+    after
+        .errors()
+        .filter(|d| match old.get_mut(&key(d)) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
 }
 
 fn write_atomic(path: &Path, previous: &str, text: &str) -> Result<(), EditError> {
@@ -574,6 +645,7 @@ fn remove(item: &mut Item, path: &[PathSegment]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load::Severity;
     use serde_json::json;
 
     const BASE: &str = "# my launcher\nversion = 1\n\n[general]\n# keep this comment\nhotkey = \"Alt+Space\" # trailing\nautostart = true\n\n[[integrations.services]]\n# photos\nname = \"photos\"\nurl = \"https://photos.example.internal\"\n";
@@ -921,6 +993,105 @@ mod tests {
         )
         .unwrap();
         assert_eq!(loaded.config.appearance.width, 1000);
+    }
+
+    /// A file with a broken entry between two good ones: the window shows `a` and `c` as entries
+    /// 0 and 1.
+    const SKIPPED: &str = "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\n\n[[integrations.services]]\nname = \"b\"\nurl = \"ftp://b.example.internal\"\n\n[[integrations.services]]\nname = \"c\"\nurl = \"https://c.example.internal\"\n";
+
+    fn saved_with(text: &str, op: serde_json::Value) -> (Result<Loaded, EditError>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scry.toml");
+        std::fs::write(&path, text).unwrap();
+        let result = save(&path, &ops(op));
+        (result, std::fs::read_to_string(&path).unwrap())
+    }
+
+    #[test]
+    fn entries_are_edited_where_they_are_in_the_file() {
+        let loaded = load_str(SKIPPED);
+        let names: Vec<_> = loaded
+            .config
+            .integrations
+            .services
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "c"]);
+        assert_eq!(loaded.positions.file_index("services", 1), 2);
+        assert_eq!(
+            loaded.positions.file_index("services", 2),
+            3,
+            "appended after the file's last"
+        );
+        assert!(loaded.positions.has_skipped("services"));
+
+        // Entry 1 of the window is "c", the third entry of the file.
+        let (result, out) = saved_with(
+            SKIPPED,
+            json!([{"path": ["integrations", "services", 1, "description"], "value": "mine"}]),
+        );
+        result.unwrap();
+        let c = out.find("name = \"c\"").unwrap();
+        assert!(out[c..].contains("description = \"mine\""), "{out}");
+        assert!(!out[..c].contains("description"), "{out}");
+
+        // Removing it removes "c", not the broken "b" the window does not show.
+        let (result, out) = saved_with(SKIPPED, json!([{"path": ["integrations", "services", 1]}]));
+        result.unwrap();
+        assert!(
+            out.contains("name = \"b\"") && !out.contains("name = \"c\""),
+            "{out}"
+        );
+
+        // A new entry goes after the broken one.
+        let (result, out) = saved_with(
+            SKIPPED,
+            json!([{"path": ["integrations", "services", 2], "value": {"name": "d", "url": "https://d.example.internal"}}]),
+        );
+        result.unwrap();
+        assert!(
+            out.ends_with("name = \"d\"\nurl = \"https://d.example.internal\"\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn hidden_entries_are_never_dropped_with_their_list() {
+        for op in [
+            json!([{"path": ["integrations", "services"]}]),
+            json!([{"path": ["integrations", "services"], "value": [{"name": "x", "url": "https://x.example.internal"}]}]),
+            json!([{"path": ["integrations"]}]),
+        ] {
+            let (result, out) = saved_with(SKIPPED, op.clone());
+            let err = result.unwrap_err();
+            assert!(
+                matches!(err, EditError::SkippedEntries { .. }),
+                "{op}: {err:?}"
+            );
+            assert_eq!(err.code(), "skipped-entries");
+            assert_eq!(out, SKIPPED, "nothing written");
+        }
+        // Without hidden entries the whole list may go.
+        let text =
+            "[[integrations.services]]\nname = \"a\"\nurl = \"https://a.example.internal\"\n";
+        let (result, out) = saved_with(text, json!([{"path": ["integrations", "services"]}]));
+        result.unwrap();
+        assert!(!out.contains("services"), "{out}");
+    }
+
+    #[test]
+    fn errors_that_only_move_to_another_index_are_not_new() {
+        // Removing "a" moves the error of the broken "b" from index 1 to index 0.
+        let (result, out) = saved_with(SKIPPED, json!([{"path": ["integrations", "services", 0]}]));
+        result.unwrap();
+        assert!(!out.contains("name = \"a\""), "{out}");
+        // A second broken entry with the same problem is new, though.
+        let (result, _) = saved_with(
+            SKIPPED,
+            json!([{"path": ["integrations", "services", 2], "value": {"name": "d", "url": "ftp://d.example.internal"}}]),
+        );
+        assert!(matches!(result, Err(EditError::Invalid(_))), "{result:?}");
     }
 
     #[test]

@@ -71,7 +71,11 @@ export type SaveResult =
   | { result: 'conflict' }
   /** The changes would leave the file as it is. */
   | { result: 'unchanged' }
-  | { result: 'failed'; code: 'parse' | 'path' | 'io' | 'invalid' | 'conflict' | 'unchanged'; message: string };
+  | {
+      result: 'failed';
+      code: 'parse' | 'path' | 'io' | 'invalid' | 'conflict' | 'unchanged' | 'skipped-entries';
+      message: string;
+    };
 
 export interface CredentialInfo {
   target: string;
