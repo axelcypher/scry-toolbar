@@ -190,6 +190,73 @@
       ],
       "type": "object"
     },
+    "AuthentikConfig": {
+      "additionalProperties": false,
+      "description": "An authentik instance.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API token (Directory → Tokens and App passwords, intent \"API\")."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://auth.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "type": "object"
+    },
     "Backdrop": {
       "description": "Material behind the launcher window.",
       "oneOf": [
@@ -408,6 +475,160 @@
       },
       "type": "object"
     },
+    "GiteaConfig": {
+      "additionalProperties": false,
+      "description": "A Gitea or Forgejo server.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "owners": {
+          "description": "Users or organisations whose repositories are listed; all the token sees when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Access token with read access to repositories (and to Actions for workflow runs)."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://git.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "type": "object"
+    },
+    "GithubConfig": {
+      "additionalProperties": false,
+      "description": "GitHub, or a GitHub Enterprise Server.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "owners": {
+          "description": "Users or organisations whose repositories are listed; the token owner's when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Fine-grained or classic token with read access to the repositories (and Actions)."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API address of a GitHub Enterprise Server (\"https://ghe.example.internal/api/v3\");\ngithub.com when unset."
+        }
+      },
+      "required": [
+        "name",
+        "token"
+      ],
+      "type": "object"
+    },
     "GlancesConfig": {
       "additionalProperties": false,
       "description": "A host running Glances in web server mode (`glances -w`, REST API v4).",
@@ -541,6 +762,87 @@
       },
       "type": "object"
     },
+    "HomeAssistantConfig": {
+      "additionalProperties": false,
+      "description": "A Home Assistant instance.",
+      "properties": {
+        "domains": {
+          "description": "Entity domains to search (\"light\", \"switch\", \"climate\", …); the common ones when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "status_entities": {
+          "description": "Entities whose state is part of the status (e.g. \"binary_sensor.nas_online\"), besides\npending updates and repairs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Long-lived access token (profile → Security → Long-lived access tokens)."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://ha.example.internal:8123\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "type": "object"
+    },
     "Hotkey": {
       "description": "Modifiers and a key joined with '+', e.g. \"Alt+Space\" or \"Ctrl+Shift+K\".",
       "examples": [
@@ -568,6 +870,13 @@
           },
           "type": "array"
         },
+        "authentik": {
+          "description": "authentik instances.",
+          "items": {
+            "$ref": "#/$defs/AuthentikConfig"
+          },
+          "type": "array"
+        },
         "docker": {
           "description": "Docker hosts (through a read-only socket proxy).",
           "items": {
@@ -575,10 +884,31 @@
           },
           "type": "array"
         },
+        "gitea": {
+          "description": "Gitea or Forgejo servers.",
+          "items": {
+            "$ref": "#/$defs/GiteaConfig"
+          },
+          "type": "array"
+        },
+        "github": {
+          "description": "GitHub or GitHub Enterprise Server.",
+          "items": {
+            "$ref": "#/$defs/GithubConfig"
+          },
+          "type": "array"
+        },
         "glances": {
           "description": "Hosts running Glances.",
           "items": {
             "$ref": "#/$defs/GlancesConfig"
+          },
+          "type": "array"
+        },
+        "homeassistant": {
+          "description": "Home Assistant instances.",
+          "items": {
+            "$ref": "#/$defs/HomeAssistantConfig"
           },
           "type": "array"
         },
@@ -593,6 +923,13 @@
           "description": "Kubernetes clusters.",
           "items": {
             "$ref": "#/$defs/KubernetesConfig"
+          },
+          "type": "array"
+        },
+        "opnsense": {
+          "description": "OPNsense firewalls.",
+          "items": {
+            "$ref": "#/$defs/OpnsenseConfig"
           },
           "type": "array"
         },
@@ -614,6 +951,41 @@
           "description": "Web applications (bookmarks with health checks).",
           "items": {
             "$ref": "#/$defs/ServiceConfig"
+          },
+          "type": "array"
+        },
+        "synology": {
+          "description": "Synology NAS.",
+          "items": {
+            "$ref": "#/$defs/SynologyConfig"
+          },
+          "type": "array"
+        },
+        "traefik": {
+          "description": "Traefik instances.",
+          "items": {
+            "$ref": "#/$defs/TraefikConfig"
+          },
+          "type": "array"
+        },
+        "unifi": {
+          "description": "UniFi Network consoles.",
+          "items": {
+            "$ref": "#/$defs/UnifiConfig"
+          },
+          "type": "array"
+        },
+        "uptime_kuma": {
+          "description": "Uptime Kuma instances.",
+          "items": {
+            "$ref": "#/$defs/UptimeKumaConfig"
+          },
+          "type": "array"
+        },
+        "vault": {
+          "description": "HashiCorp Vault servers (seal state).",
+          "items": {
+            "$ref": "#/$defs/VaultServerConfig"
           },
           "type": "array"
         }
@@ -834,6 +1206,78 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "OpnsenseConfig": {
+      "additionalProperties": false,
+      "description": "An OPNsense firewall.",
+      "properties": {
+        "api_key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API key (System → Access → Users → API keys)."
+        },
+        "api_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API secret belonging to the key."
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the web interface, e.g. \"https://fw.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "api_key",
+        "api_secret"
       ],
       "type": "object"
     },
@@ -1203,6 +1647,78 @@
       ],
       "type": "object"
     },
+    "SynologyConfig": {
+      "additionalProperties": false,
+      "description": "A Synology NAS (DSM Web API).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "password": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Its password."
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of DSM, e.g. \"https://nas.example.internal:5001\"."
+        },
+        "username": {
+          "description": "A DSM account without two-factor sign-in (best a dedicated one with read access).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "username",
+        "password"
+      ],
+      "type": "object"
+    },
     "Theme": {
       "description": "Colour scheme.",
       "oneOf": [
@@ -1243,6 +1759,235 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "TraefikConfig": {
+      "additionalProperties": false,
+      "description": "A Traefik instance, through its API (`/api/http/routers`).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "entry_points": {
+          "description": "Entry points whose routers are listed (e.g. \"websecure\"); all when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "password": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Password, if the API is behind basic authentication."
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the dashboard and API, e.g. \"https://traefik.example.internal\"."
+        },
+        "username": {
+          "description": "User name, if the API is behind basic authentication.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "UnifiConfig": {
+      "additionalProperties": false,
+      "description": "A UniFi Network application (a UniFi OS console or a self-hosted controller).",
+      "properties": {
+        "api_key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API key (Network → Settings → Control Plane → Integrations)."
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "site": {
+          "default": "default",
+          "description": "Site whose devices are shown.",
+          "type": "string"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the console, e.g. \"https://unifi.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "api_key"
+      ],
+      "type": "object"
+    },
+    "UptimeKumaConfig": {
+      "additionalProperties": false,
+      "description": "An Uptime Kuma instance, read through its public status pages.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "status_pages": {
+          "description": "Slugs of the status pages whose monitors are shown (the last part of their address).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://status.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "status_pages"
+      ],
       "type": "object"
     },
     "Vault": {
@@ -1331,6 +2076,68 @@
           "type": "string"
         }
       ]
+    },
+    "VaultServerConfig": {
+      "additionalProperties": false,
+      "description": "A HashiCorp Vault server whose seal state is watched (`sys/health` needs no token).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://vault.example.internal:8200\"."
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
     },
     "Web": {
       "additionalProperties": false,

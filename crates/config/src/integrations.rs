@@ -305,9 +305,14 @@ macro_rules! define_integrations {
     };
 }
 
+pub mod home;
 pub mod infra;
 pub mod services;
 
+pub use home::{
+    AuthentikConfig, GiteaConfig, GithubConfig, HomeAssistantConfig, OpnsenseConfig,
+    SynologyConfig, TraefikConfig, UnifiConfig, UptimeKumaConfig, VaultServerConfig,
+};
 pub use infra::{
     ArgoCdConfig, DockerConfig, GlancesConfig, KomodoConfig, KubernetesConfig, PbsConfig,
     ProxmoxConfig,
@@ -332,4 +337,24 @@ define_integrations! {
     kubernetes: KubernetesConfig,
     /// Argo CD instances.
     argocd: ArgoCdConfig,
+    /// Home Assistant instances.
+    homeassistant: HomeAssistantConfig,
+    /// OPNsense firewalls.
+    opnsense: OpnsenseConfig,
+    /// UniFi Network consoles.
+    unifi: UnifiConfig,
+    /// Synology NAS.
+    synology: SynologyConfig,
+    /// HashiCorp Vault servers (seal state).
+    vault: VaultServerConfig,
+    /// authentik instances.
+    authentik: AuthentikConfig,
+    /// Uptime Kuma instances.
+    uptime_kuma: UptimeKumaConfig,
+    /// Traefik instances.
+    traefik: TraefikConfig,
+    /// Gitea or Forgejo servers.
+    gitea: GiteaConfig,
+    /// GitHub or GitHub Enterprise Server.
+    github: GithubConfig,
 }
