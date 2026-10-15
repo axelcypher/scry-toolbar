@@ -29,6 +29,7 @@ mistake only disables the part it is in:
 |---|---|---|
 | The file is not valid TOML | The previous configuration stays active (defaults at start-up) | error |
 | A section has a wrong type, unknown key or invalid value | That section uses its defaults | error |
+| In `[web]`, `[files]`, `[apps]` or `[obsidian]`: an unknown key, a wrong type or a broken list entry | Only that key or entry is left out; the rest of the section (exclusions, other engines) stays | warning (unknown key) or error |
 | An integration entry is invalid (missing `url`, duplicate `name`, bad TLS fingerprint) | That entry is skipped | error |
 | A value is out of range | It is clamped to the range | warning |
 | An unknown top-level section | Ignored | warning |
@@ -164,8 +165,8 @@ global = true
 | `url` | Required. `http(s)://` address with `{query}` where the search text goes. |
 | `global` | `false`. Also offer the engine at the end of searches without a keyword. |
 
-An engine with a mistake (missing `{query}`, another scheme, a keyword used twice) is skipped
-with an error; the others work.
+An engine with a mistake (missing `{query}`, another scheme, a keyword used twice, a missing
+`name`) is skipped with an error; the others work, and the built-in engines do not come back.
 
 ## `[files]`
 
@@ -182,14 +183,14 @@ File search through Everything.
 | Key | Default | Description |
 |---|---|---|
 | `extra_folders` | `[]` | More folders with shortcuts (`.lnk`, `.url`) or programs (`.exe`). |
-| `exclude` | `[]` | Applications whose name contains one of these texts are left out (uninstallers always are). |
+| `exclude` | `[]` | Applications whose name contains one of these texts are left out (uninstallers of other programs and read-me files always are). |
 
 ## `[obsidian]`
 
 | Key | Default | Description |
 |---|---|---|
 | `auto_detect` | `true` | Use the vaults Obsidian knows (from `%APPDATA%\obsidian\obsidian.json`). |
-| `vaults` | `[]` | More vaults: `[[obsidian.vaults]]` with `path` and optionally `name` (the folder name otherwise). A missing folder is reported and skipped. |
+| `vaults` | `[]` | More vaults: `[[obsidian.vaults]]` with `path` (a full path, also `'\\server\share\Notes'`) and optionally `name` (the folder name otherwise). A folder that cannot be reached is tried again every minute; the search names it meanwhile. |
 | `full_text` | `true` | Search the text of notes too, not only titles, aliases and tags. |
 | `exclude_folders` | `[]` | Folders inside a vault to leave out (`.obsidian` and `.trash` always are). |
 

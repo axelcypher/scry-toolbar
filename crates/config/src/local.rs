@@ -82,9 +82,11 @@ pub struct Files {
     /// Path of Everything.exe, to start it when it is not running; found automatically when
     /// unset.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-path" = "program"))]
     pub everything: Option<PathBuf>,
     /// Folders whose files are left out (prefix match, e.g. "C:\\Windows").
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-path" = "folder"))]
     pub exclude: Vec<String>,
     /// Show the beginning of small text files in the preview.
     pub preview_text: bool,
@@ -106,6 +108,7 @@ impl Default for Files {
 pub struct Apps {
     /// Additional folders with shortcuts (`.lnk`) or programs to offer as applications.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-path" = "folder"))]
     pub extra_folders: Vec<PathBuf>,
     /// Applications whose name contains one of these texts are left out (e.g. "Uninstall").
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -117,6 +120,7 @@ pub struct Apps {
 #[serde(deny_unknown_fields)]
 pub struct ObsidianVault {
     /// Folder of the vault.
+    #[schemars(extend("x-path" = "folder"))]
     pub path: PathBuf,
     /// Vault name as Obsidian knows it; the folder name when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +140,7 @@ pub struct Obsidian {
     pub full_text: bool,
     /// Folders inside a vault that are left out (".trash" and ".obsidian" always are).
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-path" = "relative"))]
     pub exclude_folders: Vec<String>,
 }
 

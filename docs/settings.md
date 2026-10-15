@@ -40,7 +40,7 @@ appear in the language of the window; the few messages without a translation sta
 | Search | Time limits, delay for remote systems, number of results, ranking by use, fallback web search |
 | Actions | When to ask before running an action, audit log and its retention |
 | Sources | Per-source settings: on/off, keyword, taking part without keyword, weight, number of results, read-only |
-| Local sources | Web search engines (a list: add, edit, remove), files (Everything path, excluded folders, text preview), applications (extra folders, hidden names), Obsidian (vault detection, more vaults, full text, excluded folders) |
+| Local sources | What each source found right now (Everything running or where Scry would start it, vaults with their number of notes and the ones that cannot be reached, number of applications), refreshed every few seconds. Web search engines (a list: add, edit, remove, move up and down), files (Everything path, excluded folders, text preview), applications (extra folders, hidden names), Obsidian (vault detection, more vaults, full text, excluded folders). Folders and Everything.exe can be chosen with "Browse …" in Windows' own dialog; in path lists only Enter ends an entry, so a comma can be part of a path |
 | Integrations | Homelab systems, one card per instance (this phase: web applications with health check) |
 | Credentials | Scry's entries in the Windows Credential Manager (`scry/…`): create, replace, delete; values are never shown. Other programs' entries are neither shown nor changeable |
 | Vault | Optional HashiCorp Vault for `vault:` references, with a connection check of the saved configuration (save edits first) |

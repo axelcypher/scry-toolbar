@@ -113,6 +113,20 @@ const texts = {
   'cert.stale': ['Adresse geändert – Zertifikat erneut abrufen.', 'Address changed – fetch the certificate again.'],
   'vault.save-first': ['Erst speichern: Geprüft wird die gespeicherte Konfiguration.', 'Save first: the check uses the saved configuration.'],
   'required': ['Pflichtfeld', 'Required'],
+  'browse': ['Durchsuchen …', 'Browse …'],
+  'list.add.path': ['Pfad eingeben und Enter drücken', 'Type a path and press Enter'],
+  'move.up': ['Nach oben', 'Move up'],
+  'move.down': ['Nach unten', 'Move down'],
+  'local.status.failed': ['Status nicht verfügbar: {error}', 'Status not available: {error}'],
+  'local.everything.running': ['Everything läuft.', 'Everything is running.'],
+  'local.everything.stopped': ['Everything läuft nicht; Scry startet es bei Bedarf: {program}', 'Everything is not running; Scry starts it when needed: {program}'],
+  'local.everything.missing': ['Everything ist nicht installiert oder wurde nicht gefunden.', 'Everything is not installed or was not found.'],
+  'local.obsidian.indexing': ['Vaults werden indexiert …', 'Vaults are being indexed …'],
+  'local.obsidian.vaults': ['Vaults: {count}, Notizen: {notes} ({names})', 'Vaults: {count}, notes: {notes} ({names})'],
+  'local.obsidian.none': ['Kein Vault gefunden.', 'No vault found.'],
+  'local.obsidian.unreachable': ['Nicht erreichbar, wird jede Minute erneut versucht: {paths}', 'Not reachable, tried again every minute: {paths}'],
+  'local.apps.reading': ['Anwendungen werden gelesen …', 'Applications are being read …'],
+  'local.apps.count': ['Anwendungen gefunden: {count}', 'Applications found: {count}'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type TextKey = keyof typeof texts;

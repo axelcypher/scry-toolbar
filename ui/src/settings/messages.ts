@@ -76,6 +76,7 @@ export const commandErrorTexts: Record<string, string> = {
   'vault-not-configured': 'Vault ist nicht eingerichtet; geprüft wird die gespeicherte Konfiguration.',
   read: 'Die Konfigurationsdatei kann nicht gelesen werden ({detail}).',
   'unknown-location': 'Unbekannter Ort.',
+  'unknown-kind': 'Unbekannte Art der Auswahl.',
   failed: '{detail}',
   'secret.not-found': 'Dieses Geheimnis gibt es nicht ({detail}).',
   'secret.vault-not-configured': 'Dafür braucht es Vault, aber es ist kein Abschnitt [vault] eingerichtet.',

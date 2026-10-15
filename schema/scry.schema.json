@@ -117,7 +117,8 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-path": "folder"
         }
       },
       "type": "object"
@@ -186,14 +187,16 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-path": "program"
         },
         "exclude": {
           "description": "Folders whose files are left out (prefix match, e.g. \"C:\\\\Windows\").",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-path": "folder"
         },
         "preview_text": {
           "default": true,
@@ -352,7 +355,8 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-path": "relative"
         },
         "full_text": {
           "default": true,
@@ -382,7 +386,8 @@
         },
         "path": {
           "description": "Folder of the vault.",
-          "type": "string"
+          "type": "string",
+          "x-path": "folder"
         }
       },
       "required": [

@@ -122,6 +122,16 @@ impl ObsidianProvider {
     pub fn missing(&self) -> Vec<PathBuf> {
         self.state.read().missing.clone()
     }
+
+    /// The indexed vaults: name, folder and number of notes.
+    pub fn vaults(&self) -> Vec<(String, PathBuf, usize)> {
+        self.state
+            .read()
+            .vaults
+            .iter()
+            .map(|v| (v.name.clone(), v.path.clone(), v.notes.len()))
+            .collect()
+    }
 }
 
 /// The indexer thread: finds the vaults, reads them, follows their changes and tries unreachable

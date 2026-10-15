@@ -132,6 +132,15 @@ export interface JsonSchema {
   additionalProperties?: boolean | JsonSchema;
   /** Scry's mark for texts where empty switches something off instead of meaning "default". */
   'x-empty-disables'?: boolean;
+  /** Scry's mark for paths: chosen in a dialog (`folder`, `program`) or typed (`relative`). */
+  'x-path'?: 'folder' | 'program' | 'relative';
+}
+
+/** What the local sources found (the "local sources" page). */
+export interface LocalStatus {
+  everything: { running: boolean; program: string | null };
+  obsidian: { indexing: boolean; vaults: { name: string; path: string; notes: number }[]; unreachable: string[] };
+  apps: { reading: boolean; count: number };
 }
 
 export const settingsApi = {
@@ -153,6 +162,10 @@ export const settingsApi = {
   open: (which: 'config' | 'config-folder' | 'logs' | 'data'): Promise<void> => invoke('open_location', { which }),
   providers: (): Promise<ProviderSummary[]> => invoke('providers'),
   uiState: (): Promise<UiState> => invoke('ui_state_get'),
+  localStatus: (): Promise<LocalStatus> => invoke('local_status'),
+  /** Windows' own dialog to choose a folder or a program; `null` when cancelled. */
+  pickPath: (kind: 'folder' | 'program', title: string): Promise<string | null> =>
+    invoke('settings_pick_path', { kind, title }),
 };
 
 export function onSection(cb: (section: string) => void): Promise<UnlistenFn> {

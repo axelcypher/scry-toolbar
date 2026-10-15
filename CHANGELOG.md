@@ -21,6 +21,39 @@
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
 
+### Phase 3 – review round 1 (7.5) fixed
+
+- Icon requests with multi-byte characters no longer end the process; mapped network drives
+  are refused like UNC paths. The icon thread has a bounded queue, a message loop, remembers
+  failures for a minute and is replaced when a call hangs; folders keep their own icon.
+- Built-in web search engines can be edited, reordered and removed in the settings window even
+  when `scry.toml` has no `[web]` yet.
+- Everything: every query has its own reply id; late or foreign answers are dropped.
+- Obsidian: vaults are found, checked and watched in the background, so a share that is
+  offline does not hold up start or reload; unreachable vaults are tried again every minute and
+  named in the search. Lower-case search text is prepared once; the search runs off the async
+  workers and stops when the user typed on. Excerpts work for characters that grow when
+  lower-cased; a plain `aliases: My Project` is one alias; deleted attachments and folders no
+  longer re-read the whole vault; a hint while the vaults are indexed.
+- A mistake in `[web]`, `[files]`, `[apps]` or `[obsidian]` costs only the key or entry it is
+  in; exclusions and the other engines stay.
+- Recently copied (`cb`) filters by the typed text; the calculator copies `2*(3+4) = 14`, takes
+  `sqrt 2` without parentheses, German input with a dot and thousands separators, and shows
+  conversions with four decimals.
+- Applications: the folder limit ends the walk of that folder; only uninstallers of other
+  programs are hidden; the Start menu is watched; `>reload` reads vaults and programs again.
+- Files: no text previews from mapped network drives; in the global search Everything's own
+  order only with a search function (`ext:`, `path:`).
+- Settings, "Local sources": status of each source, "Browse …" for folders and Everything.exe,
+  moving list entries up and down, commas allowed in path lists.
+- Docs: launcher, configuration, architecture and a "Local sources" section in `SECURITY.md`.
+
+### Phase 2 – follow-up review (8.8) fixed
+
+- Clearing the fallback web search switches it off (`fallback = ""`) instead of bringing back
+  `"g"`; a held `Tab` or `Escape` no longer closes the action panel right away; a save without
+  effect shows the file again and counts as answered when closing or quitting.
+
 ### Phase 2 – Launcher shell
 
 - `scry-win`: shell actions on a COM thread with CRT-correct argument quoting, clipboard (with

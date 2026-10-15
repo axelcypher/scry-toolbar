@@ -28,7 +28,9 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
  ├─ Status hub: periodic health polling             └──── named pipe ────┐
  ├─ IPC server (named pipe, per user) ◀─────────────────────────────────┘
  │                                       ◀──── Tessera bar (status widget)
- └─ Child processes on demand: claude / codex CLI, Everything IPC
+ ├─ Child processes on demand: claude / codex CLI
+ └─ Everything (its own process, started by the user or on request):
+    queried over its window-message IPC (WM_COPYDATA)
 ```
 
 ## Crates and dependencies

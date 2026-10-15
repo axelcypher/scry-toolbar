@@ -341,6 +341,48 @@ pub fn open_location(state: S<'_>, which: String) -> Result<(), CommandError> {
     )?)
 }
 
+/// What the local sources found: Everything, the Obsidian vaults and the applications.
+#[tauri::command(async)]
+pub fn local_status(state: S<'_>) -> crate::sources::LocalStatus {
+    let config = state.config();
+    let (obsidian, apps) = state.local_sources.lock().indexes();
+    // Outside the lock: finding Everything.exe looks at the disk.
+    let program = scry_local::files::find_everything(config.files.everything.as_deref());
+    crate::sources::status(
+        obsidian.as_deref(),
+        apps.as_deref(),
+        scry_win::everything::is_running(),
+        program.as_deref(),
+    )
+}
+
+/// Lets the user choose a folder or a program (`kind`: `folder` or `program`) in Windows' own
+/// dialog, in front of the settings window. `None` when the dialog was cancelled.
+#[tauri::command(async)]
+pub fn settings_pick_path(
+    app: AppHandle,
+    kind: String,
+    title: String,
+) -> Result<Option<String>, CommandError> {
+    let kind = match kind.as_str() {
+        "folder" => scry_win::dialog::Pick::Folder,
+        "program" => scry_win::dialog::Pick::Program,
+        other => {
+            return Err(CommandError::new(
+                "unknown-kind",
+                format!("unknown kind {other:?}"),
+            ));
+        }
+    };
+    let owner = app
+        .get_webview_window(SETTINGS_LABEL)
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+    scry_win::dialog::pick(kind, owner, &title)
+        .map(|p| p.map(|p| p.display().to_string()))
+        .map_err(CommandError::failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

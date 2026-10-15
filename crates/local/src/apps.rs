@@ -292,6 +292,12 @@ impl AppsProvider {
         }
     }
 
+    /// The number of applications found; `None` before the first reading is done.
+    pub fn count(&self) -> Option<usize> {
+        let s = self.shared.state.read();
+        s.loaded_at.map(|_| s.apps.len())
+    }
+
     /// For tests: a provider over a fixed list.
     pub fn with_apps(apps: Vec<App>, settings: &Apps, german: bool) -> Self {
         struct Fixed(Vec<App>);

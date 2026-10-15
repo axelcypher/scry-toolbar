@@ -12,6 +12,8 @@ pub mod autostart;
 #[cfg(windows)]
 pub mod clipboard;
 #[cfg(windows)]
+pub mod dialog;
+#[cfg(windows)]
 pub mod everything;
 #[cfg(windows)]
 pub mod focus;

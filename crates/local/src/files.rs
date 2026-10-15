@@ -85,6 +85,11 @@ pub fn locate_everything(configured: Option<&Path>, candidates: &[PathBuf]) -> O
     candidates.iter().find(|p| p.is_file()).cloned()
 }
 
+/// Everything.exe as Scry would start it: the configured one, else from the program folders.
+pub fn find_everything(configured: Option<&Path>) -> Option<PathBuf> {
+    locate_everything(configured, &everything_candidates(program_folders()))
+}
+
 /// `%ProgramFiles%` and `%ProgramFiles(x86)%`.
 fn program_folders() -> Vec<PathBuf> {
     ["ProgramFiles", "ProgramFiles(x86)"]

@@ -97,6 +97,27 @@
     listInput = '';
   }
 
+  // Paths: a comma can be part of a name, so only Enter ends an entry; folders and programs can
+  // be chosen in Windows' own dialog.
+  const browsable = $derived(info.path === 'folder' || info.path === 'program');
+  let pickError = $state('');
+
+  async function browse(): Promise<void> {
+    if (info.path !== 'folder' && info.path !== 'program') return;
+    pickError = '';
+    try {
+      const chosen = await settingsApi.pickPath(info.path, label);
+      if (!chosen) return;
+      if (info.field.kind === 'list') {
+        if (!list.includes(chosen)) value = [...list, chosen];
+      } else {
+        setText(chosen);
+      }
+    } catch (e) {
+      pickError = tx('action.failed', { error: commandErrorText(e) });
+    }
+  }
+
   const durationOk = $derived(text(value) === '' || /^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)));
   const urlOk = $derived(text(value) === '' || /^https?:\/\/[^\s/]+/.test(text(value)));
 </script>
@@ -204,15 +225,16 @@
             class="chip-input"
             bind:value={listInput}
             onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ',') {
+              if (e.key === 'Enter' || (e.key === ',' && !info.path)) {
                 e.preventDefault();
                 addToList();
               }
             }}
             onblur={addToList}
-            placeholder={tx('list.add')}
+            placeholder={tx(info.path ? 'list.add.path' : 'list.add')}
           />
         </div>
+        {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
       {:else}
         <input
           {id}
@@ -223,8 +245,10 @@
           value={text(value)}
           onchange={(e) => setText(e.currentTarget.value)}
         />
+        {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
       {/if}
     </div>
+    {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}
     {#if help}<p class="help">{help}</p>{/if}
     {#if storing}
       <div class="store">

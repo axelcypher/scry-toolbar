@@ -214,6 +214,8 @@ pub fn run() -> Result<(), StartError> {
             commands::history_clear,
             commands::config_reload,
             commands::open_location,
+            commands::local_status,
+            commands::settings_pick_path,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

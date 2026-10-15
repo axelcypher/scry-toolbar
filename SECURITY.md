@@ -33,6 +33,28 @@ Its design rules:
 - **AI tools** are used only through their official command line programs with the user's own
   login; Scry never reads, copies or stores their credentials.
 
+## Local sources
+
+- **Icons through the `scry-icon` protocol.** The web views load icons from
+  `http://scry-icon.localhost/?s=<size>&t=<target>`. The handler accepts only absolute paths on
+  a drive (`C:\…`) and Apps folder entries (`shell:AppsFolder\…`, without `..`). UNC paths
+  (`\\host\share\…`) and drives mapped to a network share are refused: asking the shell for
+  their icon would make Windows connect to that host with the user's credentials (NTLM), and a
+  server that is away would hold up the icon thread. The handler never panics into WebView2;
+  malformed requests get an error status.
+- **Previews read only local files.** The text preview of the file search reads at most the
+  beginning of small text files and skips network shares and mapped network drives. Obsidian
+  reads the notes of the configured and detected vaults on its own thread; nothing is written.
+- **Remote results cannot point at local files.** Results of homelab integrations may not carry
+  local file icons or image previews; the engine removes such references, so a compromised
+  system cannot make Scry load arbitrary local paths.
+- **Everything's IPC is a trust boundary.** Scry asks Everything over window messages
+  (`WM_COPYDATA`) and accepts answers only on its own message-only window, only with the id of
+  the current query and only from Everything's window. Any process of the same user can send
+  window messages, so answers are parsed defensively (lengths and offsets are checked, nothing
+  is executed), and a late or foreign answer is dropped. Everything runs as its own process;
+  Scry starts it only on request, from the configured path or the default install folder.
+
 ## Reporting a vulnerability
 
 This is a personal project. Please open a private security advisory on the GitHub repository

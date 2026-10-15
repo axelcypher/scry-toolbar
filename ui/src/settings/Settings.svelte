@@ -16,7 +16,15 @@
     TriangleAlert,
     Vault as VaultIcon,
   } from '@lucide/svelte';
-  import { onCloseRequested, onConfigChanged, onSection, settingsApi, type SaveResult, type SettingsSnapshot } from '../lib/ipc';
+  import {
+    onCloseRequested,
+    onConfigChanged,
+    onSection,
+    settingsApi,
+    type LocalStatus,
+    type SaveResult,
+    type SettingsSnapshot,
+  } from '../lib/ipc';
   import { setLanguage } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
   import type { Diagnostic } from '../lib/types';
@@ -27,6 +35,7 @@
   import Audit from './pages/Audit.svelte';
   import Diagnostics from './pages/Diagnostics.svelte';
   import Integrations from './pages/Integrations.svelte';
+  import LocalStatusLine from './pages/LocalStatus.svelte';
   import Providers from './pages/Providers.svelte';
   import Secrets from './pages/Secrets.svelte';
   import VaultPage from './pages/Vault.svelte';
@@ -78,6 +87,9 @@
   };
 
   let snapshot = $state<SettingsSnapshot | null>(null);
+  /** What the local sources found; asked for while their page is shown. */
+  let localStatus = $state<LocalStatus | null>(null);
+  let localError = $state('');
   let original = $state<Record<string, unknown>>({});
   let draft = $state<Record<string, unknown>>({});
   let section = $state<Section>('general');
@@ -100,6 +112,24 @@
   // The backend asks before closing the window only while there is something to lose.
   $effect(() => {
     void settingsApi.setDirty(dirty).catch(() => {});
+  });
+
+  async function refreshLocalStatus(): Promise<void> {
+    try {
+      localStatus = await settingsApi.localStatus();
+      localError = '';
+    } catch (e) {
+      localError = tx('local.status.failed', { error: commandErrorText(e) });
+    }
+  }
+
+  // The page shows the state of the moment: asked when it opens, then every few seconds (vaults
+  // and applications are read in the background).
+  $effect(() => {
+    if (section !== 'local') return;
+    void refreshLocalStatus();
+    const timer = setInterval(() => void refreshLocalStatus(), 3000);
+    return () => clearInterval(timer);
   });
 
   function sectionFromHash(): Section | null {
@@ -344,9 +374,11 @@
       />
     {:else if section === 'local'}
       <p class="muted">{tx('local.hint')}</p>
+      {#if localError}<p class="help error" role="status">{localError}</p>{/if}
       {#each localSections as l (l.key)}
         <section class="group">
           <h2>{tx(l.title)}</h2>
+          <LocalStatusLine status={localStatus} source={l.key} />
           <SchemaForm
             schema={snapshot.schema.$defs![l.type]!}
             type={l.type}

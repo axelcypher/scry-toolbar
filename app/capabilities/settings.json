@@ -19,6 +19,8 @@
     "allow-audit-entries",
     "allow-history-clear",
     "allow-config-reload",
-    "allow-open-location"
+    "allow-open-location",
+    "allow-local-status",
+    "allow-settings-pick-path"
   ]
 }
