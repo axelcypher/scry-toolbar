@@ -476,4 +476,29 @@ async fn the_settings_check_finds_programs_and_their_version() {
     // An empty PATH: Codex is not found.
     assert_eq!(status[1].error.as_ref().unwrap().code, ErrorCode::NotFound);
     assert!(env.calls().is_empty(), "--version is not a question");
+    // A program that is switched off is not started.
+    let mut s = env.hub.settings();
+    s.claude.enabled = false;
+    env.hub.set_settings(s);
+    let status = env.hub.check().await;
+    assert!(!status[0].enabled && status[0].version.is_none() && status[0].error.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_answer_stands_once_the_final_event_arrived() {
+    // The program prints its result, then does not exit.
+    let env = env(
+        json!([{ "lines": fixture_lines("claude-answer.jsonl"), "hang": true, "child": true }]),
+    );
+    let id = env.hub.ask(Some(Tool::Claude), "q").unwrap();
+    let started = Instant::now();
+    while env.deltas(id, 0).len() < 2 {
+        assert!(started.elapsed() < WAIT);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Esc now ends the lingering program, but the complete answer is kept.
+    env.hub.cancel(Some(id));
+    assert!(matches!(env.end(id, 0).await, AiEvent::Done { text, .. } if text == "OK"));
+    assert!(!env.hub.is_running(id));
 }

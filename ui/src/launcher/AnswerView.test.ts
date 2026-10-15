@@ -173,6 +173,23 @@ describe('answer view', () => {
     await waitFor(() => expect(cmds('ai_open_terminal')).toEqual([{ cmd: 'ai_open_terminal', args: { conversation: 7 } }]));
   });
 
+  it('a running answer survives hiding the launcher; a finished one goes with a reset', async () => {
+    await openAnswer();
+    await ai({ type: 'delta', conversation: 7, turn: 0, text: 'still working' });
+    await emit('launcher-hidden', null);
+    await emit('launcher-shown', { reset: true, query: null });
+    const view = await screen.findByRole('region', { name: 'Answer of Claude Code' });
+    await waitFor(() => expect(view.querySelector('.md')?.textContent).toContain('still working'));
+    expect(cmds('ai_cancel')).toEqual([]);
+    await ai({ type: 'done', conversation: 7, turn: 0, text: 'still working, done', session_id: null });
+    // Shown again soon after: the answer is still there.
+    await emit('launcher-shown', { reset: false, query: null });
+    expect(screen.getByRole('region', { name: 'Answer of Claude Code' })).toBeTruthy();
+    // After a while (reset): back to the search.
+    await emit('launcher-shown', { reset: true, query: null });
+    await screen.findByRole('combobox');
+  });
+
   it('a new question starts from the keyword of the program', async () => {
     const input = await openAnswer();
     await ai({ type: 'done', conversation: 7, turn: 0, text: 'a', session_id: null });

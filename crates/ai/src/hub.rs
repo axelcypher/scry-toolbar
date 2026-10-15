@@ -458,7 +458,8 @@ impl AiHub {
         ))
     }
 
-    /// Finds both programs and asks them for their version (the settings window).
+    /// Finds both programs and asks them for their version (the settings window). A program
+    /// that is switched off is not started.
     pub async fn check(&self) -> Vec<ToolStatus> {
         let settings = self.settings();
         let mut out = Vec::new();
@@ -472,6 +473,10 @@ impl AiHub {
                 version: None,
                 error: None,
             };
+            if !enabled {
+                out.push(status);
+                continue;
+            }
             match self.locate(tool) {
                 Ok(found) => {
                     match version(&found.program).await {

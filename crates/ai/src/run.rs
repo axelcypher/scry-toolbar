@@ -155,9 +155,16 @@ pub async fn run(
         }
     }
 
-    // The output has ended (or the question): wait for the program to exit, within limits.
+    // The output has ended (or the question): wait for the program to exit, within limits. Once
+    // the final event arrived, the answer stands: cancelling now only ends the program sooner.
+    let finished = state.done.is_some() || state.failed.is_some();
     let status = if ended.is_some() {
         None
+    } else if finished {
+        tokio::select! {
+            () = cancel.cancelled() => None,
+            status = tokio::time::timeout(EXIT_GRACE, child.wait()) => status.ok().and_then(Result::ok),
+        }
     } else {
         tokio::select! {
             () = cancel.cancelled() => {

@@ -396,7 +396,11 @@
       onShown((s) => {
         // A running answer is shown again; a finished one stays until the launcher resets.
         if (answer && (s.reset || s.query) && !isRunning(answer)) answer = null;
-        if (answer) return;
+        if (answer) {
+          // Back to the conversation: the follow-up box takes the keyboard again.
+          void tick().then(() => root?.querySelector<HTMLInputElement>('.followup input:not(:disabled)')?.focus());
+          return;
+        }
         if (s.reset) {
           query = s.query ?? '';
           selected = 0;
