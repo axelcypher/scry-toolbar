@@ -5,10 +5,12 @@ hotkey, type, and get files, applications, Obsidian notes, a calculator — and 
 Proxmox cluster, Docker stacks, Kubernetes workloads and smart home — with actions on every
 result.
 
-> **Status:** phase 3 of 7 (local sources). Launcher, settings, hotkey, tray and Windows
-> integration are in place, with applications, files (Everything), Obsidian, calculator, web
-> search, system commands, window switching and recently copied results; homelab integrations
-> follow from phase 4.
+> **Status:** phases 1–6 of 7 are done and reviewed: launcher, settings, hotkey, tray, local
+> sources (applications, files via Everything, Obsidian, calculator, web search, system commands,
+> windows, recent copies), the homelab integrations with the status overview, and Claude Code and
+> Codex through their command line programs. Phase 7 (named pipe and `scryctl`, Tessera status
+> bar, installer, release) is deferred. To try it, see [Trying Scry](docs/testing.md); open review
+> points are in [reviews](docs/reviews/README.md).
 > See the [roadmap](docs/roadmap.md), [using the launcher](docs/launcher.md) and
 > [the settings window](docs/settings.md).
 

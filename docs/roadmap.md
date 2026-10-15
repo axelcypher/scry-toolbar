@@ -13,6 +13,11 @@ is done at a grade of 8.5 or better.
 | 6 – AI | Claude Code and Codex through their CLIs: ask, stream, continue, copy, open in terminal. |
 | 7 – Status IPC, release | Named pipe protocol and `scryctl`, Tessera bar widget contract, installer (MSI), signing hook, docs, release workflow. |
 
+**State (2026-10-16):** phases 1–6 passed their reviews (latest grades in
+[reviews/README.md](reviews/README.md)); the fixes after the last reviews of phases 5 and 6 still
+wait for their follow-up review. Phase 7 is deferred until the current state has been tried; until then there is no `scryctl`,
+no named pipe for the Tessera bar and no installer ([Trying Scry](testing.md)).
+
 ## Integration inventory
 
 Taken from the owner's homelab documentation. Concrete hosts live only in the user's config.
