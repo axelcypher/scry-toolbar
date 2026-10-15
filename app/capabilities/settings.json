@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "The settings window edits the configuration, Scry's own credentials (scry/ only) and shows diagnostics and the audit log.",
+  "windows": ["settings"],
+  "permissions": [
+    "core:event:default",
+    "allow-ui-state-get",
+    "allow-providers",
+    "allow-settings-load",
+    "allow-settings-save",
+    "allow-settings-dirty",
+    "allow-settings-close",
+    "allow-secrets-list",
+    "allow-secrets-set",
+    "allow-secrets-delete",
+    "allow-vault-health",
+    "allow-certificate-inspect",
+    "allow-audit-entries",
+    "allow-history-clear",
+    "allow-config-reload",
+    "allow-open-location"
+  ]
+}

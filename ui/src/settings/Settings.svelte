@@ -15,7 +15,7 @@
     TriangleAlert,
     Vault as VaultIcon,
   } from '@lucide/svelte';
-  import { onConfigChanged, onSection, settingsApi, type SettingsSnapshot } from '../lib/ipc';
+  import { onCloseRequested, onConfigChanged, onSection, settingsApi, type SaveResult, type SettingsSnapshot } from '../lib/ipc';
   import { setLanguage } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
   import type { Diagnostic } from '../lib/types';
@@ -71,10 +71,20 @@
   let section = $state<Section>('general');
   let status = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
   let invalid = $state<Diagnostic[]>([]);
+  /** Warnings of the configuration just saved. */
+  let warnings = $state<Diagnostic[]>([]);
   let saving = $state(false);
+  /** The file changed on disk while there were unsaved edits here. */
+  let externalChange = $state(false);
+  let closeAsked = $state(false);
 
   const dirty = $derived(!equal(original, draft));
   const errorCount = $derived(snapshot?.diagnostics.filter((d) => d.severity === 'error').length ?? 0);
+
+  // The backend asks before closing the window only while there is something to lose.
+  $effect(() => {
+    void settingsApi.setDirty(dirty).catch(() => {});
+  });
 
   function sectionFromHash(): Section | null {
     const id = location.hash.replace('#', '');
@@ -86,27 +96,51 @@
     snapshot = s;
     original = structuredClone(s.config);
     draft = structuredClone(s.config);
+    externalChange = false;
   }
 
-  async function save(): Promise<void> {
+  function failureText(result: Extract<SaveResult, { result: 'failed' }>): string {
+    switch (result.code) {
+      case 'io':
+        return tx('save.failed.io', { message: result.message });
+      case 'parse':
+        return tx('save.failed.parse');
+      default:
+        return tx('save.failed.path', { message: result.message });
+    }
+  }
+
+  /** Saves; returns whether the changes are on disk now. */
+  async function save(): Promise<boolean> {
     const ops = diffOps(original, draft);
-    if (ops.length === 0 || saving) return;
+    if (ops.length === 0) return true;
+    if (saving) return false;
     saving = true;
     invalid = [];
+    warnings = [];
     try {
-      const result = await settingsApi.save(ops);
-      if (result.result === 'saved') {
-        await load();
-        const warnings = result.diagnostics.length;
-        status = { text: warnings ? `${tx('saved')} (${warnings})` : tx('saved'), tone: 'ok' };
-      } else if (result.result === 'invalid') {
-        invalid = result.diagnostics.filter((d) => d.severity === 'error');
-        status = { text: tx('invalid'), tone: 'error' };
-      } else {
-        status = { text: result.message, tone: 'error' };
+      const result = await settingsApi.save(ops, snapshot?.revision ?? null);
+      switch (result.result) {
+        case 'saved':
+          await load();
+          warnings = result.diagnostics.filter((d) => d.severity === 'warning');
+          status = { text: warnings.length ? tx('saved.warnings', { count: warnings.length }) : tx('saved'), tone: 'ok' };
+          return true;
+        case 'invalid':
+          invalid = result.diagnostics.filter((d) => d.severity === 'error');
+          status = { text: tx('invalid'), tone: 'error' };
+          return false;
+        case 'conflict':
+          externalChange = true;
+          status = { text: tx('save.conflict'), tone: 'error' };
+          return false;
+        case 'failed':
+          status = { text: failureText(result), tone: 'error' };
+          return false;
       }
     } catch (e) {
-      status = { text: String(e), tone: 'error' };
+      status = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+      return false;
     } finally {
       saving = false;
     }
@@ -115,13 +149,37 @@
   function discard(): void {
     draft = structuredClone($state.snapshot(original));
     invalid = [];
+    warnings = [];
     status = null;
+  }
+
+  async function reloadFromDisk(): Promise<void> {
+    invalid = [];
+    warnings = [];
+    status = null;
+    await load();
+  }
+
+  async function saveAndClose(): Promise<void> {
+    if (await save()) {
+      closeAsked = false;
+      await settingsApi.close();
+    } else {
+      closeAsked = false;
+    }
+  }
+
+  async function discardAndClose(): Promise<void> {
+    closeAsked = false;
+    await settingsApi.close();
   }
 
   function onkeydown(e: KeyboardEvent): void {
     if (e.ctrlKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
       void save();
+    } else if (e.key === 'Escape' && closeAsked) {
+      closeAsked = false;
     }
   }
 
@@ -139,8 +197,19 @@
       onConfigChanged((ui) => {
         setLanguage(ui.language);
         applyTheme(ui);
-        // Changes made elsewhere (file edited by hand) show up unless there are unsaved edits.
-        if (!dirty) void load();
+        // Changes made elsewhere show up at once; with unsaved edits here, the user decides.
+        void settingsApi.load().then((s) => {
+          if (snapshot && s.revision === snapshot.revision) {
+            snapshot = { ...snapshot, diagnostics: s.diagnostics, autostart: s.autostart };
+          } else if (!dirty) {
+            void load();
+          } else {
+            externalChange = true;
+          }
+        });
+      }),
+      onCloseRequested(() => {
+        closeAsked = true;
       }),
     ];
     return () => unlisten.forEach((u) => void u.then((f) => f()));
@@ -150,7 +219,7 @@
 <svelte:window {onkeydown} />
 
 <div class="settings-root">
-  <nav class="sidebar" aria-label="Sections">
+  <nav class="sidebar" aria-label={tx('nav.label')}>
     <div class="brand">Scry</div>
     {#each nav as n (n.id)}
       <button class="nav-item" class:active={section === n.id} onclick={() => (section = n.id)} aria-current={section === n.id ? 'page' : undefined}>
@@ -179,10 +248,36 @@
       </div>
     </header>
 
+    {#if externalChange}
+      <div class="banner warning" role="alert">
+        <TriangleAlert size={14} />
+        <span>{tx('external.changed')}</span>
+        <button class="ghost" onclick={reloadFromDisk}>{tx('external.reload')}</button>
+      </div>
+    {/if}
+
+    {#if closeAsked}
+      <div class="banner dialog" role="alertdialog" aria-labelledby="close-title" aria-describedby="close-text">
+        <strong id="close-title">{tx('close.title')}</strong>
+        <span id="close-text">{tx('close.text')}</span>
+        <button class="primary" onclick={saveAndClose} disabled={saving}>{tx('close.save')}</button>
+        <button class="danger" onclick={discardAndClose}>{tx('close.discard')}</button>
+        <button class="ghost" onclick={() => (closeAsked = false)}>{tx('cancel')}</button>
+      </div>
+    {/if}
+
     {#if invalid.length > 0}
       <ul class="invalid">
         {#each invalid as d, i (i)}<li><code>{d.path}</code> {d.message}</li>{/each}
       </ul>
+    {/if}
+    {#if warnings.length > 0}
+      <ul class="warnings">
+        {#each warnings as d, i (i)}<li><code>{d.path}</code> {d.message}</li>{/each}
+      </ul>
+    {/if}
+    {#if section === 'general' && snapshot?.autostart.state === 'disabled-by-user'}
+      <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.disabled.notice')}</p>
     {/if}
 
     {#if !snapshot}
@@ -210,6 +305,7 @@
     {:else if section === 'vault'}
       <VaultPage
         schema={snapshot.schema}
+        saved={(original.vault ?? null) as Record<string, unknown> | null}
         bind:value={() => (draft.vault ?? null) as Record<string, unknown> | null, (v) => (draft = { ...draft, vault: v })}
       />
     {:else if section === 'diagnostics'}

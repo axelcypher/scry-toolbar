@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "launcher",
+  "description": "The launcher shows data of other systems, so it may only search, run actions through the engine and manage its own window.",
+  "windows": ["launcher"],
+  "permissions": [
+    "core:event:default",
+    "allow-ui-state-get",
+    "allow-search",
+    "allow-execute",
+    "allow-forget",
+    "allow-launcher-hide",
+    "allow-launcher-resize",
+    "allow-settings-open"
+  ]
+}

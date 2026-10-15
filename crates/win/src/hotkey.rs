@@ -3,6 +3,9 @@
 //! A dedicated thread owns the registrations and runs a message loop; `WM_HOTKEY` arrives in its
 //! thread queue (no window needed). Registration requests are passed to that thread and answered
 //! synchronously, so a hotkey taken by another program is reported to the caller right away.
+//!
+//! A new combination is registered before the old one is released (under a fresh native id), so
+//! a combination that turns out to be taken leaves the previous hotkey working.
 
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -31,6 +34,33 @@ pub enum HotkeyError {
     Failed { hotkey: String, detail: String },
     #[error("the hotkey thread is not running")]
     Stopped,
+}
+
+impl HotkeyError {
+    /// Stable code for the user interface: `in-use`, `failed` or `unavailable`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InUse(_) => "in-use",
+            Self::Failed { .. } => "failed",
+            Self::Stopped => "unavailable",
+        }
+    }
+
+    /// Details from Windows, if any.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Failed { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+}
+
+/// One registration: the caller's id, the id Windows knows and the combination.
+#[derive(Debug, Clone, Copy)]
+struct Registration {
+    id: i32,
+    native: i32,
+    hotkey: Hotkey,
 }
 
 enum Command {
@@ -78,7 +108,8 @@ impl HotkeyManager {
             .map_err(|_| HotkeyError::Stopped)
     }
 
-    /// Registers (or re-registers) `hotkey` under `id`.
+    /// Registers `hotkey` under `id`, replacing what `id` had. Registering the combination `id`
+    /// already has does nothing; if the new one fails, the old one stays registered.
     pub fn register(&self, id: i32, hotkey: Hotkey) -> Result<(), HotkeyError> {
         let (tx, rx) = mpsc::channel();
         self.commands
@@ -119,7 +150,8 @@ fn run(commands: &mpsc::Receiver<Command>, ready: &mpsc::Sender<u32>, on_hotkey:
     }
     // SAFETY: plain query of the current thread id.
     let _ = ready.send(unsafe { GetCurrentThreadId() });
-    let mut registered: Vec<i32> = Vec::new();
+    let mut registered: Vec<Registration> = Vec::new();
+    let mut next_native: i32 = 1;
     loop {
         // SAFETY: `msg` is a valid MSG buffer; a return value of 0 (WM_QUIT) or -1 ends the loop.
         let r = unsafe { GetMessageW(&raw mut msg, None, 0, 0) };
@@ -127,26 +159,45 @@ fn run(commands: &mpsc::Receiver<Command>, ready: &mpsc::Sender<u32>, on_hotkey:
             break;
         }
         match msg.message {
-            WM_HOTKEY => on_hotkey(i32::try_from(msg.wParam.0).unwrap_or(-1)),
+            WM_HOTKEY => {
+                let native = i32::try_from(msg.wParam.0).unwrap_or(-1);
+                if let Some(r) = registered.iter().find(|r| r.native == native) {
+                    on_hotkey(r.id);
+                }
+            }
             WM_COMMAND_PENDING => {
                 while let Ok(cmd) = commands.try_recv() {
                     match cmd {
                         Command::Register { id, hotkey, reply } => {
-                            if registered.contains(&id) {
-                                // SAFETY: `id` was registered on this thread.
-                                let _ = unsafe { UnregisterHotKey(None, id) };
-                                registered.retain(|r| *r != id);
+                            let old = registered.iter().position(|r| r.id == id);
+                            if old.is_some_and(|i| registered[i].hotkey == hotkey) {
+                                let _ = reply.send(Ok(()));
+                                continue;
                             }
-                            let result = register_now(id, hotkey);
+                            // Valid ids for an application are 0x0000-0xBFFF.
+                            let native = next_native;
+                            next_native = if next_native >= 0xBFFF {
+                                1
+                            } else {
+                                next_native + 1
+                            };
+                            let result = register_now(native, hotkey);
                             if result.is_ok() {
-                                registered.push(id);
+                                if let Some(i) = old {
+                                    // SAFETY: the old native id was registered on this thread.
+                                    let _ = unsafe { UnregisterHotKey(None, registered[i].native) };
+                                    registered.remove(i);
+                                }
+                                registered.push(Registration { id, native, hotkey });
                             }
                             let _ = reply.send(result);
                         }
                         Command::Unregister { id } => {
-                            // SAFETY: unregistering an id of this thread (harmless if absent).
-                            let _ = unsafe { UnregisterHotKey(None, id) };
-                            registered.retain(|r| *r != id);
+                            if let Some(i) = registered.iter().position(|r| r.id == id) {
+                                // SAFETY: unregistering a native id of this thread.
+                                let _ = unsafe { UnregisterHotKey(None, registered[i].native) };
+                                registered.remove(i);
+                            }
                         }
                     }
                 }
@@ -154,9 +205,9 @@ fn run(commands: &mpsc::Receiver<Command>, ready: &mpsc::Sender<u32>, on_hotkey:
             _ => {}
         }
     }
-    for id in registered {
-        // SAFETY: ids registered on this thread.
-        let _ = unsafe { UnregisterHotKey(None, id) };
+    for r in registered {
+        // SAFETY: native ids registered on this thread.
+        let _ = unsafe { UnregisterHotKey(None, r.native) };
     }
 }
 
@@ -256,5 +307,30 @@ mod tests {
         a.register(1, hotkey).unwrap();
         drop(a);
         b.register(1, hotkey).unwrap();
+    }
+
+    /// A taken combination leaves the previous one registered; a free one replaces it.
+    #[test]
+    fn failed_change_keeps_the_old_hotkey() {
+        let old: Hotkey = "Ctrl+Alt+Shift+F21".parse().unwrap();
+        let taken: Hotkey = "Ctrl+Alt+Shift+F20".parse().unwrap();
+        let free: Hotkey = "Ctrl+Alt+Shift+F19".parse().unwrap();
+        let scry = HotkeyManager::start(|_| {}).unwrap();
+        let other = HotkeyManager::start(|_| {}).unwrap();
+        scry.register(1, old).unwrap();
+        other.register(1, taken).unwrap();
+        let err = scry.register(1, taken).unwrap_err();
+        assert_eq!(err.code(), "in-use");
+        assert!(
+            matches!(other.register(2, old), Err(HotkeyError::InUse(_))),
+            "old one kept"
+        );
+        scry.register(1, free).unwrap();
+        // The old combination is free now, the new one is taken.
+        other.register(2, old).unwrap();
+        assert!(matches!(
+            other.register(3, free),
+            Err(HotkeyError::InUse(_))
+        ));
     }
 }

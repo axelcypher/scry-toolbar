@@ -1,6 +1,7 @@
 //! Application state shared by commands, the tray, the hotkey thread and the config watcher.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use parking_lot::{Mutex, RwLock};
@@ -9,6 +10,10 @@ use scry_config::{Config, ConfigWatcher, Diagnostic};
 use scry_core::{Engine, History, ProviderSummary};
 use scry_secrets::{CredentialStore, Secrets};
 use scry_win::hotkey::HotkeyManager;
+use scry_win::theme::AppearanceWatcher;
+
+use crate::appearance::HotkeyProblem;
+use crate::autostart::{AutostartBackend, AutostartStatus};
 
 /// Id of the launcher hotkey registration.
 pub const HOTKEY_LAUNCHER: i32 = 1;
@@ -18,6 +23,10 @@ pub struct AppState {
     pub paths: Paths,
     pub config: RwLock<Arc<Config>>,
     pub diagnostics: RwLock<Vec<Diagnostic>>,
+    /// Revision of the file text that is active (see `scry_config::edit::revision`).
+    pub revision: RwLock<Option<String>>,
+    /// Serialises reloads, so they apply in the order they read the file.
+    pub reload_lock: Mutex<()>,
     pub engine: Engine,
     pub platform: Arc<dyn scry_core::Platform>,
     pub store: Arc<dyn CredentialStore>,
@@ -25,18 +34,29 @@ pub struct AppState {
     pub history: Option<Arc<History>>,
     pub hotkeys: Mutex<Option<HotkeyManager>>,
     /// Why the hotkey could not be registered, shown in the launcher and the settings.
-    pub hotkey_error: RwLock<Option<String>>,
+    pub hotkey_error: RwLock<Option<HotkeyProblem>>,
+    pub autostart: Arc<dyn AutostartBackend>,
+    pub autostart_status: RwLock<AutostartStatus>,
     /// Effective provider settings, for the help provider and the settings window.
     pub providers: Arc<RwLock<Vec<ProviderSummary>>>,
     pub last_hidden: Mutex<Option<Instant>>,
     /// The launcher received the focus since it was last shown (only then does losing it hide
     /// the window: a launcher that never got the focus would vanish at once).
-    pub launcher_focused: std::sync::atomic::AtomicBool,
+    pub launcher_focused: AtomicBool,
     /// When the launcher was last shown; focus changes right after showing are transient.
     pub shown_at: Mutex<Option<Instant>>,
     pub watcher: Mutex<Option<ConfigWatcher>>,
+    pub appearance_watcher: Mutex<Option<AppearanceWatcher>>,
+    /// The settings window has unsaved changes (it asks before closing).
+    pub settings_dirty: AtomicBool,
+    /// Windows refused the backdrop effect; the windows draw an opaque background.
+    pub effects_failed: AtomicBool,
+    /// Windows build number, for the backdrops it supports.
+    pub windows_build: Option<u32>,
+    /// The language the tray menu is labelled in.
+    pub tray_language: Mutex<&'static str>,
     /// The user chose "Quit"; window events must not keep the process alive.
-    pub quitting: std::sync::atomic::AtomicBool,
+    pub quitting: AtomicBool,
 }
 
 impl std::fmt::Debug for AppState {

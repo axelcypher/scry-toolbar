@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { t } from '../lib/i18n';
   import { renderMarkdown } from '../lib/markdown';
   import type { Preview } from '../lib/types';
 
   let { preview }: { preview: Preview } = $props();
 </script>
 
-<aside class="preview" aria-label="Preview">
+<aside class="preview" aria-label={t('preview.title')}>
   {#if preview.type === 'table'}
     <dl>
       {#each preview.value as [k, v], i (i)}

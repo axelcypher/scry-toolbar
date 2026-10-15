@@ -51,6 +51,8 @@ export interface SettingsSnapshot {
   config: Record<string, unknown>;
   schema: JsonSchema;
   diagnostics: Diagnostic[];
+  /** Revision of the file the snapshot shows; saving is refused if the file changed since. */
+  revision: string;
   config_file: string;
   data_dir: string;
   log_dir: string;
@@ -67,7 +69,8 @@ export interface EditOp {
 export type SaveResult =
   | { result: 'saved'; diagnostics: Diagnostic[] }
   | { result: 'invalid'; diagnostics: Diagnostic[] }
-  | { result: 'failed'; message: string };
+  | { result: 'conflict' }
+  | { result: 'failed'; code: 'parse' | 'path' | 'io' | 'invalid' | 'conflict'; message: string };
 
 export interface CredentialInfo {
   target: string;
@@ -126,15 +129,19 @@ export interface JsonSchema {
 
 export const settingsApi = {
   load: (): Promise<SettingsSnapshot> => invoke('settings_load'),
-  save: (ops: EditOp[]): Promise<SaveResult> => invoke('settings_save', { ops }),
-  setAutostart: (enabled: boolean): Promise<SettingsSnapshot['autostart']> => invoke('autostart_set', { enabled }),
-  listSecrets: (prefix?: string): Promise<CredentialInfo[]> => invoke('secrets_list', { prefix: prefix ?? null }),
+  save: (ops: EditOp[], revision: string | null): Promise<SaveResult> => invoke('settings_save', { ops, revision }),
+  /** Tells the backend whether closing the window would lose changes. */
+  setDirty: (dirty: boolean): Promise<void> => invoke('settings_dirty', { dirty }),
+  /** Closes the window without asking again. */
+  close: (): Promise<void> => invoke('settings_close'),
+  /** Scry's own credentials (prefix `scry/`). */
+  listSecrets: (): Promise<CredentialInfo[]> => invoke('secrets_list'),
   setSecret: (target: string, value: string): Promise<void> => invoke('secrets_set', { target, value }),
   deleteSecret: (target: string): Promise<boolean> => invoke('secrets_delete', { target }),
   vaultHealth: (): Promise<VaultHealth> => invoke('vault_health'),
   inspectCertificate: (url: string): Promise<CertificateInfo> => invoke('certificate_inspect', { url }),
   audit: (limit?: number): Promise<AuditEntry[]> => invoke('audit_entries', { limit: limit ?? null }),
-  clearHistory: (): Promise<void> => invoke('history_clear'),
+  clearHistory: (): Promise<ActionOutcome> => invoke('history_clear'),
   reload: (): Promise<ActionOutcome> => invoke('config_reload'),
   open: (which: 'config' | 'config-folder' | 'logs' | 'data'): Promise<void> => invoke('open_location', { which }),
   providers: (): Promise<ProviderSummary[]> => invoke('providers'),
@@ -143,4 +150,9 @@ export const settingsApi = {
 
 export function onSection(cb: (section: string) => void): Promise<UnlistenFn> {
   return listen<string>('settings-section', (e) => cb(e.payload));
+}
+
+/** The user tried to close the settings window with unsaved changes. */
+export function onCloseRequested(cb: () => void): Promise<UnlistenFn> {
+  return listen('settings-close-requested', () => cb());
 }

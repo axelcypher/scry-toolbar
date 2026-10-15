@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use scry_core::PlatformError;
+
 use crate::clipboard;
 use crate::shell::ShellThread;
 
@@ -20,7 +22,7 @@ impl WinPlatform {
 }
 
 impl scry_core::Platform for WinPlatform {
-    fn open(&self, target: &str) -> Result<(), String> {
+    fn open(&self, target: &str) -> Result<(), PlatformError> {
         self.shell.open(target)
     }
 
@@ -30,15 +32,15 @@ impl scry_core::Platform for WinPlatform {
         args: &[String],
         cwd: Option<&Path>,
         elevated: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), PlatformError> {
         self.shell.launch(program, args, cwd, elevated)
     }
 
-    fn copy(&self, text: &str) -> Result<(), String> {
+    fn copy(&self, text: &str) -> Result<(), PlatformError> {
         clipboard::set_text(text, false)
     }
 
-    fn reveal(&self, path: &Path) -> Result<(), String> {
+    fn reveal(&self, path: &Path) -> Result<(), PlatformError> {
         self.shell.reveal(path)
     }
 }

@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::history::{AuditEntry, AuditOutcome, History, now_unix};
 use crate::model::{Action, ActionKind, Item, Risk};
-use crate::platform::Platform;
+use crate::platform::{Platform, PlatformError};
 use crate::provider::{ActionOutcome, Provider, ProviderError, ProviderErrorKind, ProviderInfo};
 use crate::query::{Query, split_keyword};
 use crate::rank::{QueryMatcher, combine};
@@ -160,7 +160,7 @@ pub enum ExecError {
     #[error("{0}")]
     Provider(ProviderError),
     #[error("{0}")]
-    Platform(String),
+    Platform(PlatformError),
     #[error("{0}")]
     NotAllowed(String),
     #[error("the audit log cannot be written, so the action was not run: {0}")]
@@ -200,6 +200,15 @@ impl Serialize for ExecError {
                 map.serialize_entry("token", token)?;
             }
             Self::ReadOnly { provider } => map.serialize_entry("provider", provider)?,
+            Self::Platform(e) => {
+                map.serialize_entry("code", &e.kind)?;
+                if let Some(t) = &e.target {
+                    map.serialize_entry("target", t)?;
+                }
+                if let Some(d) = &e.detail {
+                    map.serialize_entry("detail", d)?;
+                }
+            }
             Self::Provider(e) => {
                 map.serialize_entry("kind", &e.kind)?;
                 if let Some(code) = &e.code {
@@ -444,7 +453,8 @@ impl Engine {
 
         // Everything that changes a system is logged before it runs, so a crash in the middle
         // still leaves a trace; if the log cannot be written, the action does not run.
-        let audited = action.risk != Risk::Safe || matches!(action.kind, ActionKind::Invoke { .. });
+        let audited = registered.info.audit
+            && (action.risk != Risk::Safe || matches!(action.kind, ActionKind::Invoke { .. }));
         let audit_id = if audited {
             match self.audit_start(&provider_id, &item, &action) {
                 Ok(id) => id,
@@ -543,6 +553,7 @@ impl Engine {
                 .map(|()| ActionOutcome {
                     close: true,
                     message: Some("Copied".to_owned()),
+                    code: Some("copied".to_owned()),
                     ..ActionOutcome::default()
                 })
                 .map_err(ExecError::Platform),

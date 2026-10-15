@@ -1,17 +1,84 @@
 //! Applying a (re)loaded configuration to the running application.
+//!
+//! There is one way in: [`reload_from_disk`]. The file watcher, saving in the settings window and
+//! the "reload" command all read the file under one lock and remember the revision they applied,
+//! so the same text is never applied twice and a slower reload cannot overwrite a newer one.
 
 use std::sync::Arc;
 
-use scry_config::Loaded;
+use scry_config::{Config, Loaded};
 use scry_core::{EngineConfig, Provider};
 use scry_secrets::Secrets;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::appearance::HotkeyProblem;
 use crate::builtin::{CommandsProvider, HelpProvider};
 use crate::state::{AppState, HOTKEY_LAUNCHER};
-use crate::{appearance, launcher};
+use crate::{appearance, autostart, launcher, tray};
 
-/// Makes `loaded` the active configuration: engine, secrets, providers, hotkey, windows.
+/// Who asked for the reload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The file changed on disk.
+    Watcher,
+    /// The settings window saved.
+    Save,
+    /// The user asked for it (`>reload`, tray, settings); applies even an unchanged file.
+    Command,
+}
+
+/// What a reload did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Applied, with this many diagnostics.
+    Applied(usize),
+    /// The file has the revision that is already active.
+    Unchanged,
+    /// The file is not valid TOML; the previous configuration stays active.
+    Rejected,
+    /// The file could not be read.
+    ReadFailed(String),
+}
+
+/// Whether a file with `revision` is applied, given the revision that is active.
+pub fn should_apply(source: Source, active: Option<&str>, revision: &str) -> bool {
+    source == Source::Command || active != Some(revision)
+}
+
+/// Reads `scry.toml` and applies it if it differs from the active revision.
+pub fn reload_from_disk(app: &AppHandle, state: &Arc<AppState>, source: Source) -> Outcome {
+    let _serialised = state.reload_lock.lock();
+    let file = state.paths.config_file();
+    let text = match scry_config::edit::read(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot read the configuration");
+            return Outcome::ReadFailed(e.to_string());
+        }
+    };
+    let revision = scry_config::edit::revision(&text);
+    if !should_apply(source, state.revision.read().as_deref(), &revision) {
+        return Outcome::Unchanged;
+    }
+    let loaded = scry_config::load_str(&text);
+    *state.revision.write() = Some(revision);
+    if loaded.fatal {
+        tracing::warn!(
+            ?source,
+            "configuration not applied: the file is not valid TOML"
+        );
+        *state.diagnostics.write() = loaded.diagnostics;
+        let _ = app.emit("config-changed", &appearance::ui_state(state));
+        return Outcome::Rejected;
+    }
+    tracing::info!(?source, "configuration applied");
+    let count = loaded.diagnostics.len();
+    apply(app, state, loaded);
+    Outcome::Applied(count)
+}
+
+/// Makes `loaded` the active configuration: engine, secrets, providers, hotkey, autostart,
+/// windows.
 pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
     for d in &loaded.diagnostics {
         tracing::warn!("{d}");
@@ -24,14 +91,34 @@ pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
     *state.secrets.write() = Secrets::new(state.store.clone(), config.vault.as_ref());
     register_providers(app, state);
     register_hotkey(state);
+    sync_autostart(state, &config);
+    refresh_appearance(app, state);
+}
 
+/// Brings the autostart entry in line with the configuration and remembers the result for the
+/// settings window.
+pub fn sync_autostart(state: &AppState, config: &Config) {
+    let status = autostart::reconcile(config.general.autostart, state.autostart.as_ref());
+    *state.autostart_status.write() = status;
+}
+
+/// Sends the resolved appearance to both windows and restyles them; the tray follows the
+/// language. Called after a reload and when Windows changes theme, accent or language.
+pub fn refresh_appearance(app: &AppHandle, state: &Arc<AppState>) {
     let ui = appearance::ui_state(state);
     let handle = app.clone();
-    let ui_for_windows = ui.clone();
+    let for_windows = ui.clone();
     let _ = app.run_on_main_thread(move || {
+        let state = handle.state::<Arc<AppState>>().inner().clone();
         for (_, w) in handle.webview_windows() {
-            launcher::style(&w, ui_for_windows.backdrop, ui_for_windows.theme == "dark");
+            launcher::style(
+                &state,
+                &w,
+                for_windows.backdrop,
+                for_windows.theme == "dark",
+            );
         }
+        tray::relabel(&handle, for_windows.language);
     });
     let _ = app.emit("config-changed", &ui);
 }
@@ -40,9 +127,10 @@ pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
 pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
     let config = state.config();
     let ui = appearance::ui_state(state);
+    let handle = app.clone();
     let providers: Vec<Arc<dyn Provider>> = vec![
         Arc::new(CommandsProvider::new(
-            app.clone(),
+            Box::new(move |cmd| crate::commands_app::run_app_command(&handle, cmd)),
             ui.language,
             &state.paths,
         )),
@@ -52,45 +140,62 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
     *state.providers.write() = state.engine.providers();
 }
 
-/// (Re-)registers the launcher hotkey and records a failure for the user interface.
+/// Registers the launcher hotkey (a no-op when it did not change) and records a failure for the
+/// user interface. A combination that cannot be registered leaves the previous one working.
 pub fn register_hotkey(state: &Arc<AppState>) {
     let hotkey = state.config().general.hotkey;
-    let error = match state.hotkeys.lock().as_ref() {
+    let problem = match state.hotkeys.lock().as_ref() {
         Some(manager) => manager
             .register(HOTKEY_LAUNCHER, hotkey)
             .err()
-            .map(|e| e.to_string()),
-        None => Some("the hotkey service is not running".to_owned()),
+            .map(|e| HotkeyProblem {
+                code: e.code(),
+                hotkey: hotkey.to_string(),
+                detail: e.detail().map(str::to_owned),
+            }),
+        None => Some(HotkeyProblem {
+            code: "unavailable",
+            hotkey: hotkey.to_string(),
+            detail: None,
+        }),
     };
-    if let Some(e) = &error {
-        tracing::warn!(%hotkey, error = %e, "cannot register the hotkey");
+    if let Some(p) = &problem {
+        tracing::warn!(%hotkey, code = p.code, "cannot register the hotkey");
     }
-    *state.hotkey_error.write() = error;
+    *state.hotkey_error.write() = problem;
 }
 
 /// Starts watching the configuration file.
 pub fn watch(app: &AppHandle, state: &Arc<AppState>) {
     let handle = app.clone();
     let file = state.paths.config_file();
-    let watcher = scry_config::watch(&file, std::time::Duration::from_millis(300), move |event| {
-        let state = handle.state::<Arc<AppState>>().inner().clone();
-        match event {
-            scry_config::ReloadEvent::Loaded(loaded) => {
-                tracing::info!("configuration reloaded");
-                apply(&handle, &state, *loaded);
-            }
-            scry_config::ReloadEvent::Rejected(loaded) => {
-                tracing::warn!("configuration not applied: the file is not valid TOML");
-                *state.diagnostics.write() = loaded.diagnostics;
-                let _ = handle.emit("config-changed", &appearance::ui_state(&state));
-            }
-            scry_config::ReloadEvent::ReadFailed(e) => {
-                tracing::warn!(error = %e, "cannot read the configuration")
-            }
-        }
-    });
+    // The event's own parse result is not used: the reload reads the file under the reload lock,
+    // so it always sees the newest text.
+    let watcher = scry_config::watch(
+        &file,
+        std::time::Duration::from_millis(300),
+        move |_event| {
+            let state = handle.state::<Arc<AppState>>().inner().clone();
+            let _ = reload_from_disk(&handle, &state, Source::Watcher);
+        },
+    );
     match watcher {
         Ok(w) => *state.watcher.lock() = Some(w),
         Err(e) => tracing::warn!(error = %e, "live reload of the configuration is not available"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_revision_is_applied_once() {
+        assert!(should_apply(Source::Watcher, None, "a"));
+        assert!(should_apply(Source::Watcher, Some("a"), "b"));
+        assert!(!should_apply(Source::Watcher, Some("a"), "a"));
+        assert!(!should_apply(Source::Save, Some("a"), "a"));
+        // Asking explicitly reloads anyway (detected vaults, Vault tokens, …).
+        assert!(should_apply(Source::Command, Some("a"), "a"));
     }
 }

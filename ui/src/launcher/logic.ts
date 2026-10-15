@@ -22,6 +22,17 @@ export function keepSelection(previous: Ranked[], index: number, next: Ranked[])
   return Math.min(Math.max(index, 0), next.length - 1);
 }
 
+/** Pause before a confirmation question accepts Enter (protects against a double press). */
+export const CONFIRM_DELAY_MS = 300;
+
+/**
+ * Whether Enter may answer a confirmation question now: no action is running, Enter was released
+ * if it was down when the question appeared, and the question has been visible for a moment.
+ */
+export function canConfirm(c: { armedAt: number; needsRelease: boolean }, now: number, executing: boolean): boolean {
+  return !executing && !c.needsRelease && now - c.armedAt >= CONFIRM_DELAY_MS;
+}
+
 /** The keys of a keyboard event that matter here. */
 export interface KeyInput {
   key: string;
@@ -42,6 +53,7 @@ export type Command =
   | { type: 'refresh' }
   | { type: 'forget' }
   | { type: 'shortcut'; actionId: string }
+  | { type: 'details' }
   | { type: 'none' };
 
 /** Context that changes what keys mean. */
@@ -109,6 +121,7 @@ export function keyToCommand(e: KeyInput, ctx: KeyContext): Command {
     if (e.key === 'p' || e.key === 'k') return { type: 'move', by: -1 };
     if (e.key === ',') return { type: 'settings' };
     if (e.key === 'r') return { type: 'refresh' };
+    if (e.key === 'i') return { type: 'details' };
   }
   if (e.altKey && !e.ctrlKey && /^[1-9]$/.test(e.key)) {
     return { type: 'run-nth', index: Number(e.key) - 1 };

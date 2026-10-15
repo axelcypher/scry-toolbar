@@ -94,6 +94,8 @@ export interface ActionOutcome {
   close: boolean;
   refresh: boolean;
   set_query?: string;
+  /** A standard message the interface words itself (`copied`). */
+  code?: string;
 }
 
 /** Why an action did not run (flat object, see `ExecError` in scry-core). */
@@ -113,7 +115,10 @@ export interface ExecError {
   token?: string;
   provider?: string;
   kind?: string;
+  /** Platform errors: `not-found`, `clipboard-busy`, `timeout`, `unavailable`, `failed`. */
   code?: string;
+  target?: string;
+  detail?: string;
 }
 
 export interface Diagnostic {
@@ -136,8 +141,15 @@ export interface UiState {
   status_line: boolean;
   preview: boolean;
   hotkey: string;
-  hotkey_error: string | null;
+  hotkey_error: HotkeyProblem | null;
   diagnostics: Diagnostic[];
+}
+
+/** Why the launcher hotkey is not registered. */
+export interface HotkeyProblem {
+  code: 'in-use' | 'invalid' | 'unavailable' | 'failed';
+  hotkey: string;
+  detail: string | null;
 }
 
 export interface ProviderInfo {
@@ -149,6 +161,8 @@ export interface ProviderInfo {
   mode: 'full' | 'read-only';
   weight: number;
   icon: Icon | null;
+  /** Actions are recorded in the audit log. */
+  audit: boolean;
 }
 
 export interface ProviderSummary {

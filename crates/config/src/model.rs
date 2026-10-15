@@ -173,8 +173,8 @@ pub struct Appearance {
     /// Scale of all text (0.8–1.5).
     #[schemars(range(min = 0.8, max = 1.5))]
     pub font_scale: f32,
-    /// Animate showing, hiding and result changes. Windows' "animation effects" setting is
-    /// respected as well.
+    /// Short transitions inside the windows (selection, action panel, spinner). Windows'
+    /// "animation effects" setting is respected as well.
     pub animations: bool,
     /// Show a line with the homelab health summary under the search box.
     pub status_line: bool,

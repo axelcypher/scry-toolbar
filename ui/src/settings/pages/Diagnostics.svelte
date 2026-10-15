@@ -5,11 +5,31 @@
   import { tx } from '../texts';
 
   let { diagnostics }: { diagnostics: Diagnostic[] } = $props();
+
+  let message = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
+
+  async function reload(): Promise<void> {
+    try {
+      const outcome = await settingsApi.reload();
+      message = { text: outcome.message ?? tx('reload'), tone: 'ok' };
+    } catch (e) {
+      message = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+    }
+  }
+
+  async function openConfig(): Promise<void> {
+    try {
+      await settingsApi.open('config');
+    } catch (e) {
+      message = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
+    }
+  }
 </script>
 
 <div class="row">
-  <button class="ghost" onclick={() => settingsApi.open('config')}>{tx('open.config')}</button>
-  <button class="ghost" onclick={() => settingsApi.reload()}>{tx('reload')}</button>
+  <button class="ghost" onclick={openConfig}>{tx('open.config')}</button>
+  <button class="ghost" onclick={reload}>{tx('reload')}</button>
+  {#if message}<span class={message.tone} role="status">{message.text}</span>{/if}
 </div>
 
 {#if diagnostics.length === 0}

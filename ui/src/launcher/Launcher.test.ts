@@ -119,7 +119,15 @@ describe('Launcher', () => {
     await emit('search-update', update(1, [row('px:1', 'web', 'dangerous')]));
     await screen.findAllByRole('option');
     await fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
-    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Stop “web”?');
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Stop "web"?');
+    // Enter still down: neither a repeat nor a second press confirms yet.
+    await fireEvent.keyDown(window, { key: 'Enter', repeat: true });
+    await fireEvent.keyUp(window, { key: 'Enter' });
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    await fireEvent.keyUp(window, { key: 'Enter' });
+    expect(cmds('execute').length).toBe(1);
+    // After a moment, a fresh press confirms.
+    await new Promise((r) => setTimeout(r, 320));
     await fireEvent.keyDown(window, { key: 'Enter' });
     await waitFor(() => expect(cmds('execute').length).toBe(2));
     expect(cmds('execute')[1]!.args).toMatchObject({ actionId: 'vm.stop', confirmation: 'tok-1' });
@@ -171,5 +179,67 @@ describe('Launcher', () => {
       }),
     );
     expect(await screen.findByTitle('token rejected')).toHaveTextContent('Proxmox: error');
+  });
+});
+
+describe('Launcher details and wording', () => {
+  it('shows why sources failed with Ctrl+I', async () => {
+    await setup();
+    await emit(
+      'search-update',
+      update(1, [row('px:1', 'web')], {
+        providers: [{ id: 'px', name: 'Proxmox', state: 'failed', ms: 3, error: { kind: 'unauthorized', message: 'token rejected' } }],
+      }),
+    );
+    await screen.findAllByRole('option');
+    expect(screen.queryByRole('region', { name: 'Sources with problems' })).toBeNull();
+    await fireEvent.keyDown(window, { key: 'i', ctrlKey: true });
+    expect(await screen.findByRole('region', { name: 'Sources with problems' })).toHaveTextContent('Proxmox: token rejected');
+  });
+
+  it('announces the number of results', async () => {
+    await setup();
+    await emit('search-update', update(1, [row('px:1', 'web-01'), row('px:2', 'web-02')]));
+    await waitFor(() => expect(screen.getByText('2 results')).toBeTruthy());
+    expect(screen.getByText('2 results')).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('words the standard copy message and hotkey problems', async () => {
+    executeImpl = () => ({ close: false, refresh: false, message: 'Copied', code: 'copied' });
+    ui.hotkey_error = { code: 'in-use', hotkey: 'Alt+Space', detail: null };
+    try {
+      await setup();
+      expect(await screen.findByText('Hotkey Alt+Space is used by another program')).toBeTruthy();
+      await emit('search-update', update(1, [row('px:1', 'web')]));
+      await screen.findAllByRole('option');
+      await fireEvent.keyDown(window, { key: 'Enter' });
+      expect(await screen.findByText('Copied')).toBeTruthy();
+    } finally {
+      ui.hotkey_error = null;
+    }
+  });
+
+  it('labels the settings button in the user language', async () => {
+    await setup();
+    expect(await screen.findByRole('button', { name: 'Settings' })).toBeTruthy();
+  });
+});
+
+describe('Launcher platform errors', () => {
+  it('words them by code', async () => {
+    executeImpl = () => {
+      throw { error: 'platform', message: 'not found (C:/x.exe)', code: 'not-found', target: 'C:/x.exe' };
+    };
+    await setup();
+    await emit('search-update', update(1, [row('px:1', 'web')]));
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    expect(await screen.findByText('Not found: C:/x.exe')).toBeTruthy();
+    executeImpl = () => {
+      throw { error: 'platform', message: 'Windows refused: Zugriff verweigert', code: 'failed', target: 'C:/y.exe', detail: 'Zugriff verweigert' };
+    };
+    await fireEvent.keyUp(window, { key: 'Enter' });
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    expect(await screen.findByText('Windows could not run the action: Zugriff verweigert (C:/y.exe)')).toBeTruthy();
   });
 });

@@ -1,3 +1,34 @@
+//! Tauri build step. Every command of the app is listed, so Tauri generates one permission per
+//! command (`allow-<command>`); the capabilities grant each window only the commands it needs.
+
+const COMMANDS: &[&str] = &[
+    "ui_state_get",
+    "search",
+    "execute",
+    "forget",
+    "launcher_hide",
+    "launcher_resize",
+    "settings_open",
+    "providers",
+    "settings_load",
+    "settings_save",
+    "settings_dirty",
+    "settings_close",
+    "secrets_list",
+    "secrets_set",
+    "secrets_delete",
+    "vault_health",
+    "certificate_inspect",
+    "audit_entries",
+    "history_clear",
+    "config_reload",
+    "open_location",
+];
+
 fn main() {
-    tauri_build::build();
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    if let Err(e) = tauri_build::try_build(attributes) {
+        panic!("tauri build step failed: {e:#}");
+    }
 }

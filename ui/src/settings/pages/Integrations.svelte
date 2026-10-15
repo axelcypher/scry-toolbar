@@ -16,6 +16,7 @@
   ];
 
   let open = $state<string | null>(null);
+  // Results belong to an address: a changed or removed entry never shows another host's certificate.
   let certs = $state<Record<string, CertificateInfo | string>>({});
 
   function entries(type: string): Record<string, unknown>[] {
@@ -38,18 +39,18 @@
     open = null;
   }
 
-  async function fetchCert(type: string, i: number): Promise<void> {
-    const url = String(entries(type)[i]?.url ?? '');
-    const key = `${type}:${i}`;
+  async function fetchCert(url: string): Promise<void> {
     try {
-      certs = { ...certs, [key]: await settingsApi.inspectCertificate(url) };
+      certs = { ...certs, [url]: await settingsApi.inspectCertificate(url) };
     } catch (e) {
-      certs = { ...certs, [key]: String(e) };
+      certs = { ...certs, [url]: tx('action.failed', { error: String(e) }) };
     }
   }
 
-  function pin(type: string, i: number, fingerprint: string): void {
+  /** Pins the fingerprint fetched for `url` on the entry that still has that address. */
+  function pin(type: string, i: number, url: string, fingerprint: string): void {
     const list = [...entries(type)];
+    if (String(list[i]?.url ?? '') !== url) return;
     const entry = { ...list[i] };
     entry.tls = { ...((entry.tls as Record<string, unknown>) ?? {}), fingerprint_sha256: fingerprint };
     list[i] = entry;
@@ -69,7 +70,8 @@
     <ul class="cards">
       {#each entries(t.key) as entry, i (i)}
         {@const key = `${t.key}:${i}`}
-        {@const cert = certs[key]}
+        {@const url = String(entry.url ?? '')}
+        {@const cert = certs[url]}
         <li class="card">
           <div class="card-head">
             <button class="expander" onclick={() => (open = open === key ? null : key)} aria-expanded={open === key}>
@@ -91,16 +93,16 @@
                   setEntries(t.key, list);
                 }}
               />
-              {#if String(entry.url ?? '').startsWith('https://')}
+              {#if url.startsWith('https://')}
                 <div class="cert">
-                  <button class="ghost" onclick={() => fetchCert(t.key, i)}><ShieldCheck size={14} /> {tx('cert.fetch')}</button>
+                  <button class="ghost" onclick={() => fetchCert(url)}><ShieldCheck size={14} /> {tx('cert.fetch')}</button>
                   {#if typeof cert === 'string'}
                     <span class="error">{cert}</span>
                   {:else if cert}
                     <code>{cert.fingerprint_sha256}</code>
                     {#if cert.untrusted_reason}
                       <span class="warning">{tx('cert.untrusted', { reason: cert.untrusted_reason })}</span>
-                      <button onclick={() => pin(t.key, i, cert.fingerprint_sha256)}>{tx('cert.pin')}</button>
+                      <button onclick={() => pin(t.key, i, url, cert.fingerprint_sha256)}>{tx('cert.pin')}</button>
                     {:else}
                       <span class="ok">{tx('cert.trusted')}</span>
                     {/if}
