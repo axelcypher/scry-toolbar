@@ -36,6 +36,97 @@
       },
       "type": "object"
     },
+    "Ai": {
+      "additionalProperties": false,
+      "description": "Questions to Claude Code and Codex from the launcher (keywords `ai`, `cc`, `cx`). Scry starts\nthe official programs with the user's own login and never reads their credentials.",
+      "properties": {
+        "claude": {
+          "$ref": "#/$defs/AiTool",
+          "default": {
+            "enabled": true
+          },
+          "description": "Claude Code."
+        },
+        "codex": {
+          "$ref": "#/$defs/AiTool",
+          "default": {
+            "enabled": true
+          },
+          "description": "Codex."
+        },
+        "default_tool": {
+          "$ref": "#/$defs/AiToolKind",
+          "default": "claude",
+          "description": "The program the keyword `ai` asks."
+        },
+        "enabled": {
+          "default": true,
+          "description": "Offer the AI tools in the launcher.",
+          "type": "boolean"
+        },
+        "keep_sessions": {
+          "default": true,
+          "description": "Let the programs keep their sessions, so follow-up questions continue them and \"open in\nterminal\" can resume them. Off, follow-ups send the earlier exchange again.",
+          "type": "boolean"
+        },
+        "timeout": {
+          "$ref": "#/$defs/Duration",
+          "default": "5m",
+          "description": "Time an answer may take before it is cancelled (10s–60m)."
+        },
+        "working_dir": {
+          "description": "Folder the programs run in; unset: an empty folder in Scry's data folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-path": "folder"
+        }
+      },
+      "type": "object"
+    },
+    "AiTool": {
+      "additionalProperties": false,
+      "description": "Settings of one AI command line program.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Offer this program in the launcher.",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "Model passed to the program (`--model`/`-m`); unset uses the program's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Path of the program (`claude.exe`, `codex.exe`); found on PATH when unset. Scripts\n(`.cmd`, `.bat`, `.ps1`) are never started.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-path": "program"
+        }
+      },
+      "type": "object"
+    },
+    "AiToolKind": {
+      "description": "One of the supported command line programs.",
+      "oneOf": [
+        {
+          "const": "claude",
+          "description": "Claude Code (`claude`).",
+          "type": "string"
+        },
+        {
+          "const": "codex",
+          "description": "Codex CLI (`codex`).",
+          "type": "string"
+        }
+      ]
+    },
     "Appearance": {
       "additionalProperties": false,
       "description": "Look of the launcher.",
@@ -1438,6 +1529,22 @@
         "audit_retention": "90d",
         "confirm": "dangerous"
       }
+    },
+    "ai": {
+      "$ref": "#/$defs/Ai",
+      "default": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true
+        },
+        "default_tool": "claude",
+        "enabled": true,
+        "keep_sessions": true,
+        "timeout": "5m"
+      },
+      "description": "Claude Code and Codex through their command line programs."
     },
     "appearance": {
       "$ref": "#/$defs/Appearance",

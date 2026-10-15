@@ -22,6 +22,8 @@ pub mod hotkey;
 #[cfg(windows)]
 pub mod icons;
 #[cfg(windows)]
+pub mod job;
+#[cfg(windows)]
 pub mod monitor;
 #[cfg(windows)]
 pub mod platform;

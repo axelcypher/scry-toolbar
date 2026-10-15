@@ -1,0 +1,496 @@
+//! Reading the JSON lines of the programs.
+//!
+//! Both programs print one JSON object per line. The parsers take what they know and ignore the
+//! rest: unknown event types, fields of other types, lines that are not JSON. Nothing in the
+//! output is executed or interpreted beyond these fields.
+//!
+//! **Claude Code** (`--output-format stream-json --verbose --include-partial-messages`):
+//! `system`/`init` (with `session_id`), `stream_event` with `content_block_delta`/`text_delta`
+//! (the text as it is written), `assistant` (a complete message; used only when its text was
+//! not streamed), `rate_limit_event` and finally `result` (`subtype`, `is_error`, `result`,
+//! `session_id`). Messages of subagents (`parent_tool_use_id` set) are skipped.
+//!
+//! **Codex** (`exec --json`): `thread.started` (`thread_id`), `item.completed` with items of
+//! type `agent_message` (a whole message, there are no deltas) or `error` (a warning, e.g.
+//! about the configuration; not a failure), `turn.completed`, `turn.failed` and `error`.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+/// What a line said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed {
+    /// The session (Claude) or thread (Codex) id.
+    Session(String),
+    /// More answer text.
+    Delta(String),
+    /// Something the user should know, the answer continues.
+    Warning {
+        code: Option<&'static str>,
+        text: String,
+    },
+    /// An error the program reported; it fails the question if no answer follows.
+    Error(String),
+    /// The answer is complete; `text` is the program's own copy of it, if it has one.
+    Done { text: Option<String> },
+    /// The program reported a failed answer.
+    Failed { kind: Failure, message: String },
+}
+
+/// Category of a failure the program reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    NotLoggedIn,
+    RateLimited,
+    Other,
+}
+
+/// Classifies an error text of either program.
+pub fn classify(text: &str) -> Failure {
+    let t = text.to_lowercase();
+    const LOGIN: &[&str] = &[
+        "not logged in",
+        "please run /login",
+        "/login",
+        "codex login",
+        "invalid api key",
+        "authentication_error",
+        "authentication failed",
+        "oauth token has expired",
+        "token has expired",
+        "refresh token",
+        "401 unauthorized",
+        "unauthorized",
+        "not authenticated",
+        "sign in again",
+    ];
+    const LIMIT: &[&str] = &[
+        "usage limit",
+        "rate limit",
+        "rate_limit",
+        "hit your limit",
+        "limit reached",
+        "too many requests",
+        "429",
+        "quota",
+    ];
+    if LOGIN.iter().any(|p| t.contains(p)) {
+        Failure::NotLoggedIn
+    } else if LIMIT.iter().any(|p| t.contains(p)) {
+        Failure::RateLimited
+    } else {
+        Failure::Other
+    }
+}
+
+/// A parser for one program's output.
+pub trait StreamParser: Send {
+    /// Reads one line (without the line break).
+    fn line(&mut self, line: &str) -> Vec<Parsed>;
+}
+
+fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
+/// The parser for Claude Code.
+#[derive(Debug, Default)]
+pub struct ClaudeParser {
+    /// Messages whose text arrived as deltas (their `assistant` copy is not used again).
+    streamed: HashSet<String>,
+    message: Option<String>,
+    /// The text block the last delta belonged to (message, index).
+    block: Option<(Option<String>, i64)>,
+    wrote: bool,
+    rejected: bool,
+}
+
+impl ClaudeParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Text of a new block is separated from the text before it by an empty line.
+    fn text(&mut self, block: (Option<String>, i64), text: &str) -> Option<Parsed> {
+        if text.is_empty() {
+            return None;
+        }
+        let mut out = String::new();
+        if self.wrote && self.block.as_ref() != Some(&block) {
+            out.push_str("\n\n");
+        }
+        out.push_str(text);
+        self.block = Some(block);
+        self.wrote = true;
+        Some(Parsed::Delta(out))
+    }
+
+    fn stream_event(&mut self, event: &Value) -> Vec<Parsed> {
+        match str_at(event, "type") {
+            Some("message_start") => {
+                self.message = event
+                    .get("message")
+                    .and_then(|m| str_at(m, "id"))
+                    .map(str::to_owned);
+                Vec::new()
+            }
+            Some("content_block_delta") => {
+                let delta = event.get("delta");
+                if delta.and_then(|d| str_at(d, "type")) != Some("text_delta") {
+                    return Vec::new();
+                }
+                let Some(text) = delta.and_then(|d| str_at(d, "text")) else {
+                    return Vec::new();
+                };
+                if let Some(id) = &self.message {
+                    self.streamed.insert(id.clone());
+                }
+                let index = event.get("index").and_then(Value::as_i64).unwrap_or(0);
+                self.text((self.message.clone(), index), text)
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn assistant(&mut self, v: &Value) -> Vec<Parsed> {
+        let Some(message) = v.get("message") else {
+            return Vec::new();
+        };
+        let id = str_at(message, "id").map(str::to_owned);
+        if id.as_ref().is_some_and(|id| self.streamed.contains(id)) {
+            return Vec::new();
+        }
+        let Some(content) = message.get("content").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (index, block) in content.iter().enumerate() {
+            if str_at(block, "type") == Some("text")
+                && let Some(text) = str_at(block, "text")
+            {
+                let index = i64::try_from(index).unwrap_or(i64::MAX);
+                out.extend(self.text((id.clone(), index), text));
+            }
+        }
+        out
+    }
+
+    fn result(&mut self, v: &Value) -> Vec<Parsed> {
+        let mut out = Vec::new();
+        if let Some(id) = str_at(v, "session_id") {
+            out.push(Parsed::Session(id.to_owned()));
+        }
+        let subtype = str_at(v, "subtype").unwrap_or("success");
+        let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+        let text = str_at(v, "result").map(str::to_owned);
+        if !is_error && subtype == "success" {
+            out.push(Parsed::Done { text });
+            return out;
+        }
+        let mut message = text.unwrap_or_default();
+        if let Some(errors) = v.get("errors").and_then(Value::as_array) {
+            for e in errors.iter().filter_map(Value::as_str) {
+                if !message.is_empty() {
+                    message.push_str("; ");
+                }
+                message.push_str(e);
+            }
+        }
+        if message.trim().is_empty() {
+            message = subtype.replace('_', " ");
+        }
+        let status = v.get("api_error_status").and_then(Value::as_i64);
+        let kind = match (status, classify(&message)) {
+            (Some(401 | 403), _) => Failure::NotLoggedIn,
+            (Some(429), _) => Failure::RateLimited,
+            (_, Failure::Other) if self.rejected => Failure::RateLimited,
+            (_, kind) => kind,
+        };
+        out.push(Parsed::Failed { kind, message });
+        out
+    }
+}
+
+impl StreamParser for ClaudeParser {
+    fn line(&mut self, line: &str) -> Vec<Parsed> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return Vec::new();
+        };
+        // Output of subagents is not part of the answer.
+        if v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+            return Vec::new();
+        }
+        match str_at(&v, "type") {
+            Some("system") if str_at(&v, "subtype") == Some("init") => str_at(&v, "session_id")
+                .map(|s| Parsed::Session(s.to_owned()))
+                .into_iter()
+                .collect(),
+            Some("stream_event") => v
+                .get("event")
+                .map(|e| self.stream_event(e))
+                .unwrap_or_default(),
+            Some("assistant") => self.assistant(&v),
+            Some("rate_limit_event") => {
+                let status = v.get("rate_limit_info").and_then(|i| str_at(i, "status"));
+                match status {
+                    Some("rejected") => {
+                        self.rejected = true;
+                        Vec::new()
+                    }
+                    Some("allowed_warning") => vec![Parsed::Warning {
+                        code: Some("rate-limit-near"),
+                        text: "the usage limit is nearly reached".to_owned(),
+                    }],
+                    _ => Vec::new(),
+                }
+            }
+            Some("result") => self.result(&v),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The parser for Codex.
+#[derive(Debug, Default)]
+pub struct CodexParser {
+    wrote: bool,
+}
+
+impl CodexParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl StreamParser for CodexParser {
+    fn line(&mut self, line: &str) -> Vec<Parsed> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return Vec::new();
+        };
+        match str_at(&v, "type") {
+            Some("thread.started") => str_at(&v, "thread_id")
+                .map(|s| Parsed::Session(s.to_owned()))
+                .into_iter()
+                .collect(),
+            Some("item.completed") => {
+                let Some(item) = v.get("item") else {
+                    return Vec::new();
+                };
+                match str_at(item, "type") {
+                    Some("agent_message") => {
+                        let Some(text) = str_at(item, "text").filter(|t| !t.is_empty()) else {
+                            return Vec::new();
+                        };
+                        let mut out = String::new();
+                        if self.wrote {
+                            out.push_str("\n\n");
+                        }
+                        out.push_str(text);
+                        self.wrote = true;
+                        vec![Parsed::Delta(out)]
+                    }
+                    // Warnings such as an unrecognised setting in config.toml.
+                    Some("error") => str_at(item, "message")
+                        .map(|m| Parsed::Warning {
+                            code: None,
+                            text: m.to_owned(),
+                        })
+                        .into_iter()
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            }
+            Some("turn.completed") => vec![Parsed::Done { text: None }],
+            Some("turn.failed") => {
+                let message = v
+                    .get("error")
+                    .and_then(|e| str_at(e, "message"))
+                    .unwrap_or("the turn failed")
+                    .to_owned();
+                vec![Parsed::Failed {
+                    kind: classify(&message),
+                    message,
+                }]
+            }
+            Some("error") => str_at(&v, "message")
+                .map(|m| Parsed::Error(m.to_owned()))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(p: &mut dyn StreamParser, lines: &[&str]) -> Vec<Parsed> {
+        lines.iter().flat_map(|l| p.line(l)).collect()
+    }
+
+    #[test]
+    fn classification() {
+        assert_eq!(
+            classify("Not logged in · Please run /login"),
+            Failure::NotLoggedIn
+        );
+        assert_eq!(
+            classify("Invalid API key · Please run /login"),
+            Failure::NotLoggedIn
+        );
+        assert_eq!(
+            classify("You've hit your limit · resets 3pm"),
+            Failure::RateLimited
+        );
+        assert_eq!(
+            classify("unexpected status 429 Too Many Requests"),
+            Failure::RateLimited
+        );
+        assert_eq!(classify("model overloaded"), Failure::Other);
+    }
+
+    #[test]
+    fn claude_assistant_messages_count_only_when_not_streamed() {
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Hi"},{"type":"tool_use","name":"WebSearch"},{"type":"text","text":"there"}]}}"#,
+                r#"{"type":"assistant","message":{"id":"m2","content":"not a list"}}"#,
+                r#"{"type":"assistant"}"#,
+            ],
+        );
+        assert_eq!(
+            out,
+            [
+                Parsed::Delta("Hi".into()),
+                Parsed::Delta("\n\nthere".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_subagents_and_other_deltas_are_skipped() {
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"stream_event","parent_tool_use_id":"t1","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"sub"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}}"#,
+            ],
+        );
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn claude_errors_are_classified() {
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","session_id":"s1"}"#,
+            ],
+        );
+        assert_eq!(out[0], Parsed::Session("s1".into()));
+        assert!(matches!(
+            &out[1],
+            Parsed::Failed {
+                kind: Failure::NotLoggedIn,
+                ..
+            }
+        ));
+
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#,
+                r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["request failed"]}"#,
+            ],
+        );
+        assert_eq!(
+            out,
+            [Parsed::Failed {
+                kind: Failure::RateLimited,
+                message: "request failed".into()
+            }]
+        );
+
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"result","subtype":"error_max_turns","is_error":true,"api_error_status":null}"#,
+            ],
+        );
+        assert_eq!(
+            out,
+            [Parsed::Failed {
+                kind: Failure::Other,
+                message: "error max turns".into()
+            }]
+        );
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error","api_error_status":429}"#,
+            ],
+        );
+        assert!(matches!(
+            &out[0],
+            Parsed::Failed {
+                kind: Failure::RateLimited,
+                ..
+            }
+        ));
+        let mut p = ClaudeParser::new();
+        let out = feed(
+            &mut p,
+            &[r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning"}}"#],
+        );
+        assert!(matches!(
+            &out[0],
+            Parsed::Warning {
+                code: Some("rate-limit-near"),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn codex_events() {
+        let mut p = CodexParser::new();
+        let out = feed(
+            &mut p,
+            &[
+                r#"{"type":"turn.failed","error":{"message":"You've hit your usage limit."}}"#,
+                r#"{"type":"turn.failed"}"#,
+                r#"{"type":"error","message":"stream disconnected"}"#,
+                r#"{"type":"item.completed","item":{"type":"command_execution","command":"ls"}}"#,
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":""}}"#,
+                r#"{"type":"item.completed"}"#,
+            ],
+        );
+        assert_eq!(
+            out,
+            [
+                Parsed::Failed {
+                    kind: Failure::RateLimited,
+                    message: "You've hit your usage limit.".into()
+                },
+                Parsed::Failed {
+                    kind: Failure::Other,
+                    message: "the turn failed".into()
+                },
+                Parsed::Error("stream disconnected".into()),
+            ]
+        );
+    }
+}

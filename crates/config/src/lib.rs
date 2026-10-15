@@ -7,6 +7,7 @@
 //! assert_eq!(loaded.config.general.hotkey.to_string(), "Ctrl+Space");
 //! ```
 
+pub mod ai;
 pub mod duration;
 pub mod edit;
 pub mod hotkey;
@@ -19,6 +20,7 @@ pub mod types;
 pub mod validate;
 pub mod watch;
 
+pub use ai::{Ai, AiTool, AiToolKind, check_model};
 pub use duration::Dur;
 pub use edit::{EditError, EditOp, PathSegment};
 pub use hotkey::{Hotkey, Key, Modifiers};

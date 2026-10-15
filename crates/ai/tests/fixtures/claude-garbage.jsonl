@@ -1,0 +1,11 @@
+Warning: something printed a plain line
+{"type":"system","subtype":"init","session_id":"55555555-6666-4777-8888-999999999999"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial
+{"type":"brand_new_event","payload":{"x":1}}
+[1,2,3]
+"just a string"
+{"type":"stream_event"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_g"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Still "}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"fine."}}}
+{"type":"result","subtype":"success","is_error":false,"result":"Still fine.","session_id":"55555555-6666-4777-8888-999999999999"}

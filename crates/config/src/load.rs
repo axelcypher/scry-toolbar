@@ -369,6 +369,7 @@ pub fn load_str(text: &str) -> Loaded {
             "files" => config.files = ctx.load_tolerant(&["files"], value),
             "apps" => config.apps = ctx.load_tolerant(&["apps"], value),
             "obsidian" => config.obsidian = ctx.load_tolerant(&["obsidian"], value),
+            "ai" => config.ai = ctx.load_tolerant(&["ai"], value),
             "providers" => config.providers = ctx.load_providers(value),
             "integrations" => match value.as_table() {
                 Some(t) => config.integrations = Integrations::load(t, &mut ctx),
@@ -405,6 +406,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "files",
     "apps",
     "obsidian",
+    "ai",
     "providers",
     "integrations",
 ];

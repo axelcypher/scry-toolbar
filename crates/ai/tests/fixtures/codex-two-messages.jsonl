@@ -1,0 +1,8 @@
+{"type":"thread.started","thread_id":"cccccccc-dddd-4eee-8fff-000000000000"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"Get-ChildItem","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"thinking about it"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"First part."}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"Get-ChildItem","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Second part with `code`."}}
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":20}}

@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::ai::Ai;
 use crate::duration::Dur;
 use crate::hotkey::Hotkey;
 use crate::integrations::Integrations;
@@ -47,6 +48,9 @@ pub struct Config {
     /// Obsidian notes.
     #[serde(default)]
     pub obsidian: Obsidian,
+    /// Claude Code and Codex through their command line programs.
+    #[serde(default)]
+    pub ai: Ai,
     /// Per-provider overrides, keyed by provider id (e.g. `files`, `apps`, `calc`).
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub providers: IndexMap<String, ProviderSettings>,
@@ -72,6 +76,7 @@ impl Default for Config {
             files: Files::default(),
             apps: Apps::default(),
             obsidian: Obsidian::default(),
+            ai: Ai::default(),
             providers: IndexMap::new(),
             integrations: Integrations::default(),
         }

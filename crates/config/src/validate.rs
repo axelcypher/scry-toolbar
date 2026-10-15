@@ -28,6 +28,7 @@ pub(crate) fn validate(config: &mut Config, ctx: &mut LoadContext<'_>, integrati
     actions(config, ctx);
     vault(config, ctx);
     local(config, ctx);
+    ai(config, ctx);
     providers(config, ctx);
     if integrations {
         config.integrations.validate(ctx);
@@ -356,6 +357,100 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
                     ),
                 )
                 .arg("path", vault.path.display()),
+            );
+        }
+    }
+}
+
+/// The AI tools: time limit, working folder, program paths and model names. Only the form of the
+/// paths is checked (loading runs at start-up and must not wait for the disk); finding the
+/// programs is the job of `scry-ai`.
+fn ai(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    let a = &mut config.ai;
+    clamp_dur(
+        ctx,
+        &["ai", "timeout"],
+        &mut a.timeout,
+        Dur::secs(10),
+        Dur::secs(3600),
+    );
+    if let Some(dir) = &a.working_dir
+        && !dir.is_absolute()
+    {
+        ctx.warn(
+            &["ai", "working_dir"],
+            Text::coded(
+                "ai-working-dir-relative",
+                format!(
+                    "{} is not a full path; the empty folder in Scry's data folder is used",
+                    dir.display()
+                ),
+            )
+            .arg("path", dir.display()),
+        );
+        a.working_dir = None;
+    }
+    for (key, tool) in [("claude", &mut a.claude), ("codex", &mut a.codex)] {
+        if let Some(path) = &tool.path {
+            let exe = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+            if !path.is_absolute() {
+                ctx.warn(
+                    &["ai", key, "path"],
+                    Text::coded(
+                        "ai-path-relative",
+                        format!(
+                            "{} is not a full path; the program is looked for on PATH",
+                            path.display()
+                        ),
+                    )
+                    .arg("path", path.display()),
+                );
+                tool.path = None;
+            } else if !exe {
+                ctx.warn(
+                    &["ai", key, "path"],
+                    Text::coded(
+                        "ai-path-not-exe",
+                        format!(
+                            "{} is not a program (.exe); Scry never starts scripts such as \
+                             .cmd or .ps1 files",
+                            path.display()
+                        ),
+                    )
+                    .arg("path", path.display()),
+                );
+            }
+        }
+        if let Some(model) = &tool.model
+            && let Err(msg) = crate::ai::check_model(model)
+        {
+            ctx.warn(
+                &["ai", key, "model"],
+                Text::coded(
+                    "ai-invalid-model",
+                    format!("{msg}; the program's own choice is used"),
+                )
+                .arg("model", model),
+            );
+            tool.model = None;
+        }
+    }
+    if a.enabled && !a.tool(a.default_tool).enabled {
+        let other = match a.effective_default() {
+            Some(crate::ai::AiToolKind::Claude) => "claude",
+            Some(crate::ai::AiToolKind::Codex) => "codex",
+            None => "",
+        };
+        if !other.is_empty() {
+            ctx.warn(
+                &["ai", "default_tool"],
+                Text::coded(
+                    "ai-default-disabled",
+                    format!("the default tool is switched off; \"ai\" asks {other}"),
+                )
+                .arg("tool", other),
             );
         }
     }
@@ -695,6 +790,73 @@ fn clamp_dur(ctx: &mut LoadContext<'_>, path: &[&str], v: &mut Dur, lo: Dur, hi:
 #[cfg(test)]
 mod tests {
     use crate::load::{Severity, load_str};
+
+    #[test]
+    fn ai_defaults_and_repairs() {
+        let l = load_str("");
+        let ai = &l.config.ai;
+        assert!(ai.enabled && ai.keep_sessions && ai.claude.enabled && ai.codex.enabled);
+        assert_eq!(ai.timeout.get().as_secs(), 300);
+        assert!(ai.claude.model.is_none() && ai.codex.path.is_none());
+
+        let l = load_str(
+            r#"[ai]
+timeout = "1s"
+working_dir = 'relative\dir'
+default_tool = "codex"
+[ai.claude]
+path = 'C:\Users\me\claude.cmd'
+model = "-h"
+[ai.codex]
+enabled = false
+path = "codex.exe"
+"#,
+        );
+        let codes: Vec<_> = l
+            .diagnostics
+            .iter()
+            .map(|d| (d.path.as_str(), d.code.unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                ("ai.timeout", "out-of-range"),
+                ("ai.working_dir", "ai-working-dir-relative"),
+                ("ai.claude.path", "ai-path-not-exe"),
+                ("ai.claude.model", "ai-invalid-model"),
+                ("ai.codex.path", "ai-path-relative"),
+                ("ai.default_tool", "ai-default-disabled"),
+            ],
+            "{:#?}",
+            l.diagnostics
+        );
+        assert!(
+            l.diagnostics
+                .iter()
+                .all(|d| d.severity == Severity::Warning)
+        );
+        let ai = &l.config.ai;
+        assert_eq!(ai.timeout.get().as_secs(), 10);
+        assert!(ai.working_dir.is_none() && ai.claude.model.is_none() && ai.codex.path.is_none());
+        // A script path is kept (for Codex, the program next to an npm shim is used); Scry
+        // refuses to start the script itself.
+        assert!(ai.claude.path.is_some());
+        assert_eq!(ai.effective_default(), Some(crate::AiToolKind::Claude));
+    }
+
+    #[test]
+    fn a_typo_in_ai_costs_only_its_key() {
+        let l =
+            load_str("[ai]\nkeep_session = false\ntimeout = \"2m\"\n[ai.codex]\nmodle = \"x\"\n");
+        assert_eq!(l.config.ai.timeout.get().as_secs(), 120);
+        let paths: Vec<_> = l.diagnostics.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["ai.keep_session", "ai.codex.modle"],
+            "{:#?}",
+            l.diagnostics
+        );
+    }
 
     #[test]
     fn local_sources_have_working_defaults() {

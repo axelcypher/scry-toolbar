@@ -1,0 +1,522 @@
+//! Running one question: start the program, read its output, end it.
+//!
+//! The program is started directly (no shell), with its arguments as a vector, stdin connected
+//! to nothing (Codex would otherwise wait for more input), stdout read line by line and stderr
+//! kept (only its end) for error messages. On Windows it runs without a console window and in a
+//! job object ([`scry_win::job::ProcessTree`]), so cancelling, a time-out or the end of the
+//! question ends every process it started.
+
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio_util::sync::CancellationToken;
+
+use crate::error::{AiError, ErrorCode};
+use crate::parse::{Failure, Parsed, StreamParser};
+
+/// Longest line read from a program; longer ones are skipped.
+pub const LINE_MAX: usize = 4 << 20;
+/// Most output read from a program for one question; the program is ended beyond.
+pub const OUTPUT_MAX: usize = 64 << 20;
+/// Longest answer kept (characters); the rest is dropped with a warning.
+pub const ANSWER_MAX: usize = 1 << 20;
+/// How much of the end of the error output is kept.
+pub const STDERR_MAX: usize = 16 << 10;
+/// No console window for the program (Scry has none to share).
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// How long a program may take to exit after its final event or the end of its output.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
+
+/// What to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRequest {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub timeout: Duration,
+}
+
+/// Progress of a running question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunEvent {
+    Session(String),
+    Delta(String),
+    Warning {
+        code: Option<&'static str>,
+        text: String,
+    },
+}
+
+/// A complete answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub text: String,
+    pub session: Option<String>,
+    pub exit_code: Option<i32>,
+    pub duration: Duration,
+}
+
+/// Starts the program and waits for its answer; `on_event` sees the progress. Cancelling
+/// `cancel` ends the program (and everything it started) and returns
+/// [`ErrorCode::Cancelled`].
+pub async fn run(
+    req: &RunRequest,
+    mut parser: Box<dyn StreamParser>,
+    cancel: &CancellationToken,
+    mut on_event: impl FnMut(RunEvent) + Send,
+) -> Result<Answer, AiError> {
+    let started = Instant::now();
+    let mut cmd = tokio::process::Command::new(&req.program);
+    cmd.args(&req.args)
+        .current_dir(&req.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        // Set by Claude Code in its own sessions; Scry is not one.
+        .env_remove("CLAUDECODE");
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| {
+        let code = if e.kind() == std::io::ErrorKind::NotFound {
+            ErrorCode::NotFound
+        } else {
+            ErrorCode::Spawn
+        };
+        AiError::new(code, format!("cannot start {}", req.program.display()))
+            .with_detail(e.to_string())
+    })?;
+    let tree = Tree::adopt(&child);
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        match stderr {
+            Some(s) => read_tail(s, STDERR_MAX).await,
+            None => String::new(),
+        }
+    });
+
+    let deadline = tokio::time::sleep(req.timeout);
+    tokio::pin!(deadline);
+    let mut state = State::default();
+    let mut ended: Option<AiError> = None;
+
+    if let Some(stdout) = stdout {
+        let mut reader = BufReader::with_capacity(64 << 10, stdout);
+        let mut buf = Vec::new();
+        loop {
+            let line = tokio::select! {
+                () = cancel.cancelled() => {
+                    ended = Some(AiError::new(ErrorCode::Cancelled, "cancelled"));
+                    break;
+                }
+                () = &mut deadline => {
+                    ended = Some(timeout_error(req.timeout));
+                    break;
+                }
+                line = read_line(&mut reader, &mut buf, LINE_MAX) => line,
+            };
+            match line {
+                Ok(Line::Eof) | Err(_) => break,
+                Ok(Line::TooLong(n)) => {
+                    state.read += n;
+                    if !state.warned_line {
+                        state.warned_line = true;
+                        on_event(RunEvent::Warning {
+                            code: Some("overlong-line"),
+                            text: "a line of output was too long and was skipped".to_owned(),
+                        });
+                    }
+                }
+                Ok(Line::Text(n)) => {
+                    state.read += n;
+                    let text = String::from_utf8_lossy(&buf);
+                    let text = text.trim_end_matches(['\r', '\n']);
+                    for parsed in parser.line(text) {
+                        state.apply(parsed, &mut on_event);
+                    }
+                    // The final event: the answer is complete, whatever else the program does
+                    // before it exits.
+                    if state.done.is_some() || state.failed.is_some() {
+                        break;
+                    }
+                }
+            }
+            if state.read > OUTPUT_MAX {
+                ended = Some(AiError::new(
+                    ErrorCode::BadOutput,
+                    "the program printed far more than an answer; it was ended",
+                ));
+                break;
+            }
+        }
+    }
+
+    // The output has ended (or the question): wait for the program to exit, within limits.
+    let status = if ended.is_some() {
+        None
+    } else {
+        tokio::select! {
+            () = cancel.cancelled() => {
+                ended = Some(AiError::new(ErrorCode::Cancelled, "cancelled"));
+                None
+            }
+            () = &mut deadline => {
+                ended = Some(timeout_error(req.timeout));
+                None
+            }
+            status = tokio::time::timeout(EXIT_GRACE, child.wait()) => status.ok().and_then(Result::ok),
+        }
+    };
+    let status = match status {
+        Some(s) => Some(s),
+        None => {
+            tree.kill();
+            let _ = child.start_kill();
+            tokio::time::timeout(Duration::from_secs(5), child.wait())
+                .await
+                .ok()
+                .and_then(Result::ok)
+        }
+    };
+    // Helpers the program left behind end with it.
+    tree.kill();
+    let stderr = tokio::time::timeout(Duration::from_secs(2), stderr_task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    let exit_code = status.and_then(|s| s.code());
+    let duration = started.elapsed();
+
+    if let Some(e) = ended {
+        return Err(e);
+    }
+    if let Some((kind, message)) = state.failed {
+        return Err(failure(kind, &message));
+    }
+    if let Some(done) = state.done {
+        let mut text = state.text;
+        if text.trim().is_empty()
+            && let Some(own) = done
+        {
+            on_event(RunEvent::Delta(own.clone()));
+            text = own;
+        }
+        return Ok(Answer {
+            text,
+            session: state.session,
+            exit_code,
+            duration,
+        });
+    }
+    let said = [state.last_error.as_deref(), Some(stderr.trim())]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if exit_code != Some(0) {
+        let kind = crate::parse::classify(&said);
+        if kind != Failure::Other {
+            return Err(failure(kind, &said));
+        }
+        return Err(AiError::new(
+            ErrorCode::ExitCode,
+            match exit_code {
+                Some(c) => format!("the program ended with exit code {c}"),
+                None => "the program was ended".to_owned(),
+            },
+        )
+        .with_detail(last_lines(&said, 6))
+        .with_exit_code(exit_code));
+    }
+    if !state.text.trim().is_empty() {
+        // Ended normally after an answer, without the final event.
+        return Ok(Answer {
+            text: state.text,
+            session: state.session,
+            exit_code,
+            duration,
+        });
+    }
+    Err(AiError::new(
+        ErrorCode::BadOutput,
+        "the program ended without an answer; is it Claude Code or Codex?",
+    )
+    .with_detail(last_lines(&said, 6)))
+}
+
+fn timeout_error(limit: Duration) -> AiError {
+    AiError::new(
+        ErrorCode::Timeout,
+        format!(
+            "no answer within {}s; the program was ended",
+            limit.as_secs()
+        ),
+    )
+}
+
+fn failure(kind: Failure, message: &str) -> AiError {
+    let (code, text) = match kind {
+        Failure::NotLoggedIn => (ErrorCode::NotLoggedIn, "the program is not signed in"),
+        Failure::RateLimited => (ErrorCode::RateLimited, "the usage limit is reached"),
+        Failure::Other => (ErrorCode::Failed, "the program reported an error"),
+    };
+    AiError::new(code, text).with_detail(message)
+}
+
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// What the parser reported so far.
+#[derive(Default)]
+struct State {
+    text: String,
+    chars: usize,
+    truncated: bool,
+    session: Option<String>,
+    done: Option<Option<String>>,
+    failed: Option<(Failure, String)>,
+    last_error: Option<String>,
+    read: usize,
+    warned_line: bool,
+}
+
+impl State {
+    fn apply(&mut self, parsed: Parsed, on_event: &mut impl FnMut(RunEvent)) {
+        match parsed {
+            Parsed::Session(id) => {
+                if crate::args::is_session_id(&id) && self.session.as_deref() != Some(&id) {
+                    self.session = Some(id.clone());
+                    on_event(RunEvent::Session(id));
+                }
+            }
+            Parsed::Delta(text) => {
+                if self.truncated {
+                    return;
+                }
+                let n = text.chars().count();
+                if self.chars + n > ANSWER_MAX {
+                    let keep: String = text.chars().take(ANSWER_MAX - self.chars).collect();
+                    self.chars = ANSWER_MAX;
+                    self.text.push_str(&keep);
+                    self.truncated = true;
+                    if !keep.is_empty() {
+                        on_event(RunEvent::Delta(keep));
+                    }
+                    on_event(RunEvent::Warning {
+                        code: Some("truncated"),
+                        text: "the answer is very long; the rest was left out".to_owned(),
+                    });
+                    return;
+                }
+                self.chars += n;
+                self.text.push_str(&text);
+                on_event(RunEvent::Delta(text));
+            }
+            Parsed::Warning { code, text } => on_event(RunEvent::Warning { code, text }),
+            Parsed::Error(message) => self.last_error = Some(message),
+            Parsed::Done { text } => self.done = Some(text),
+            Parsed::Failed { kind, message } => {
+                self.failed.get_or_insert((kind, message));
+            }
+        }
+    }
+}
+
+enum Line {
+    Text(usize),
+    TooLong(usize),
+    Eof,
+}
+
+/// Reads one line into `buf` (without keeping more than `max` bytes of it).
+async fn read_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<Line> {
+    buf.clear();
+    let mut total = 0usize;
+    let mut too_long = false;
+    loop {
+        let chunk = reader.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(if total == 0 {
+                Line::Eof
+            } else if too_long {
+                Line::TooLong(total)
+            } else {
+                Line::Text(total)
+            });
+        }
+        let (part, found) = match chunk.iter().position(|b| *b == b'\n') {
+            Some(i) => (&chunk[..=i], true),
+            None => (chunk, false),
+        };
+        let n = part.len();
+        if !too_long {
+            if buf.len() + n > max {
+                too_long = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(part);
+            }
+        }
+        reader.consume(n);
+        total += n;
+        if found {
+            return Ok(if too_long {
+                Line::TooLong(total)
+            } else {
+                Line::Text(total)
+            });
+        }
+    }
+}
+
+/// Reads everything and keeps the last `max` bytes as text.
+async fn read_tail<R: AsyncRead + Unpin>(mut r: R, max: usize) -> String {
+    let mut kept: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; 8192];
+    loop {
+        match r.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                kept.extend_from_slice(&chunk[..n]);
+                if kept.len() > max * 2 {
+                    kept.drain(..kept.len() - max);
+                }
+            }
+        }
+    }
+    if kept.len() > max {
+        kept.drain(..kept.len() - max);
+    }
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
+/// The process tree of the program (a job object on Windows).
+struct Tree {
+    #[cfg(windows)]
+    job: Option<scry_win::job::ProcessTree>,
+}
+
+impl Tree {
+    fn adopt(child: &tokio::process::Child) -> Self {
+        #[cfg(windows)]
+        {
+            let job = match (scry_win::job::ProcessTree::new(), child.raw_handle()) {
+                (Ok(job), Some(handle)) => match job.assign(handle) {
+                    Ok(()) => Some(job),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "the AI program runs outside a job object");
+                        None
+                    }
+                },
+                (Err(e), _) => {
+                    tracing::warn!(error = %e, "the AI program runs outside a job object");
+                    None
+                }
+                (Ok(_), None) => None,
+            };
+            Self { job }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Self {}
+        }
+    }
+
+    fn kill(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.kill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lines_are_bounded() {
+        let data = b"short\nxxxxxxxxxxxxxxxxxxxx\nend".to_vec();
+        let mut r = BufReader::with_capacity(4, &data[..]);
+        let mut buf = Vec::new();
+        assert!(matches!(
+            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            Line::Text(6)
+        ));
+        assert_eq!(buf, b"short\n");
+        assert!(matches!(
+            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            Line::TooLong(21)
+        ));
+        assert!(matches!(
+            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            Line::Text(3)
+        ));
+        assert_eq!(buf, b"end");
+        assert!(matches!(
+            read_line(&mut r, &mut buf, 10).await.unwrap(),
+            Line::Eof
+        ));
+    }
+
+    #[tokio::test]
+    async fn only_the_end_of_stderr_is_kept() {
+        let data: Vec<u8> = (0..50_000u32)
+            .map(|i| b'a' + u8::try_from(i % 26).unwrap())
+            .collect();
+        let tail = read_tail(&data[..], 100).await;
+        assert_eq!(tail.len(), 100);
+        assert_eq!(tail.as_bytes(), &data[data.len() - 100..]);
+    }
+
+    #[test]
+    fn long_answers_are_cut_once() {
+        let mut s = State::default();
+        let mut events = Vec::new();
+        s.apply(Parsed::Delta("a".repeat(ANSWER_MAX - 1)), &mut |e| {
+            events.push(e)
+        });
+        s.apply(Parsed::Delta("bcd".into()), &mut |e| events.push(e));
+        s.apply(Parsed::Delta("efg".into()), &mut |e| events.push(e));
+        assert_eq!(s.text.chars().count(), ANSWER_MAX);
+        assert!(s.text.ends_with('b'));
+        let warnings = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    RunEvent::Warning {
+                        code: Some("truncated"),
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(warnings, 1);
+    }
+
+    #[test]
+    fn untrusted_session_ids_are_dropped() {
+        let mut s = State::default();
+        let mut events = Vec::new();
+        s.apply(Parsed::Session("--help".into()), &mut |e| events.push(e));
+        s.apply(Parsed::Session("x y".into()), &mut |e| events.push(e));
+        assert!(s.session.is_none() && events.is_empty());
+        s.apply(Parsed::Session("s-1".into()), &mut |e| events.push(e));
+        s.apply(Parsed::Session("s-1".into()), &mut |e| events.push(e));
+        assert_eq!(events, [RunEvent::Session("s-1".into())]);
+    }
+}
