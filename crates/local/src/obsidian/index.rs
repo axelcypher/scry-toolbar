@@ -47,7 +47,9 @@ pub struct VaultIndex {
 /// Vaults Obsidian knows, from `<appdata>/obsidian/obsidian.json`: `(name, path)`.
 pub fn detect_vaults(appdata: &Path) -> Vec<(String, PathBuf)> {
     let file = appdata.join("obsidian").join("obsidian.json");
-    let Ok(text) = std::fs::read_to_string(&file) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Vec::new();
+    };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
         tracing::warn!(file = %file.display(), "cannot read Obsidian's vault list");
         return Vec::new();
@@ -72,7 +74,10 @@ pub fn detect_vaults(appdata: &Path) -> Vec<(String, PathBuf)> {
 
 /// Obsidian names a vault after its folder.
 pub fn vault_name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// Reads every note of a vault.
@@ -80,20 +85,30 @@ pub fn index_vault(name: &str, path: &Path, exclude: &[String], full_text: bool)
     let mut notes = Vec::new();
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let p = entry.path();
             let file_name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
                 let rel = relative(path, &p);
-                let skip = file_name.starts_with('.') || exclude.iter().any(|e| rel == *e || rel.starts_with(&format!("{e}/")));
+                let skip = file_name.starts_with('.')
+                    || exclude
+                        .iter()
+                        .any(|e| rel == *e || rel.starts_with(&format!("{e}/")));
                 if !skip {
                     stack.push(p);
                 }
             } else if kind.is_file() && file_name.to_lowercase().ends_with(".md") {
                 if notes.len() >= MAX_NOTES {
-                    tracing::warn!(vault = name, "note limit reached; the rest of the vault is not indexed");
+                    tracing::warn!(
+                        vault = name,
+                        "note limit reached; the rest of the vault is not indexed"
+                    );
                     break;
                 }
                 if let Some(note) = read_note(path, &p, full_text) {
@@ -103,11 +118,18 @@ pub fn index_vault(name: &str, path: &Path, exclude: &[String], full_text: bool)
         }
     }
     notes.sort_by(|a, b| a.rel.cmp(&b.rel));
-    VaultIndex { name: name.to_owned(), path: path.to_path_buf(), notes }
+    VaultIndex {
+        name: name.to_owned(),
+        path: path.to_path_buf(),
+        notes,
+    }
 }
 
 fn relative(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/")
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// Reads and parses one note; `None` for unreadable or oversized files.
@@ -120,7 +142,10 @@ pub(super) fn read_note(root: &Path, file: &Path, full_text: bool) -> Option<Not
     let text = String::from_utf8_lossy(&bytes);
     let (fm, body) = parse_frontmatter(&text);
     let rel = relative(root, file);
-    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut tags = fm.tags;
     for t in inline_tags(body) {
         if !tags.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
@@ -141,7 +166,11 @@ pub(super) fn read_note(root: &Path, file: &Path, full_text: bool) -> Option<Not
         aliases: fm.aliases,
         tags,
         headings,
-        body: if full_text { body.chars().take(MAX_BODY_CHARS).collect() } else { String::new() },
+        body: if full_text {
+            body.chars().take(MAX_BODY_CHARS).collect()
+        } else {
+            String::new()
+        },
         modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
     })
 }
@@ -172,7 +201,10 @@ fn inline_tags(body: &str) -> Vec<String> {
                     .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
                     .collect();
                 // A tag needs a non-digit ("#123" is an issue number).
-                if !tag.is_empty() && tag.chars().any(|c| !c.is_ascii_digit()) && !out.contains(&tag) {
+                if !tag.is_empty()
+                    && tag.chars().any(|c| !c.is_ascii_digit())
+                    && !out.contains(&tag)
+                {
                     i += tag.chars().count();
                     out.push(tag);
                 }
@@ -197,7 +229,11 @@ mod tests {
     fn indexes_notes_with_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        write(root, "Ideen/Launcher.md", "---\ntags: [idee]\naliases: [Scry]\n---\n# Launcher\n## Status\nText mit #windows und `#nocode` #123\n");
+        write(
+            root,
+            "Ideen/Launcher.md",
+            "---\ntags: [idee]\naliases: [Scry]\n---\n# Launcher\n## Status\nText mit #windows und `#nocode` #123\n",
+        );
         write(root, "Root note.md", "plain");
         write(root, ".obsidian/workspace.md", "ignored");
         write(root, ".trash/old.md", "ignored");
@@ -215,7 +251,11 @@ mod tests {
         assert!(n.body.contains("Text mit"));
         let without = index_vault("vault", root, &[], false);
         assert!(without.notes.iter().all(|n| n.body.is_empty()));
-        assert_eq!(without.notes.len(), 3, "Archiv is included without the exclusion");
+        assert_eq!(
+            without.notes.len(),
+            3,
+            "Archiv is included without the exclusion"
+        );
     }
 
     #[test]
@@ -225,7 +265,10 @@ mod tests {
         std::fs::create_dir_all(&vault).unwrap();
         let json = serde_json::json!({"vaults": {"abc": {"path": vault, "ts": 1, "open": true}, "gone": {"path": "C:/does/not/exist"}}});
         write(dir.path(), "obsidian/obsidian.json", &json.to_string());
-        assert_eq!(detect_vaults(dir.path()), vec![("My Vault".to_owned(), vault)]);
+        assert_eq!(
+            detect_vaults(dir.path()),
+            vec![("My Vault".to_owned(), vault)]
+        );
         assert!(detect_vaults(&dir.path().join("none")).is_empty());
     }
 

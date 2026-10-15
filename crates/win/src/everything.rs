@@ -15,9 +15,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, HWND_MESSAGE, MSG, MsgWaitForMultipleObjects,
-    PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassExW, SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW,
-    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA, WNDCLASSEXW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, HWND_MESSAGE, MSG,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassExW,
+    SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, TranslateMessage, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_COPYDATA, WNDCLASSEXW,
 };
 use windows::core::w;
 
@@ -58,7 +59,15 @@ pub enum EverythingError {
 /// Builds the `EVERYTHING_IPC_QUERY2` buffer.
 fn query_buffer(reply_hwnd: u32, search: &str, max_results: u32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(28 + search.len() * 2 + 2);
-    for v in [reply_hwnd, REPLY_ID, 0, 0, max_results, REQUEST_FULL_PATH | REQUEST_SIZE | REQUEST_DATE_MODIFIED, SORT_DATE_MODIFIED_DESC] {
+    for v in [
+        reply_hwnd,
+        REPLY_ID,
+        0,
+        0,
+        max_results,
+        REQUEST_FULL_PATH | REQUEST_SIZE | REQUEST_DATE_MODIFIED,
+        SORT_DATE_MODIFIED_DESC,
+    ] {
         buf.extend_from_slice(&v.to_le_bytes());
     }
     for unit in search.encode_utf16().chain(std::iter::once(0)) {
@@ -108,9 +117,16 @@ pub fn parse_reply(buf: &[u8]) -> Result<Vec<Found>, EverythingError> {
         if flags & REQUEST_FULL_PATH != 0 {
             let len = read_u32(buf, at).ok_or_else(bad)? as usize;
             let start = at + 4;
-            let end = start.checked_add(len.checked_mul(2).ok_or_else(bad)?).ok_or_else(bad)?;
+            let end = start
+                .checked_add(len.checked_mul(2).ok_or_else(bad)?)
+                .ok_or_else(bad)?;
             let bytes = buf.get(start..end).ok_or_else(bad)?;
-            let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let units: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
             path = Some(PathBuf::from(String::from_utf16_lossy(&units)));
             at = end + 2; // terminating NUL
         }
@@ -123,7 +139,12 @@ pub fn parse_reply(buf: &[u8]) -> Result<Vec<Found>, EverythingError> {
             modified = filetime(read_u64(buf, at).ok_or_else(bad)?);
         }
         if let Some(path) = path {
-            out.push(Found { path, folder: item_flags & ITEM_FOLDER != 0, size, modified });
+            out.push(Found {
+                path,
+                folder: item_flags & ITEM_FOLDER != 0,
+                size,
+                modified,
+            });
         }
     }
     Ok(out)
@@ -135,7 +156,12 @@ pub fn is_running() -> bool {
     unsafe { FindWindowW(EVERYTHING_CLASS, None) }.is_ok_and(|h| !h.is_invalid())
 }
 
-type Job = (String, u32, Duration, mpsc::Sender<Result<Vec<Found>, EverythingError>>);
+type Job = (
+    String,
+    u32,
+    Duration,
+    mpsc::Sender<Result<Vec<Found>, EverythingError>>,
+);
 
 /// Client for Everything's IPC; create one and share it (each owns a reply thread).
 #[derive(Debug)]
@@ -153,7 +179,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let cds = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
         if cds.dwData == REPLY_ID as usize && !cds.lpData.is_null() {
             // SAFETY: lpData points to cbData readable bytes for the duration of the message.
-            let data = unsafe { std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize) }.to_vec();
+            let data =
+                unsafe { std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize) }
+                    .to_vec();
             REPLY.with(|r| *r.borrow_mut() = Some(data));
             return LRESULT(1);
         }
@@ -185,17 +213,25 @@ impl Everything {
                 }
             })
             .map_err(|e| e.to_string())?;
-        ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "the Everything thread did not start".to_owned())??;
+        ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "the Everything thread did not start".to_owned())??;
         Ok(Self { jobs: tx })
     }
 
     /// Runs a query in Everything's search syntax.
-    pub fn query(&self, search: &str, max_results: u32, timeout: Duration) -> Result<Vec<Found>, EverythingError> {
+    pub fn query(
+        &self,
+        search: &str,
+        max_results: u32,
+        timeout: Duration,
+    ) -> Result<Vec<Found>, EverythingError> {
         let (tx, rx) = mpsc::channel();
         self.jobs
             .send((search.to_owned(), max_results, timeout, tx))
             .map_err(|_| EverythingError::Unavailable("thread stopped".to_owned()))?;
-        rx.recv_timeout(timeout + Duration::from_secs(1)).unwrap_or(Err(EverythingError::Timeout))
+        rx.recv_timeout(timeout + Duration::from_secs(1))
+            .unwrap_or(Err(EverythingError::Timeout))
     }
 }
 
@@ -214,14 +250,33 @@ fn create_reply_window() -> Result<HWND, String> {
         };
         // Registering twice (second client) fails harmlessly; creation below still works.
         let _ = RegisterClassExW(&raw const wc);
-        CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Scry"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(instance.into()), None)
-            .map_err(|e| e.message())
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            w!("Scry"),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .map_err(|e| e.message())
     }
 }
 
-fn run_query(reply: HWND, search: &str, max: u32, timeout: Duration) -> Result<Vec<Found>, EverythingError> {
+fn run_query(
+    reply: HWND,
+    search: &str,
+    max: u32,
+    timeout: Duration,
+) -> Result<Vec<Found>, EverythingError> {
     // SAFETY: lookup only.
-    let target = unsafe { FindWindowW(EVERYTHING_CLASS, None) }.map_err(|_| EverythingError::NotRunning)?;
+    let target =
+        unsafe { FindWindowW(EVERYTHING_CLASS, None) }.map_err(|_| EverythingError::NotRunning)?;
     if target.is_invalid() {
         return Err(EverythingError::NotRunning);
     }
@@ -265,7 +320,12 @@ fn run_query(reply: HWND, search: &str, max: u32, timeout: Duration) -> Result<V
         // SAFETY: waits for input on this thread's queue, then dispatches pending messages
         // (sent WM_COPYDATA is delivered inside PeekMessage).
         unsafe {
-            let _ = MsgWaitForMultipleObjects(None, false, u32::try_from(left.as_millis()).unwrap_or(u32::MAX), QS_ALLINPUT);
+            let _ = MsgWaitForMultipleObjects(
+                None,
+                false,
+                u32::try_from(left.as_millis()).unwrap_or(u32::MAX),
+                QS_ALLINPUT,
+            );
             let mut msg = MSG::default();
             while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&raw const msg);
@@ -298,7 +358,13 @@ mod tests {
             data.extend_from_slice(&ft.to_le_bytes());
         }
         let mut out = Vec::new();
-        for v in [items.len() as u32, items.len() as u32, 0, flags, SORT_DATE_MODIFIED_DESC] {
+        for v in [
+            items.len() as u32,
+            items.len() as u32,
+            0,
+            flags,
+            SORT_DATE_MODIFIED_DESC,
+        ] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.extend(table);
@@ -310,12 +376,23 @@ mod tests {
     fn parses_replies() {
         // 2024-01-01T00:00:00Z as FILETIME.
         let ft = 133_485_408_000_000_000u64;
-        let buf = reply(&[(r"C:\Users\me\report.pdf", false, 1234, ft), (r"C:\Projekte\ä", true, u64::MAX, 0)]);
+        let buf = reply(&[
+            (r"C:\Users\me\report.pdf", false, 1234, ft),
+            (r"C:\Projekte\ä", true, u64::MAX, 0),
+        ]);
         let found = parse_reply(&buf).unwrap();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].path, PathBuf::from(r"C:\Users\me\report.pdf"));
         assert_eq!(found[0].size, Some(1234));
-        assert_eq!(found[0].modified.unwrap().duration_since(UNIX_EPOCH).unwrap().as_secs(), 1_704_067_200);
+        assert_eq!(
+            found[0]
+                .modified
+                .unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            1_704_067_200
+        );
         assert!(found[1].folder);
         assert_eq!(found[1].size, None);
         assert_eq!(found[1].modified, None);
@@ -351,7 +428,9 @@ mod tests {
             return;
         }
         let e = Everything::start().unwrap();
-        let found = e.query("ext:exe explorer", 5, Duration::from_secs(3)).unwrap();
+        let found = e
+            .query("ext:exe explorer", 5, Duration::from_secs(3))
+            .unwrap();
         assert!(found.iter().all(|f| f.path.is_absolute()));
     }
 }

@@ -60,9 +60,11 @@ pub fn answer(input: &str, locale: Locale) -> Option<Answer> {
 /// `<expr> in hex|bin|oct|dec`.
 fn base_conversion(input: &str, locale: Locale) -> Option<Answer> {
     let lower = input.to_lowercase();
-    let (expr, target) = ["in", "to", "as", "->", "="]
-        .iter()
-        .find_map(|sep| lower.rsplit_once(&format!(" {sep} ")).map(|(a, b)| (a.to_owned(), b.trim().to_owned())))?;
+    let (expr, target) = ["in", "to", "as", "->", "="].iter().find_map(|sep| {
+        lower
+            .rsplit_once(&format!(" {sep} "))
+            .map(|(a, b)| (a.to_owned(), b.trim().to_owned()))
+    })?;
     let radix = match target.as_str() {
         "hex" | "hexadecimal" => 16,
         "bin" | "binary" | "binär" => 2,
@@ -77,9 +79,21 @@ fn base_conversion(input: &str, locale: Locale) -> Option<Answer> {
     #[allow(clippy::cast_possible_truncation)]
     let int = value as i128;
     let text = match radix {
-        16 => format!("{}0x{:X}", if int < 0 { "-" } else { "" }, int.unsigned_abs()),
-        2 => format!("{}0b{:b}", if int < 0 { "-" } else { "" }, int.unsigned_abs()),
-        8 => format!("{}0o{:o}", if int < 0 { "-" } else { "" }, int.unsigned_abs()),
+        16 => format!(
+            "{}0x{:X}",
+            if int < 0 { "-" } else { "" },
+            int.unsigned_abs()
+        ),
+        2 => format!(
+            "{}0b{:b}",
+            if int < 0 { "-" } else { "" },
+            int.unsigned_abs()
+        ),
+        8 => format!(
+            "{}0o{:o}",
+            if int < 0 { "-" } else { "" },
+            int.unsigned_abs()
+        ),
         _ => int.to_string(),
     };
     Some(Answer::Base { value: int, text })
@@ -99,7 +113,11 @@ fn decimals(value: f64) -> usize {
 
 /// Removes trailing zeros of a fraction ("1.500" → "1.5", "2.000" → "2").
 fn trim_fraction(s: &str) -> &str {
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s }
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        s
+    }
 }
 
 /// Formats a number for display: up to 10 significant decimals, trailing zeros removed,
@@ -109,7 +127,11 @@ pub fn format_number(value: f64, locale: Locale) -> String {
         return "NaN".to_owned();
     }
     if value.is_infinite() {
-        return if value > 0.0 { "∞".to_owned() } else { "-∞".to_owned() };
+        return if value > 0.0 {
+            "∞".to_owned()
+        } else {
+            "-∞".to_owned()
+        };
     }
     let abs = value.abs();
     if abs != 0.0 && !(1e-6..1e15).contains(&abs) {
@@ -118,7 +140,11 @@ pub fn format_number(value: f64, locale: Locale) -> String {
         let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
         let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
         let out = format!("{mantissa}e{exp}");
-        return if locale == Locale::De { out.replace('.', ",") } else { out };
+        return if locale == Locale::De {
+            out.replace('.', ",")
+        } else {
+            out
+        };
     }
     let rounded = format!("{value:.*}", decimals(value));
     let rounded = trim_fraction(&rounded);
@@ -127,7 +153,9 @@ pub fn format_number(value: f64, locale: Locale) -> String {
         Some((i, f)) => (i, Some(f)),
         None => (rounded, None),
     };
-    let (sign, digits) = int_part.strip_prefix('-').map_or(("", int_part), |d| ("-", d));
+    let (sign, digits) = int_part
+        .strip_prefix('-')
+        .map_or(("", int_part), |d| ("-", d));
     let (thousands, decimal) = match locale {
         Locale::En => (',', '.'),
         Locale::De => ('.', ','),
@@ -150,7 +178,11 @@ pub fn plain_number(value: f64, locale: Locale) -> String {
     let s = format!("{value:.*}", decimals(value));
     let s = trim_fraction(&s);
     let s = if s == "-0" { "0" } else { s };
-    if locale == Locale::De { s.replace('.', ",") } else { s.to_owned() }
+    if locale == Locale::De {
+        s.replace('.', ",")
+    } else {
+        s.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -191,9 +223,27 @@ mod tests {
     #[test]
     fn bases() {
         assert_eq!(num("0xff + 0b101"), 260.0);
-        assert_eq!(answer("255 in hex", Locale::En), Some(Answer::Base { value: 255, text: "0xFF".into() }));
-        assert_eq!(answer("10 to bin", Locale::En), Some(Answer::Base { value: 10, text: "0b1010".into() }));
-        assert_eq!(answer("0x1F in dec", Locale::En), Some(Answer::Base { value: 31, text: "31".into() }));
+        assert_eq!(
+            answer("255 in hex", Locale::En),
+            Some(Answer::Base {
+                value: 255,
+                text: "0xFF".into()
+            })
+        );
+        assert_eq!(
+            answer("10 to bin", Locale::En),
+            Some(Answer::Base {
+                value: 10,
+                text: "0b1010".into()
+            })
+        );
+        assert_eq!(
+            answer("0x1F in dec", Locale::En),
+            Some(Answer::Base {
+                value: 31,
+                text: "31".into()
+            })
+        );
         assert_eq!(answer("1.5 in hex", Locale::En), None);
     }
 
@@ -212,14 +262,34 @@ mod tests {
 
     #[test]
     fn plain_words_and_numbers_are_not_answers() {
-        for q in ["docker", "proxmox web", "42", "-7", "1.5", "e", "pi", "", "(", "2 +", "web-01", "vm 100"] {
+        for q in [
+            "docker",
+            "proxmox web",
+            "42",
+            "-7",
+            "1.5",
+            "e",
+            "pi",
+            "",
+            "(",
+            "2 +",
+            "web-01",
+            "vm 100",
+        ] {
             assert!(answer(q, Locale::En).is_none(), "{q:?}");
         }
     }
 
     #[test]
     fn errors_are_rejections_not_panics() {
-        for q in ["1/0", "sqrt(-1)", "((((((1", "9^9^9^9", "foo(2)", "2 ** 3 **"] {
+        for q in [
+            "1/0",
+            "sqrt(-1)",
+            "((((((1",
+            "9^9^9^9",
+            "foo(2)",
+            "2 ** 3 **",
+        ] {
             let _ = answer(q, Locale::En);
         }
         assert!(answer(&"1+".repeat(400), Locale::En).is_none());

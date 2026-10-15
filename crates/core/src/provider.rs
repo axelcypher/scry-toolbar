@@ -28,6 +28,9 @@ pub struct ProviderInfo {
     /// Actions are recorded in the audit log. Off only for Scry's own commands (settings,
     /// reload, quit), which change no system.
     pub audit: bool,
+    /// Results describe a moment (open windows, a calculation, a web search for the typed
+    /// text): using one is not remembered, so it neither shows up as recent nor ranks higher.
+    pub transient: bool,
 }
 
 impl ProviderInfo {
@@ -42,6 +45,7 @@ impl ProviderInfo {
             weight: 1.0,
             icon: None,
             audit: true,
+            transient: false,
         }
     }
 
@@ -80,6 +84,12 @@ impl ProviderInfo {
     /// Leaves the provider's actions out of the audit log (see [`ProviderInfo::audit`]).
     pub fn unaudited(mut self) -> Self {
         self.audit = false;
+        self
+    }
+
+    /// Marks results as momentary (see [`ProviderInfo::transient`]).
+    pub fn transient(mut self) -> Self {
+        self.transient = true;
         self
     }
 }

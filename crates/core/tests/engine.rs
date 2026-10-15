@@ -891,3 +891,21 @@ async fn copy_reports_a_translatable_code() {
     let out = s.engine.execute("p:x", "copy", None, "x").await.unwrap();
     assert_eq!(out.code.as_deref(), Some("copied"));
 }
+
+#[tokio::test]
+async fn transient_results_are_not_remembered() {
+    let windows = Arc::new(Mock::new("windows", &["editor"]).info(|i| i.transient()));
+    let apps = Arc::new(Mock::new("apps", &["editor-app"]));
+    let s = setup(vec![windows, apps], config(), IndexMap::new());
+    let _ = last(s.engine.search("editor")).await;
+    s.engine
+        .execute("windows:editor", "open", None, "editor")
+        .await
+        .unwrap();
+    s.engine
+        .execute("apps:editor-app", "open", None, "editor")
+        .await
+        .unwrap();
+    let (recent, _) = last(s.engine.search("")).await;
+    assert_eq!(ids(&recent), ["apps:editor-app"]);
+}

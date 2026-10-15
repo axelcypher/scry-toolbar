@@ -7,8 +7,7 @@ use std::process::Command;
 
 use windows::Win32::System::Power::{IsPwrHibernateAllowed, SetSuspendState};
 use windows::Win32::System::Shutdown::{
-    EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
-    SHTDN_REASON_MAJOR_OTHER,
+    EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER,
 };
 use windows::Win32::UI::Shell::{
     SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW,
@@ -40,12 +39,18 @@ pub fn suspend(hibernate: bool) -> Result<(), String> {
 
 pub fn sign_out() -> Result<(), String> {
     // SAFETY: logging off the own session needs no privilege.
-    unsafe { ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED) }
-        .map_err(|e| e.message())
+    unsafe {
+        ExitWindowsEx(
+            EWX_LOGOFF,
+            SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED,
+        )
+    }
+    .map_err(|e| e.message())
 }
 
 fn shutdown_exe() -> PathBuf {
-    let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let root =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     root.join("System32").join("shutdown.exe")
 }
 
@@ -68,7 +73,11 @@ pub fn shut_down(restart: bool) -> Result<(), String> {
 pub fn empty_recycle_bin() -> Result<(), String> {
     // SAFETY: no window, all drives (null root path).
     unsafe {
-        SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND)
+        SHEmptyRecycleBinW(
+            None,
+            PCWSTR::null(),
+            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+        )
     }
     .map_err(|e| e.message())
 }

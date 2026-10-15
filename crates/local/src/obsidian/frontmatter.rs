@@ -14,7 +14,10 @@ pub struct Frontmatter {
 /// Splits a note into frontmatter and body. Returns the parsed frontmatter and the body text.
 pub fn parse_frontmatter(text: &str) -> (Frontmatter, &str) {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let Some(rest) = text.strip_prefix("---").filter(|r| r.starts_with('\n') || r.starts_with("\r\n")) else {
+    let Some(rest) = text
+        .strip_prefix("---")
+        .filter(|r| r.starts_with('\n') || r.starts_with("\r\n"))
+    else {
         return (Frontmatter::default(), text);
     };
     // The closing line is "---" (or "...") on its own.
@@ -50,10 +53,18 @@ fn inline_list(value: &str) -> Vec<String> {
     let v = value.trim();
     let inner = v.strip_prefix('[').and_then(|x| x.strip_suffix(']'));
     match inner {
-        Some(items) => items.split(',').map(unquote).filter(|s| !s.is_empty()).collect(),
+        Some(items) => items
+            .split(',')
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+            .collect(),
         None if v.is_empty() => Vec::new(),
         // `tags: a b` and `tags: a, b` are both seen in the wild.
-        None => v.split([',', ' ']).map(unquote).filter(|s| !s.is_empty()).collect(),
+        None => v
+            .split([',', ' '])
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+            .collect(),
     }
 }
 

@@ -22,7 +22,12 @@ pub struct WebEngine {
 }
 
 fn engine(keyword: &str, name: &str, url: &str) -> WebEngine {
-    WebEngine { keyword: keyword.to_owned(), name: name.to_owned(), url: url.to_owned(), global: false }
+    WebEngine {
+        keyword: keyword.to_owned(),
+        name: name.to_owned(),
+        url: url.to_owned(),
+        global: false,
+    }
 }
 
 /// The engines used when `[web]` lists none.
@@ -30,10 +35,26 @@ pub fn default_engines() -> Vec<WebEngine> {
     vec![
         engine("g", "Google", "https://www.google.com/search?q={query}"),
         engine("ddg", "DuckDuckGo", "https://duckduckgo.com/?q={query}"),
-        engine("gh", "GitHub", "https://github.com/search?q={query}&type=repositories"),
-        engine("yt", "YouTube", "https://www.youtube.com/results?search_query={query}"),
-        engine("wiki", "Wikipedia", "https://de.wikipedia.org/w/index.php?search={query}"),
-        engine("maps", "Google Maps", "https://www.google.com/maps/search/{query}"),
+        engine(
+            "gh",
+            "GitHub",
+            "https://github.com/search?q={query}&type=repositories",
+        ),
+        engine(
+            "yt",
+            "YouTube",
+            "https://www.youtube.com/results?search_query={query}",
+        ),
+        engine(
+            "wiki",
+            "Wikipedia",
+            "https://de.wikipedia.org/w/index.php?search={query}",
+        ),
+        engine(
+            "maps",
+            "Google Maps",
+            "https://www.google.com/maps/search/{query}",
+        ),
     ]
 }
 
@@ -48,7 +69,9 @@ pub struct Web {
 
 impl Default for Web {
     fn default() -> Self {
-        Self { engines: default_engines() }
+        Self {
+            engines: default_engines(),
+        }
     }
 }
 
@@ -69,7 +92,11 @@ pub struct Files {
 
 impl Default for Files {
     fn default() -> Self {
-        Self { everything: None, exclude: Vec::new(), preview_text: true }
+        Self {
+            everything: None,
+            exclude: Vec::new(),
+            preview_text: true,
+        }
     }
 }
 
@@ -114,7 +141,12 @@ pub struct Obsidian {
 
 impl Default for Obsidian {
     fn default() -> Self {
-        Self { auto_detect: true, vaults: Vec::new(), full_text: true, exclude_folders: Vec::new() }
+        Self {
+            auto_detect: true,
+            vaults: Vec::new(),
+            full_text: true,
+            exclude_folders: Vec::new(),
+        }
     }
 }
 

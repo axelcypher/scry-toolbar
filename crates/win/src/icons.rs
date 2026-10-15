@@ -18,7 +18,9 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, GetDIBits, GetObjectW, HBITMAP, HGDIOBJ,
 };
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
@@ -51,8 +53,14 @@ pub fn cache_key(target: &str) -> String {
         return lower;
     }
     let path = Path::new(target);
-    match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase) {
-        Some(ext) if !OWN_ICON_TYPES.contains(&ext.as_str()) && !path.is_dir() => format!("*.{ext}"),
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase)
+    {
+        Some(ext) if !OWN_ICON_TYPES.contains(&ext.as_str()) && !path.is_dir() => {
+            format!("*.{ext}")
+        }
         _ => lower,
     }
 }
@@ -122,7 +130,10 @@ fn render(target: &str, size: u32) -> Result<Vec<u8>, String> {
     let edge = i32::try_from(size).map_err(|_| "size out of range".to_owned())?;
     // SAFETY: plain COM call; the bitmap is owned by the caller and deleted by OwnedBitmap.
     let bitmap = unsafe {
-        factory.GetImage(SIZE { cx: edge, cy: edge }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+        factory.GetImage(
+            SIZE { cx: edge, cy: edge },
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        )
     }
     .map_err(|e| format!("no icon: {}", e.message()))?;
     let bitmap = OwnedBitmap(bitmap);
@@ -187,9 +198,10 @@ fn read_bits(bitmap: HBITMAP) -> Result<(u32, u32, Vec<u8>), String> {
 /// Premultiplied BGRA (what the shell delivers) to straight RGBA. Bitmaps without any alpha are
 /// treated as opaque.
 pub fn to_rgba(bgra: &[u8]) -> Vec<u8> {
-    let has_alpha = bgra.chunks_exact(4).any(|p| p[3] != 0);
+    let pixels = bgra.as_chunks::<4>().0;
+    let has_alpha = pixels.iter().any(|p| p[3] != 0);
     let mut out = Vec::with_capacity(bgra.len());
-    for p in bgra.chunks_exact(4) {
+    for p in pixels {
         let (b, g, r, a) = (p[0], p[1], p[2], if has_alpha { p[3] } else { 255 });
         let unmultiply = |c: u8| -> u8 {
             if a == 0 || a == 255 {
@@ -222,14 +234,20 @@ mod tests {
     fn cache_keys() {
         assert_eq!(cache_key(r"C:\Docs\Report.PDF"), "*.pdf");
         assert_eq!(cache_key(r"C:\Tools\app.exe"), r"c:\tools\app.exe");
-        assert_eq!(cache_key(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), r"shell:appsfolder\microsoft.windowscalculator_8wekyb3d8bbwe!app");
+        assert_eq!(
+            cache_key(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            r"shell:appsfolder\microsoft.windowscalculator_8wekyb3d8bbwe!app"
+        );
         assert_eq!(cache_key(r"C:\Windows"), r"c:\windows");
     }
 
     #[test]
     fn unpremultiplies_and_treats_missing_alpha_as_opaque() {
         // Half-transparent white (premultiplied 128,128,128,128) and a transparent pixel.
-        assert_eq!(to_rgba(&[128, 128, 128, 128, 0, 0, 0, 0]), [255, 255, 255, 128, 0, 0, 0, 0]);
+        assert_eq!(
+            to_rgba(&[128, 128, 128, 128, 0, 0, 0, 0]),
+            [255, 255, 255, 128, 0, 0, 0, 0]
+        );
         // No alpha anywhere: an old-style icon.
         assert_eq!(to_rgba(&[1, 2, 3, 0]), [3, 2, 1, 255]);
     }

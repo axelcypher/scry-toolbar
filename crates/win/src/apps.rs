@@ -11,8 +11,8 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
 };
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, IEnumShellItems, IShellItem, IShellLinkW, SHCreateItemFromParsingName,
-    SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellLink,
+    BHID_EnumItems, IEnumShellItems, IShellItem, IShellLinkW, SHCreateItemFromParsingName, SIGDN,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellLink,
 };
 use windows::core::{HSTRING, Interface, w};
 
@@ -73,7 +73,8 @@ pub fn with_com<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
         .name("scry-com".to_owned())
         .spawn(move || {
             // SAFETY: first COM call on this fresh thread; balanced by CoUninitialize below.
-            let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+            let init =
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             let result = f();
             if init.is_ok() {
                 // SAFETY: matches the successful CoInitializeEx above; every COM object created
@@ -96,9 +97,13 @@ pub fn shortcuts(folders: &[PathBuf]) -> Vec<ShortcutApp> {
         let mut count = 0;
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
             for entry in entries.flatten() {
-                let Ok(kind) = entry.file_type() else { continue };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
                 let path = entry.path();
                 if kind.is_dir() {
                     if depth < MAX_DEPTH {
@@ -106,16 +111,32 @@ pub fn shortcuts(folders: &[PathBuf]) -> Vec<ShortcutApp> {
                     }
                     continue;
                 }
-                let ext = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
-                let Some(ext) = ext.filter(|e| LAUNCHABLE.contains(&e.as_str())) else { continue };
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_lowercase);
+                let Some(ext) = ext.filter(|e| LAUNCHABLE.contains(&e.as_str())) else {
+                    continue;
+                };
                 count += 1;
                 if count > MAX_ENTRIES {
                     tracing::warn!(folder = %root.display(), "too many programs; the rest is skipped");
                     break;
                 }
-                let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let target = if ext == "lnk" { resolver.as_ref().and_then(|r| r.target(&path)) } else { None };
-                out.push(ShortcutApp { name, file: path, target });
+                let name = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let target = if ext == "lnk" {
+                    resolver.as_ref().and_then(|r| r.target(&path))
+                } else {
+                    None
+                };
+                out.push(ShortcutApp {
+                    name,
+                    file: path,
+                    target,
+                });
             }
         }
     }
@@ -130,7 +151,8 @@ struct ShortcutResolver {
 impl ShortcutResolver {
     fn new() -> Option<Self> {
         // SAFETY: creating the in-process shell link object; fails without COM on this thread.
-        let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
         let file = link.cast::<IPersistFile>().ok()?;
         Some(Self { link, file })
     }
@@ -165,16 +187,19 @@ pub fn apps_folder() -> Result<Vec<ShellApp>, String> {
     unsafe {
         let folder: IShellItem =
             SHCreateItemFromParsingName(w!("shell:AppsFolder"), None).map_err(|e| e.message())?;
-        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems).map_err(|e| e.message())?;
+        let items: IEnumShellItems = folder
+            .BindToHandler(None, &BHID_EnumItems)
+            .map_err(|e| e.message())?;
         let mut out = Vec::new();
         loop {
             let mut batch: [Option<IShellItem>; 32] = Default::default();
             let mut fetched = 0u32;
             let hr = items.Next(&mut batch, Some(&raw mut fetched));
             for item in batch.iter().take(fetched as usize).flatten() {
-                if let (Some(name), Some(id)) =
-                    (display_name(item, SIGDN_NORMALDISPLAY), display_name(item, SIGDN_PARENTRELATIVEPARSING))
-                    && !name.is_empty()
+                if let (Some(name), Some(id)) = (
+                    display_name(item, SIGDN_NORMALDISPLAY),
+                    display_name(item, SIGDN_PARENTRELATIVEPARSING),
+                ) && !name.is_empty()
                 {
                     out.push(ShellApp { name, id });
                 }
@@ -194,12 +219,16 @@ mod tests {
 
     #[test]
     fn finds_start_menu_programs_and_store_apps() {
-        let (shortcuts, shell) = with_com(|| (shortcuts(&start_menu_folders()), apps_folder())).unwrap();
+        let (shortcuts, shell) =
+            with_com(|| (shortcuts(&start_menu_folders()), apps_folder())).unwrap();
         let shell = shell.unwrap();
         assert!(!shell.is_empty(), "the Apps folder is never empty");
         assert!(shell.iter().all(|a| !a.name.is_empty() && !a.id.is_empty()));
         // A Windows installation has at least a few Start menu shortcuts with targets.
-        assert!(shortcuts.iter().any(|s| s.target.is_some()), "{shortcuts:?}");
+        assert!(
+            shortcuts.iter().any(|s| s.target.is_some()),
+            "{shortcuts:?}"
+        );
     }
 
     #[test]
@@ -216,9 +245,21 @@ mod tests {
 
     #[test]
     fn packaged_ids() {
-        let calc = ShellApp { name: "Rechner".into(), id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into() };
+        let calc = ShellApp {
+            name: "Rechner".into(),
+            id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(),
+        };
         assert!(calc.is_packaged());
-        assert_eq!(calc.target(), r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
-        assert!(!ShellApp { name: "Explorer".into(), id: "Microsoft.Windows.Explorer".into() }.is_packaged());
+        assert_eq!(
+            calc.target(),
+            r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        );
+        assert!(
+            !ShellApp {
+                name: "Explorer".into(),
+                id: "Microsoft.Windows.Explorer".into()
+            }
+            .is_packaged()
+        );
     }
 }

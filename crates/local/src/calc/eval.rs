@@ -51,7 +51,10 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
             continue;
         }
         // 0x / 0b / 0o literals
-        if c == '0' && i + 1 < chars.len() && matches!(chars[i + 1], 'x' | 'X' | 'b' | 'B' | 'o' | 'O') {
+        if c == '0'
+            && i + 1 < chars.len()
+            && matches!(chars[i + 1], 'x' | 'X' | 'b' | 'B' | 'o' | 'O')
+        {
             let radix = match chars[i + 1] {
                 'x' | 'X' => 16,
                 'b' | 'B' => 2,
@@ -77,7 +80,9 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
             Locale::En => '.',
             Locale::De => ',',
         };
-        if c.is_ascii_digit() || (c == decimal && chars.get(i + 1).is_some_and(char::is_ascii_digit)) {
+        if c.is_ascii_digit()
+            || (c == decimal && chars.get(i + 1).is_some_and(char::is_ascii_digit))
+        {
             let mut s = String::new();
             let mut j = i;
             let mut seen_decimal = false;
@@ -87,13 +92,17 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
                     s.push(d);
                 } else if d == '_' && chars.get(j + 1).is_some_and(char::is_ascii_digit) {
                     // digit separator
-                } else if d == decimal && !seen_decimal && chars.get(j + 1).is_some_and(char::is_ascii_digit) {
+                } else if d == decimal
+                    && !seen_decimal
+                    && chars.get(j + 1).is_some_and(char::is_ascii_digit)
+                {
                     s.push('.');
                     seen_decimal = true;
                 } else if (d == 'e' || d == 'E')
                     && !s.is_empty()
                     && (chars.get(j + 1).is_some_and(char::is_ascii_digit)
-                        || (matches!(chars.get(j + 1), Some('+' | '-')) && chars.get(j + 2).is_some_and(char::is_ascii_digit)))
+                        || (matches!(chars.get(j + 1), Some('+' | '-'))
+                            && chars.get(j + 2).is_some_and(char::is_ascii_digit)))
                 {
                     s.push('e');
                     if let Some(sign @ ('+' | '-')) = chars.get(j + 1) {
@@ -112,7 +121,12 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
         if c.is_alphabetic() || c == '°' || c == 'π' {
             let mut s = String::new();
             let mut j = i;
-            while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_' || chars[j] == '°' || chars[j] == 'π') {
+            while j < chars.len()
+                && (chars[j].is_alphanumeric()
+                    || chars[j] == '_'
+                    || chars[j] == '°'
+                    || chars[j] == 'π')
+            {
                 s.push(chars[j]);
                 j += 1;
             }
@@ -135,7 +149,9 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
             '(' => Tok::LParen,
             ')' => Tok::RParen,
             ';' => Tok::Sep,
-            ',' if locale == Locale::En || chars.get(i + 1).is_none_or(|n| !n.is_ascii_digit()) => Tok::Sep,
+            ',' if locale == Locale::En || chars.get(i + 1).is_none_or(|n| !n.is_ascii_digit()) => {
+                Tok::Sep
+            }
             _ => return Err(CalcError::Syntax),
         };
         out.push(tok);
@@ -172,7 +188,11 @@ impl Parser {
 
     fn enter(&mut self) -> Result<(), CalcError> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH { Err(CalcError::TooComplex) } else { Ok(()) }
+        if self.depth > MAX_DEPTH {
+            Err(CalcError::TooComplex)
+        } else {
+            Ok(())
+        }
     }
 
     fn sum(&mut self) -> Result<Val, CalcError> {
@@ -182,8 +202,19 @@ impl Parser {
             self.next();
             self.interesting = true;
             let right = self.product()?;
-            let delta = if right.percent { left.v * right.v } else { right.v };
-            left = Val { v: if op == '+' { left.v + delta } else { left.v - delta }, percent: false };
+            let delta = if right.percent {
+                left.v * right.v
+            } else {
+                right.v
+            };
+            left = Val {
+                v: if op == '+' {
+                    left.v + delta
+                } else {
+                    left.v - delta
+                },
+                percent: false,
+            };
         }
         self.depth -= 1;
         Ok(left)
@@ -197,18 +228,31 @@ impl Parser {
                     self.next();
                     self.interesting = true;
                     let r = self.unary()?;
-                    left = Val { v: if op == '*' { left.v * r.v } else { left.v / r.v }, percent: false };
+                    left = Val {
+                        v: if op == '*' {
+                            left.v * r.v
+                        } else {
+                            left.v / r.v
+                        },
+                        percent: false,
+                    };
                 }
                 Some(Tok::Ident(w)) if w == "mod" => {
                     self.next();
                     self.interesting = true;
                     let r = self.unary()?;
-                    left = Val { v: left.v.rem_euclid(r.v), percent: false };
+                    left = Val {
+                        v: left.v.rem_euclid(r.v),
+                        percent: false,
+                    };
                 }
                 Some(Tok::Ident(w)) if (w == "of" || w == "von") && left.percent => {
                     self.next();
                     let r = self.unary()?;
-                    left = Val { v: left.v * r.v, percent: false };
+                    left = Val {
+                        v: left.v * r.v,
+                        percent: false,
+                    };
                 }
                 _ => return Ok(left),
             }
@@ -221,7 +265,10 @@ impl Parser {
             Some(Tok::Op('-')) => {
                 self.next();
                 let inner = self.unary()?;
-                Val { v: -inner.v, percent: inner.percent }
+                Val {
+                    v: -inner.v,
+                    percent: inner.percent,
+                }
             }
             Some(Tok::Op('+')) => {
                 self.next();
@@ -239,7 +286,10 @@ impl Parser {
             self.next();
             self.interesting = true;
             let exp = self.unary()?;
-            return Ok(Val { v: base.v.powf(exp.v), percent: false });
+            return Ok(Val {
+                v: base.v.powf(exp.v),
+                percent: false,
+            });
         }
         Ok(base)
     }
@@ -249,24 +299,36 @@ impl Parser {
         if let Some(Tok::Op('%')) = self.peek() {
             self.next();
             self.interesting = true;
-            v = Val { v: v.v / 100.0, percent: true };
+            v = Val {
+                v: v.v / 100.0,
+                percent: true,
+            };
         }
         Ok(v)
     }
 
     fn primary(&mut self) -> Result<Val, CalcError> {
         match self.next() {
-            Some(Tok::Num(n)) => Ok(Val { v: n, percent: false }),
+            Some(Tok::Num(n)) => Ok(Val {
+                v: n,
+                percent: false,
+            }),
             Some(Tok::LParen) => {
                 let v = self.sum()?;
                 match self.next() {
-                    Some(Tok::RParen) => Ok(Val { v: v.v, percent: v.percent }),
+                    Some(Tok::RParen) => Ok(Val {
+                        v: v.v,
+                        percent: v.percent,
+                    }),
                     _ => Err(CalcError::Syntax),
                 }
             }
             Some(Tok::Ident(name)) => {
                 if let Some(c) = constant(&name) {
-                    return Ok(Val { v: c, percent: false });
+                    return Ok(Val {
+                        v: c,
+                        percent: false,
+                    });
                 }
                 if !matches!(self.peek(), Some(Tok::LParen)) {
                     return Err(CalcError::Syntax);
@@ -286,7 +348,10 @@ impl Parser {
                     self.next();
                 }
                 self.interesting = true;
-                Ok(Val { v: function(&name, &args)?, percent: false })
+                Ok(Val {
+                    v: function(&name, &args)?,
+                    percent: false,
+                })
             }
             _ => Err(CalcError::Syntax),
         }
@@ -344,13 +409,21 @@ pub fn evaluate(input: &str, locale: Locale) -> Result<f64, CalcError> {
 }
 
 /// Evaluates and reports whether anything beyond a plain number was used.
-pub(super) fn evaluate_with_info(input: &str, locale: Locale) -> Result<(f64, String, bool), CalcError> {
+pub(super) fn evaluate_with_info(
+    input: &str,
+    locale: Locale,
+) -> Result<(f64, String, bool), CalcError> {
     let toks = tokenize(input, locale)?;
     if toks.is_empty() {
         return Err(CalcError::Syntax);
     }
     let hex_literal = input.to_lowercase().contains("0x") || input.to_lowercase().contains("0b");
-    let mut p = Parser { toks, pos: 0, depth: 0, interesting: false };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+        interesting: false,
+    };
     let v = p.sum()?;
     if p.pos != p.toks.len() {
         return Err(CalcError::Syntax);
@@ -371,8 +444,14 @@ mod tests {
     #[test]
     fn tokens() {
         assert_eq!(tokenize("1,5", Locale::De).unwrap(), vec![Tok::Num(1.5)]);
-        assert_eq!(tokenize("1,5", Locale::En).unwrap(), vec![Tok::Num(1.0), Tok::Sep, Tok::Num(5.0)]);
-        assert_eq!(tokenize("2**3", Locale::En).unwrap(), vec![Tok::Num(2.0), Tok::Op('^'), Tok::Num(3.0)]);
+        assert_eq!(
+            tokenize("1,5", Locale::En).unwrap(),
+            vec![Tok::Num(1.0), Tok::Sep, Tok::Num(5.0)]
+        );
+        assert_eq!(
+            tokenize("2**3", Locale::En).unwrap(),
+            vec![Tok::Num(2.0), Tok::Op('^'), Tok::Num(3.0)]
+        );
         assert_eq!(tokenize("3×4÷2", Locale::En).unwrap().len(), 5);
         assert!(tokenize("2 & 3", Locale::En).is_err());
     }

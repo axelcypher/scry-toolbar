@@ -47,7 +47,9 @@ fn title(h: HWND) -> String {
             return String::new();
         }
         let mut buf = vec![0u16; len + 1];
-        let n = usize::try_from(GetWindowTextW(h, &mut buf)).unwrap_or(0).min(len);
+        let n = usize::try_from(GetWindowTextW(h, &mut buf))
+            .unwrap_or(0)
+            .min(len);
         String::from_utf16_lossy(&buf[..n])
     }
 }
@@ -67,7 +69,12 @@ pub fn process_path(pid: u32) -> Option<PathBuf> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = u32::try_from(buf.len()).unwrap_or(0);
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &raw mut len);
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &raw mut len,
+        );
         let _ = CloseHandle(process);
         ok.ok()?;
         let len = usize::try_from(len).unwrap_or(0).min(buf.len());
@@ -90,7 +97,12 @@ fn is_cloaked(h: HWND) -> bool {
 }
 
 /// Shell windows that are always there and never what the user switches to.
-const SHELL_CLASSES: &[&str] = &["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+const SHELL_CLASSES: &[&str] = &[
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+];
 
 /// Whether Alt+Tab would show this window.
 fn is_switchable(h: HWND) -> bool {
@@ -127,7 +139,10 @@ fn hosted_pid(frame: HWND, frame_pid: u32) -> Option<u32> {
         }
         BOOL(1)
     }
-    let mut search = Search { frame_pid, found: None };
+    let mut search = Search {
+        frame_pid,
+        found: None,
+    };
     // SAFETY: the callback only touches `search`, which outlives the call.
     unsafe {
         let _ = EnumChildWindows(Some(frame), Some(child), LPARAM((&raw mut search) as isize));
@@ -168,7 +183,13 @@ pub fn list() -> Vec<TopWindow> {
         }
         // SAFETY: plain query.
         let minimized = unsafe { IsIconic(h) }.as_bool();
-        out.push(TopWindow { hwnd: h.0 as isize, pid, title, exe, minimized });
+        out.push(TopWindow {
+            hwnd: h.0 as isize,
+            pid,
+            title,
+            exe,
+            minimized,
+        });
     }
     out
 }
@@ -186,7 +207,8 @@ pub fn close(hwnd: isize, pid: u32) -> Result<(), String> {
         return Err("the window no longer exists".to_owned());
     }
     // SAFETY: posting WM_CLOSE to a verified window handle.
-    unsafe { PostMessageW(Some(handle(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0)) }.map_err(|e| e.message())
+    unsafe { PostMessageW(Some(handle(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+        .map_err(|e| e.message())
 }
 
 /// Brings a window to the front.

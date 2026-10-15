@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{Mutex, RwLock};
 use scry_config::Obsidian;
-use scry_core::{Action, ActionKind, Badge, Icon, Item, Preview, Provider, ProviderError, ProviderInfo, Query, Risk, Tone, async_trait};
+use scry_core::{
+    Action, ActionKind, Badge, Icon, Item, Preview, Provider, ProviderError, ProviderInfo, Query,
+    Risk, Tone, async_trait,
+};
 
 use super::index::{Note, VaultIndex, detect_vaults, index_vault, vault_name};
 use crate::web::encode;
@@ -38,7 +41,9 @@ pub struct ObsidianProvider {
 
 impl std::fmt::Debug for ObsidianProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ObsidianProvider").field("vaults", &self.configured).finish_non_exhaustive()
+        f.debug_struct("ObsidianProvider")
+            .field("vaults", &self.configured)
+            .finish_non_exhaustive()
     }
 }
 
@@ -49,7 +54,12 @@ impl ObsidianProvider {
             .vaults
             .iter()
             .filter(|v| v.path.is_dir())
-            .map(|v| (v.name.clone().unwrap_or_else(|| vault_name(&v.path)), v.path.clone()))
+            .map(|v| {
+                (
+                    v.name.clone().unwrap_or_else(|| vault_name(&v.path)),
+                    v.path.clone(),
+                )
+            })
             .collect();
         if settings.auto_detect
             && let Some(appdata) = appdata
@@ -60,7 +70,10 @@ impl ObsidianProvider {
                 }
             }
         }
-        let state = Arc::new(RwLock::new(State { vaults: Vec::new(), loading: !vaults.is_empty() }));
+        let state = Arc::new(RwLock::new(State {
+            vaults: Vec::new(),
+            loading: !vaults.is_empty(),
+        }));
         let (tx, rx) = mpsc::channel::<usize>();
         let mut watchers = Vec::new();
         for (i, (_, path)) in vaults.iter().enumerate() {
@@ -69,7 +82,9 @@ impl ObsidianProvider {
                 if let Ok(e) = res {
                     let relevant = e.paths.iter().any(|p| {
                         let s = p.to_string_lossy();
-                        s.to_lowercase().ends_with(".md") && !s.contains(".obsidian") && !s.contains(".trash")
+                        s.to_lowercase().ends_with(".md")
+                            && !s.contains(".obsidian")
+                            && !s.contains(".trash")
                     });
                     if relevant && !matches!(e.kind, notify::EventKind::Access(_)) {
                         let _ = tx.send(i);
@@ -79,7 +94,9 @@ impl ObsidianProvider {
             .and_then(|mut w| w.watch(path, RecursiveMode::Recursive).map(|()| w));
             match watcher {
                 Ok(w) => watchers.push(w),
-                Err(e) => tracing::warn!(vault = %path.display(), error = %e, "cannot watch the vault; changes appear after a restart"),
+                Err(e) => {
+                    tracing::warn!(vault = %path.display(), error = %e, "cannot watch the vault; changes appear after a restart")
+                }
             }
         }
         drop(tx);
@@ -87,47 +104,65 @@ impl ObsidianProvider {
         let exclude = settings.exclude_folders.clone();
         let full_text = settings.full_text;
         let configured = vaults.len();
-        let spawned = std::thread::Builder::new().name("scry-obsidian".to_owned()).spawn(move || {
-            let started = Instant::now();
-            let indexed: Vec<VaultIndex> =
-                vaults.iter().map(|(name, path)| index_vault(name, path, &exclude, full_text)).collect();
-            let notes: usize = indexed.iter().map(|v| v.notes.len()).sum();
-            tracing::info!(vaults = indexed.len(), notes, ms = started.elapsed().as_millis() as u64, "Obsidian indexed");
-            {
-                let mut s = worker_state.write();
-                s.vaults = indexed;
-                s.loading = false;
-            }
-            // Re-index a vault once its files stop changing.
-            while let Ok(first) = rx.recv() {
-                let mut dirty = vec![first];
-                while let Ok(i) = rx.recv_timeout(SETTLE) {
-                    if !dirty.contains(&i) {
-                        dirty.push(i);
-                    }
+        let spawned = std::thread::Builder::new()
+            .name("scry-obsidian".to_owned())
+            .spawn(move || {
+                let started = Instant::now();
+                let indexed: Vec<VaultIndex> = vaults
+                    .iter()
+                    .map(|(name, path)| index_vault(name, path, &exclude, full_text))
+                    .collect();
+                let notes: usize = indexed.iter().map(|v| v.notes.len()).sum();
+                tracing::info!(
+                    vaults = indexed.len(),
+                    notes,
+                    ms = started.elapsed().as_millis() as u64,
+                    "Obsidian indexed"
+                );
+                {
+                    let mut s = worker_state.write();
+                    s.vaults = indexed;
+                    s.loading = false;
                 }
-                for i in dirty {
-                    if let Some((name, path)) = vaults.get(i) {
-                        let fresh = index_vault(name, path, &exclude, full_text);
-                        if let Some(slot) = worker_state.write().vaults.get_mut(i) {
-                            *slot = fresh;
+                // Re-index a vault once its files stop changing.
+                while let Ok(first) = rx.recv() {
+                    let mut dirty = vec![first];
+                    while let Ok(i) = rx.recv_timeout(SETTLE) {
+                        if !dirty.contains(&i) {
+                            dirty.push(i);
+                        }
+                    }
+                    for i in dirty {
+                        if let Some((name, path)) = vaults.get(i) {
+                            let fresh = index_vault(name, path, &exclude, full_text);
+                            if let Some(slot) = worker_state.write().vaults.get_mut(i) {
+                                *slot = fresh;
+                            }
                         }
                     }
                 }
-            }
-        });
+            });
         if let Err(e) = spawned {
             tracing::error!(error = %e, "cannot start the Obsidian indexer");
             state.write().loading = false;
         }
-        Arc::new(Self { state, german, full_text, configured, _watchers: Mutex::new(watchers) })
+        Arc::new(Self {
+            state,
+            german,
+            full_text,
+            configured,
+            _watchers: Mutex::new(watchers),
+        })
     }
 
     /// For tests: a provider over a ready index.
     pub fn from_index(vaults: Vec<VaultIndex>, german: bool, full_text: bool) -> Self {
         let configured = vaults.len();
         Self {
-            state: Arc::new(RwLock::new(State { vaults, loading: false })),
+            state: Arc::new(RwLock::new(State {
+                vaults,
+                loading: false,
+            })),
             german,
             full_text,
             configured,
@@ -135,23 +170,73 @@ impl ObsidianProvider {
         }
     }
 
-    fn item(&self, vault: &VaultIndex, note: &Note, snippet: Option<String>, relevance: Option<f32>) -> Item {
+    fn item(
+        &self,
+        vault: &VaultIndex,
+        note: &Note,
+        snippet: Option<String>,
+        relevance: Option<f32>,
+    ) -> Item {
         let de = self.german;
-        let file = vault.path.join(note.rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let file = vault
+            .path
+            .join(note.rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         let without_ext = note.rel.strip_suffix(".md").unwrap_or(&note.rel);
-        let uri = format!("obsidian://open?vault={}&file={}", encode(&vault.name), encode(without_ext));
-        let location = if note.folder().is_empty() { vault.name.clone() } else { format!("{} › {}", vault.name, note.folder().replace('/', " › ")) };
+        let uri = format!(
+            "obsidian://open?vault={}&file={}",
+            encode(&vault.name),
+            encode(without_ext)
+        );
+        let location = if note.folder().is_empty() {
+            vault.name.clone()
+        } else {
+            format!("{} › {}", vault.name, note.folder().replace('/', " › "))
+        };
         let mut item = Item::new(format!("{}/{}", vault.name, note.rel), note.title.clone())
             .subtitle(snippet.unwrap_or(location))
             .icon(Icon::Builtin("note".to_owned()))
-            .action(Action::new("open", if de { "In Obsidian öffnen" } else { "Open in Obsidian" }, Risk::Safe, ActionKind::Open { target: uri }))
-            .action(Action::copy("copy-link", if de { "Link kopieren" } else { "Copy link" }, format!("[[{}]]", without_ext.rsplit('/').next().unwrap_or(without_ext))))
-            .action(Action::new("reveal", if de { "Im Explorer zeigen" } else { "Show in Explorer" }, Risk::Safe, ActionKind::Reveal { path: file.clone() }))
-            .action(Action::copy("copy-path", if de { "Pfad kopieren" } else { "Copy path" }, file.display().to_string()));
+            .action(Action::new(
+                "open",
+                if de {
+                    "In Obsidian öffnen"
+                } else {
+                    "Open in Obsidian"
+                },
+                Risk::Safe,
+                ActionKind::Open { target: uri },
+            ))
+            .action(Action::copy(
+                "copy-link",
+                if de { "Link kopieren" } else { "Copy link" },
+                format!(
+                    "[[{}]]",
+                    without_ext.rsplit('/').next().unwrap_or(without_ext)
+                ),
+            ))
+            .action(Action::new(
+                "reveal",
+                if de {
+                    "Im Explorer zeigen"
+                } else {
+                    "Show in Explorer"
+                },
+                Risk::Safe,
+                ActionKind::Reveal { path: file.clone() },
+            ))
+            .action(Action::copy(
+                "copy-path",
+                if de { "Pfad kopieren" } else { "Copy path" },
+                file.display().to_string(),
+            ));
         for tag in note.tags.iter().take(3) {
             item = item.badge(Badge::new(format!("#{tag}"), Tone::Neutral));
         }
-        item.keywords = note.aliases.iter().cloned().chain(note.tags.iter().map(|t| format!("#{t}"))).collect();
+        item.keywords = note
+            .aliases
+            .iter()
+            .cloned()
+            .chain(note.tags.iter().map(|t| format!("#{t}")))
+            .collect();
         if !note.body.is_empty() {
             item = item.preview(Preview::Markdown(note.body.chars().take(4000).collect()));
         }
@@ -175,15 +260,25 @@ fn snippet(body: &str, word: &str) -> Option<String> {
     let chars: Vec<char> = body.chars().collect();
     let start = char_at.saturating_sub(40);
     let end = (char_at + word.chars().count() + 60).min(chars.len());
-    let text: String = chars[start..end].iter().map(|c| if c.is_whitespace() { ' ' } else { *c }).collect();
+    let text: String = chars[start..end]
+        .iter()
+        .map(|c| if c.is_whitespace() { ' ' } else { *c })
+        .collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(format!("{}{}{}", if start > 0 { "…" } else { "" }, text, if end < chars.len() { "…" } else { "" }))
+    Some(format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        text,
+        if end < chars.len() { "…" } else { "" }
+    ))
 }
 
 #[async_trait]
 impl Provider for ObsidianProvider {
     fn info(&self) -> ProviderInfo {
-        ProviderInfo::local("obsidian", "Obsidian").keyword("o").icon(Icon::Builtin("note".to_owned()))
+        ProviderInfo::local("obsidian", "Obsidian")
+            .keyword("o")
+            .icon(Icon::Builtin("note".to_owned()))
     }
 
     async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
@@ -202,9 +297,12 @@ impl Provider for ObsidianProvider {
         let words = lower_words(&query.text);
         let mut out = Vec::new();
         if words.is_empty() {
-            let mut recent: Vec<(&VaultIndex, &Note)> =
-                state.vaults.iter().flat_map(|v| v.notes.iter().map(move |n| (v, n))).collect();
-            recent.sort_by(|a, b| b.1.modified.cmp(&a.1.modified));
+            let mut recent: Vec<(&VaultIndex, &Note)> = state
+                .vaults
+                .iter()
+                .flat_map(|v| v.notes.iter().map(move |n| (v, n)))
+                .collect();
+            recent.sort_by_key(|n| std::cmp::Reverse(n.1.modified));
             for (i, (v, n)) in recent.into_iter().take(RECENT).enumerate() {
                 #[allow(clippy::cast_precision_loss)]
                 let r = 1.0 - i as f32 / 100.0;
@@ -224,7 +322,10 @@ impl Provider for ObsidianProvider {
                     note.tags.join(" ").to_lowercase(),
                     note.rel.to_lowercase()
                 );
-                if words.iter().all(|w| haystack.contains(w.trim_start_matches('#'))) {
+                if words
+                    .iter()
+                    .all(|w| haystack.contains(w.trim_start_matches('#')))
+                {
                     // Title, alias or tag match: the engine ranks it by fuzzy matching.
                     out.push(self.item(vault, note, None, None));
                 } else if self.full_text && !note.body.is_empty() {
@@ -262,15 +363,30 @@ mod tests {
             name: "my vault".into(),
             path: PathBuf::from("C:/vault"),
             notes: vec![
-                note("Ideen/Launcher.md", "Launcher", "Ein eigener Launcher für Windows mit Proxmox", 10),
-                note("Homelab/Komodo.md", "Komodo", "Docker GitOps mit Proxmox und vm-docker-01", 20),
+                note(
+                    "Ideen/Launcher.md",
+                    "Launcher",
+                    "Ein eigener Launcher für Windows mit Proxmox",
+                    10,
+                ),
+                note(
+                    "Homelab/Komodo.md",
+                    "Komodo",
+                    "Docker GitOps mit Proxmox und vm-docker-01",
+                    20,
+                ),
             ],
         };
         ObsidianProvider::from_index(vec![vault], true, true)
     }
 
     fn q(text: &str) -> Query {
-        Query { raw: format!("o {text}"), text: text.into(), keyword: Some("o".into()), generation: 1 }
+        Query {
+            raw: format!("o {text}"),
+            text: text.into(),
+            keyword: Some("o".into()),
+            generation: 1,
+        }
     }
 
     #[tokio::test]
@@ -283,7 +399,11 @@ mod tests {
         let full = p.search(&q("gitops")).await.unwrap();
         assert_eq!(titles(&full), ["Komodo"]);
         assert_eq!(full[0].relevance, Some(0.4));
-        assert!(full[0].subtitle.as_deref().unwrap().contains("GitOps"), "{:?}", full[0].subtitle);
+        assert!(
+            full[0].subtitle.as_deref().unwrap().contains("GitOps"),
+            "{:?}",
+            full[0].subtitle
+        );
     }
 
     #[tokio::test]
@@ -299,9 +419,16 @@ mod tests {
         assert_eq!(it.id, "my vault/Ideen/Launcher.md");
         assert_eq!(
             it.actions[0].kind,
-            ActionKind::Open { target: "obsidian://open?vault=my%20vault&file=Ideen%2FLauncher".into() }
+            ActionKind::Open {
+                target: "obsidian://open?vault=my%20vault&file=Ideen%2FLauncher".into()
+            }
         );
-        assert_eq!(it.actions[1].kind, ActionKind::Copy { text: "[[Launcher]]".into() });
+        assert_eq!(
+            it.actions[1].kind,
+            ActionKind::Copy {
+                text: "[[Launcher]]".into()
+            }
+        );
         assert!(matches!(&it.preview, Some(Preview::Markdown(m)) if m.contains("Proxmox")));
         assert_eq!(it.subtitle.as_deref(), Some("my vault › Ideen"));
     }
@@ -316,9 +443,15 @@ mod tests {
 
     #[test]
     fn snippets() {
-        assert_eq!(snippet("short text here", "text").as_deref(), Some("short text here"));
+        assert_eq!(
+            snippet("short text here", "text").as_deref(),
+            Some("short text here")
+        );
         let long = format!("{} Ziel {}", "a ".repeat(60), "b ".repeat(60));
         let s = snippet(&long, "ziel").unwrap();
-        assert!(s.starts_with('…') && s.ends_with('…') && s.contains("Ziel"), "{s}");
+        assert!(
+            s.starts_with('…') && s.ends_with('…') && s.contains("Ziel"),
+            "{s}"
+        );
     }
 }

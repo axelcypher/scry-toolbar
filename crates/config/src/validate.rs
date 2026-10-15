@@ -232,19 +232,41 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
 fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
     let mut seen: Vec<String> = Vec::new();
     let mut keep = Vec::with_capacity(config.web.engines.len());
-    for (i, e) in std::mem::take(&mut config.web.engines).into_iter().enumerate() {
-        let path = |key: &'static str| vec![Seg::Key("web"), Seg::Key("engines"), Seg::Index(i), Seg::Key(key)];
+    for (i, e) in std::mem::take(&mut config.web.engines)
+        .into_iter()
+        .enumerate()
+    {
+        let path = |key: &'static str| {
+            vec![
+                Seg::Key("web"),
+                Seg::Key("engines"),
+                Seg::Index(i),
+                Seg::Key(key),
+            ]
+        };
         let keyword = e.keyword.trim().to_lowercase();
         if let Err(msg) = check_keyword(&keyword) {
-            ctx.push(Severity::Error, &path("keyword"), format!("{msg}; the engine is skipped"));
+            ctx.push(
+                Severity::Error,
+                &path("keyword"),
+                format!("{msg}; the engine is skipped"),
+            );
             continue;
         }
         if seen.contains(&keyword) {
-            ctx.push(Severity::Error, &path("keyword"), format!("another engine already uses \"{keyword}\"; this one is skipped"));
+            ctx.push(
+                Severity::Error,
+                &path("keyword"),
+                format!("another engine already uses \"{keyword}\"; this one is skipped"),
+            );
             continue;
         }
         if let Err(msg) = crate::local::check_engine_url(&e.url) {
-            ctx.push(Severity::Error, &path("url"), format!("{msg}; the engine is skipped"));
+            ctx.push(
+                Severity::Error,
+                &path("url"),
+                format!("{msg}; the engine is skipped"),
+            );
             continue;
         }
         seen.push(keyword.clone());
@@ -255,8 +277,16 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
         if !vault.path.is_dir() {
             ctx.push(
                 Severity::Warning,
-                &[Seg::Key("obsidian"), Seg::Key("vaults"), Seg::Index(i), Seg::Key("path")],
-                format!("{} is not a folder; the vault is ignored", vault.path.display()),
+                &[
+                    Seg::Key("obsidian"),
+                    Seg::Key("vaults"),
+                    Seg::Index(i),
+                    Seg::Key("path"),
+                ],
+                format!(
+                    "{} is not a folder; the vault is ignored",
+                    vault.path.display()
+                ),
             );
         }
     }

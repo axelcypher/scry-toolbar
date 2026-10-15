@@ -473,6 +473,7 @@ impl Engine {
             self.audit_finish(id, outcome, message);
         }
         if result.is_ok()
+            && !registered.info.transient
             && let Some(h) = &self.inner.history
             && let Err(e) = h.record(&item, query)
         {

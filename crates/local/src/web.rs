@@ -32,15 +32,26 @@ impl WebSearchProvider {
 
     /// Provider id: `web.<keyword>` with characters outside `[a-z0-9]` replaced.
     pub fn id_for(keyword: &str) -> String {
-        let safe: String = keyword.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        let safe: String = keyword
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         format!("web.{safe}")
     }
 
     fn address(&self, text: &str) -> String {
         if text.is_empty() {
             // The engine's start page.
-            return url::Url::parse(&self.engine.url.replace("{query}", ""))
-                .map_or_else(|_| self.engine.url.replace("{query}", ""), |u| u.origin().ascii_serialization());
+            return url::Url::parse(&self.engine.url.replace("{query}", "")).map_or_else(
+                |_| self.engine.url.replace("{query}", ""),
+                |u| u.origin().ascii_serialization(),
+            );
         }
         self.engine.url.replace("{query}", &encode(text))
     }
@@ -54,6 +65,7 @@ impl Provider for WebSearchProvider {
             .global(self.engine.global)
             .weight(0.6)
             .icon(Icon::Builtin("globe".to_owned()))
+            .transient()
     }
 
     async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
@@ -67,14 +79,26 @@ impl Provider for WebSearchProvider {
         let address = self.address(text);
         // Scoped by keyword (or as fallback) the result belongs on top; in a global search it is
         // a last resort.
-        let relevance = if query.keyword.is_some() || !self.engine.global { 1.0 } else { 0.05 };
+        let relevance = if query.keyword.is_some() || !self.engine.global {
+            1.0
+        } else {
+            0.05
+        };
         Ok(vec![
             Item::new("search", title)
                 .subtitle(address.clone())
                 .icon(Icon::Builtin("globe".to_owned()))
                 .relevance(relevance)
                 .action(Action::open(address.clone()))
-                .action(Action::copy("copy-url", if self.german { "Adresse kopieren" } else { "Copy address" }, address)),
+                .action(Action::copy(
+                    "copy-url",
+                    if self.german {
+                        "Adresse kopieren"
+                    } else {
+                        "Copy address"
+                    },
+                    address,
+                )),
         ])
     }
 }
@@ -92,7 +116,12 @@ mod tests {
     use super::*;
 
     fn engine(url: &str) -> WebEngine {
-        WebEngine { keyword: "g".into(), name: "Google".into(), url: url.into(), global: false }
+        WebEngine {
+            keyword: "g".into(),
+            name: "Google".into(),
+            url: url.into(),
+            global: false,
+        }
     }
 
     #[test]
@@ -104,15 +133,33 @@ mod tests {
     #[tokio::test]
     async fn builds_search_and_start_page_addresses() {
         let p = WebSearchProvider::new(engine("https://www.google.com/search?q={query}"), true);
-        let q = Query { raw: "g rust tauri".into(), text: "rust tauri".into(), keyword: Some("g".into()), generation: 1 };
+        let q = Query {
+            raw: "g rust tauri".into(),
+            text: "rust tauri".into(),
+            keyword: Some("g".into()),
+            generation: 1,
+        };
         let items = p.search(&q).await.unwrap();
         assert_eq!(items[0].title, "„rust tauri“ mit Google suchen");
         assert_eq!(
             items[0].actions[0].kind,
-            scry_core::ActionKind::Open { target: "https://www.google.com/search?q=rust%20tauri".into() }
+            scry_core::ActionKind::Open {
+                target: "https://www.google.com/search?q=rust%20tauri".into()
+            }
         );
-        let start = p.search(&Query { text: String::new(), ..q }).await.unwrap();
-        assert_eq!(start[0].actions[0].kind, scry_core::ActionKind::Open { target: "https://www.google.com".into() });
+        let start = p
+            .search(&Query {
+                text: String::new(),
+                ..q
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            start[0].actions[0].kind,
+            scry_core::ActionKind::Open {
+                target: "https://www.google.com".into()
+            }
+        );
     }
 
     #[test]
