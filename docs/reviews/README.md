@@ -26,6 +26,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
+| 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 
 ## Offene Punkte
 
@@ -35,22 +36,22 @@ nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/rev
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
 
-**Phase 2 (Stand nach Versuch 1, Note 7.6):** nicht bestanden. Zu beheben:
+**Phase 2 (Stand nach Versuch 2, Note 8.6):** bestanden. Die Befunde aus Versuch 1 sind behoben
+(`2a0d413..0282eeb`); teilweise bzw. weitgehend behoben sind nur P2-N4 (Entfernen in
+Inline-Einträgen, jetzt P2v2-M1), P2-M6 (Reste in P2v2-N5), P2-M7 (App-Verdrahtung ohne Tests) und
+P2-N13 (Tray-Reload auf dem Hauptthread, P2v2-N9). Die Reviewer-Tests aus Versuch 1 laufen als
+`app/tests/review_phase2_v1.rs` und `ui/src/review/phase-2-attempt-1.test.ts`. Offen (für einen
+Nachtrags-Review):
 
-- Hoch: Autostart folgt `general.autostart` nur beim Start; der zweite Schalter unter „Über“
-  widerspricht der Konfiguration (P2-H1).
-- Mittel: Sprache nicht reaktiv, Einstellungen erscheinen Englischnutzern deutsch (M1); Befehle
-  ohne Fensterbindung, Credential-Befehle ohne Präfixbindung (M2); gehaltenes Enter bestätigt
-  gefährliche Aktionen (M3); abgebrochene Suche bleibt nach dem Wiederöffnen „ladend“ (M4);
-  Theme „System“ und Akzent folgen Windows nicht live (M5); Backend-Meldungen und Hilfetexte nur
-  englisch (M6); App-Schicht und Settings-Seiten ohne Tests (M7); ungespeicherte Einstellungen ohne
-  Schließschutz und Konflikterkennung (M8).
-- Niedrig: Hotkey geht bei fehlgeschlagener Neuregistrierung verloren (N1); `Ctrl+Enter` fällt auf
-  die Standardaktion zurück (N2); doppelte `#each`-Schlüssel (N3); `edit.rs`: Inline-Arrays,
-  CRLF, Fehlerzählung (N4); indexbasierte Zertifikatsergebnisse, Vault-Check gegen den gespeicherten
-  Stand (N5); Startfehler im Release unsichtbar (N6); fehlende Rückmeldungen (N7);
-  Barrierefreiheit (N8); Fokus-/Vollbild-Heuristik (N9); Vorschau bei Standardbreite nie sichtbar,
-  Fensterplatzierung (N10); Doku-Abweichungen (N11); `>`-Befehle im Audit-Log (N12); synchrone
-  Befehle auf dem Hauptthread (N13); uneinheitliche Reload-Pfade (N14).
-- Reviewer-Tests: `review-tests/phase-2-attempt-1.test.ts` (nach `ui/src/review/`) und
-  `review-tests/phase-2-attempt-1.rs` (nach `app/tests/`).
+- Mittel: Leeren eines Felds in einem Inline-Eintrag (`services = [{ … }]`) wird still verworfen,
+  die Oberfläche meldet trotzdem „Gespeichert“ (P2v2-M1).
+- Niedrig: gehaltenes `Alt+Zahl`/Aktionskürzel führt die Aktion mehrfach aus (N1);
+  `settings_load` mischt aktive Konfiguration und Datei-Revision (N2); Autostart: Schreibfehler
+  unsichtbar, Grenzfall „in Windows deaktiviert“ (N3); „Beenden“ verwirft ungespeicherte
+  Einstellungen (N4); Diagnosen, Fehler der Settings-Befehle und Fenstertitel nur englisch (N5);
+  Lesefehler heißen „cannot write“ (N6); `api.providers` im Launcher ohne Freigabe (N7); doppelt
+  kodierte Zeichen in `edit.rs` (N8); Kleinigkeiten: Tray-Reload auf dem Hauptthread, dauerhaftes
+  `effects_failed`, Chip-Entfernen nach Wert, Präfix-Hinweis, CHANGELOG-Testaussage (N9).
+- Reviewer-Tests: `review-tests/phase-2-attempt-2.rs` (nach `app/tests/review_phase2_v2.rs`) und
+  `review-tests/phase-2-attempt-2.test.ts` (nach `ui/src/review/`); die `befund_`-Tests belegen M1,
+  N1, N6 und N7.
