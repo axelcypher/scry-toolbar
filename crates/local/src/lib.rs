@@ -19,6 +19,12 @@ pub mod files;
 #[cfg(windows)]
 pub mod files_win;
 pub mod obsidian;
+pub mod switcher;
+#[cfg(windows)]
+pub mod switcher_win;
+pub mod system;
+#[cfg(windows)]
+pub mod system_win;
 pub mod web;
 
 pub use apps::{AppCatalog, AppsProvider};
@@ -29,4 +35,10 @@ pub use files::{FileHit, FileIndex, FileIndexError, FilesProvider};
 #[cfg(windows)]
 pub use files_win::EverythingIndex;
 pub use obsidian::ObsidianProvider;
+pub use switcher::{SwitcherProvider, WindowEntry, WindowSource};
+#[cfg(windows)]
+pub use switcher_win::WinWindows;
+pub use system::{Completion, SystemCommand, SystemControl, SystemProvider};
+#[cfg(windows)]
+pub use system_win::WinSystem;
 pub use web::{WebSearchProvider, web_providers};
