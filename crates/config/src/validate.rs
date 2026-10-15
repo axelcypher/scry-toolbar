@@ -308,6 +308,35 @@ fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
     // share that is offline, and loading runs at start-up. The indexer checks the folder in the
     // background, tries it again later and tells in the search when it cannot be reached.
     for (i, vault) in config.obsidian.vaults.iter().enumerate() {
+        let same = |p: &std::path::Path| {
+            let norm = |p: &std::path::Path| {
+                p.to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_lowercase()
+            };
+            norm(p) == norm(&vault.path)
+        };
+        if config.obsidian.vaults[..i].iter().any(|v| same(&v.path)) {
+            let at = ctx.positions.file_index("obsidian.vaults", i);
+            ctx.push(
+                Severity::Warning,
+                &[
+                    Seg::Key("obsidian"),
+                    Seg::Key("vaults"),
+                    Seg::Index(at),
+                    Seg::Key("path"),
+                ],
+                Text::coded(
+                    "vault-duplicate",
+                    format!(
+                        "{} is listed twice; the vault is read once",
+                        vault.path.display()
+                    ),
+                )
+                .arg("path", vault.path.display()),
+            );
+        }
         if !vault.path.is_absolute() {
             // The vault's place in the file (an entry left out while loading comes before it).
             let at = ctx.positions.file_index("obsidian.vaults", i);

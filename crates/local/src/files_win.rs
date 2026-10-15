@@ -119,6 +119,7 @@ mod tests {
         }
         let index = Arc::new(EverythingIndex::new());
         let hits = index.search("ext:exe explorer", 5).unwrap();
+        assert!(!hits.is_empty(), "Everything knows explorer.exe");
         assert!(hits.len() <= 5);
         assert!(hits.iter().all(|h| h.path.is_absolute()));
         let provider = FilesProvider::new(index, &scry_config::Files::default(), false);
