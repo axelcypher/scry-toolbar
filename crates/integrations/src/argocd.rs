@@ -1,7 +1,8 @@
 //! Argo CD: the applications of an instance with their sync and health state.
 //!
-//! One request (`/api/v1/applications`) lists every application the account may see; it is
-//! cached briefly, so typing does not ask the server on every key. Results open the application
+//! One request (`/api/v1/applications`) lists every application the account may see, with only
+//! the fields Scry reads (`fields=`: no resource trees, no history); it is cached briefly, so
+//! typing does not ask the server on every key. Results open the application
 //! in the web interface and its repository; actions sync (`POST …/applications/<name>/sync`,
 //! without pruning) and refresh (`GET …/applications/<name>?refresh=normal`, which compares with
 //! Git again). Both change the server's state and are refused in read-only mode.
@@ -39,6 +40,13 @@ pub const KIND: Kind = Kind {
 
 /// Namespace of an application when the server names none (Argo CD's own).
 pub const DEFAULT_NAMESPACE: &str = "argocd";
+
+/// The fields of the application list Scry reads. Without them Argo CD sends every application
+/// with its resource tree and sync history, several megabytes on a larger instance.
+pub const LIST_FIELDS: &str = "items.metadata.name,items.metadata.namespace,items.spec.project,\
+items.spec.destination,items.spec.source,items.spec.sources,items.status.sync.status,\
+items.status.sync.revision,items.status.health,items.status.operationState.phase,\
+items.status.operationState.message";
 /// Longest operation message kept in a check.
 const MAX_MESSAGE_CHARS: usize = 200;
 
@@ -259,6 +267,8 @@ impl Application {
 pub struct ArgoCd {
     cfg: ArgoCdConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Vec<Application>>,
 }
@@ -273,10 +283,11 @@ impl std::fmt::Debug for ArgoCd {
 
 impl ArgoCd {
     pub fn new(cfg: ArgoCdConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
         }))
@@ -310,18 +321,20 @@ impl ArgoCd {
 
     /// Every application the account may see (cached).
     pub async fn applications(&self) -> Result<Arc<Vec<Application>>, ProviderError> {
-        self.cache
-            .get(|| async {
-                let req = self.auth(self.http.get("api/v1/applications")?).await?;
-                let list: List = self.http.json(req).await?;
-                Ok(list
-                    .items
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(Application::from_raw)
-                    .collect())
-            })
-            .await
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    async fn fetch(&self, http: &Http) -> Result<Vec<Application>, ProviderError> {
+        let mut url = http.url("api/v1/applications")?;
+        url.query_pairs_mut().append_pair("fields", LIST_FIELDS);
+        let req = self.auth(http.request_url(Method::GET, url)).await?;
+        let list: List = http.json(req).await?;
+        Ok(list
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(Application::from_raw)
+            .collect())
     }
 
     /// The application in the web interface.
@@ -487,7 +500,8 @@ impl Provider for ArgoCdProvider {
         }
         let a = &self.0;
         let apps = a.applications().await?;
-        Ok(apps.iter().map(|app| a.item(app)).collect())
+        let items = apps.iter().map(|app| a.item(app)).collect();
+        Ok(common::mark_stale(items, a.cache.stale(), &a.ctx))
     }
 
     async fn execute(
@@ -557,9 +571,8 @@ impl StatusSource for ArgoCd {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let apps = self.applications().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let apps = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         Ok(apps
             .iter()
             .map(|app| {
@@ -651,6 +664,7 @@ mod tests {
     async fn mock_apps(server: &MockServer) {
         Mock::given(method("GET"))
             .and(path("/api/v1/applications"))
+            .and(query_param("fields", LIST_FIELDS))
             .and(header("Authorization", "Bearer abc-123"))
             .respond_with(ResponseTemplate::new(200).set_body_raw(APPS, "application/json"))
             .mount(server)
