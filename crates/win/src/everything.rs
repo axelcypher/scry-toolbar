@@ -195,13 +195,18 @@ pub fn is_running() -> bool {
 }
 
 /// A query: search, maximum, time limit, when it was asked, where the answer goes.
+/// A query for the reply thread: search, most results, the deadline of the query (when its
+/// caller stops waiting) and where the answer goes.
 type Job = (
     String,
     u32,
-    Duration,
     Instant,
     mpsc::Sender<Result<Vec<Found>, EverythingError>>,
 );
+
+/// How much longer than its time limit a caller waits for the reply thread to hand over the
+/// result (the thread itself stops at the query's deadline).
+const HANDOVER: Duration = Duration::from_millis(500);
 
 /// Client for Everything's IPC; create one and share it (each owns a reply thread).
 #[derive(Debug)]
@@ -278,10 +283,10 @@ impl Everything {
                 // chosen at random per process.
                 let key = std::collections::hash_map::RandomState::new();
                 let (mut counter, mut last) = (0u64, 0u32);
-                while let Ok((search, max, timeout, asked, reply)) = rx.recv() {
-                    // A query its caller already gave up on (Everything was slow) is not run:
-                    // queued, it would only make the following queries late as well.
-                    if asked.elapsed() > timeout {
+                while let Ok((search, max, deadline, reply)) = rx.recv() {
+                    // A query whose time is up (Everything was slow with the one before) is not
+                    // run: queued, it would only make the following queries late as well.
+                    if Instant::now() >= deadline {
                         let _ = reply.send(Err(EverythingError::Timeout));
                         continue;
                     }
@@ -293,7 +298,7 @@ impl Everything {
                         low = low % 0xFFFF + 1;
                     }
                     last = low;
-                    let _ = reply.send(run_query(hwnd, REPLY_TAG | low, &search, max, timeout));
+                    let _ = reply.send(run_query(hwnd, REPLY_TAG | low, &search, max, deadline));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -303,7 +308,9 @@ impl Everything {
         Ok(Self { jobs: tx })
     }
 
-    /// Runs a query in Everything's search syntax.
+    /// Runs a query in Everything's search syntax. `timeout` is the whole time the query may
+    /// take, from now: waiting behind an earlier query, sending it to Everything and waiting
+    /// for the answer share one deadline.
     pub fn query(
         &self,
         search: &str,
@@ -311,10 +318,11 @@ impl Everything {
         timeout: Duration,
     ) -> Result<Vec<Found>, EverythingError> {
         let (tx, rx) = mpsc::channel();
+        let deadline = Instant::now() + timeout;
         self.jobs
-            .send((search.to_owned(), max_results, timeout, Instant::now(), tx))
+            .send((search.to_owned(), max_results, deadline, tx))
             .map_err(|_| EverythingError::Unavailable("thread stopped".to_owned()))?;
-        rx.recv_timeout(timeout + Duration::from_secs(1))
+        rx.recv_timeout(timeout + HANDOVER)
             .unwrap_or(Err(EverythingError::Timeout))
     }
 }
@@ -352,12 +360,13 @@ fn create_reply_window() -> Result<HWND, String> {
     }
 }
 
+/// Sends one query and waits for its answer, both until `deadline`.
 fn run_query(
     reply: HWND,
     id: u32,
     search: &str,
     max: u32,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Vec<Found>, EverythingError> {
     let target = find_window().ok_or(EverythingError::NotRunning)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -376,7 +385,10 @@ fn run_query(
         });
     });
     let mut result = 0usize;
-    let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+    // The send may take what is left of the query's time, no more (at least 1 ms: 0 would not
+    // wait at all).
+    let left = deadline.saturating_duration_since(Instant::now());
+    let timeout_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
     // SAFETY: `cds` and `buf` stay alive for the synchronous call; Everything copies the data.
     let sent = unsafe {
         SendMessageTimeoutW(
@@ -396,8 +408,8 @@ fn run_query(
     if sent.0 == 0 || result == 0 {
         return Err(EverythingError::Timeout);
     }
-    // Pump messages until the reply arrives.
-    let deadline = Instant::now() + timeout;
+    // Pump messages until the reply arrives, within the same deadline: the send does not start
+    // a second wait.
     loop {
         if let Some(data) = REPLY.with(|r| r.borrow_mut().take()) {
             return parse_reply(&data);

@@ -30,6 +30,54 @@
 - Docs: a section per system in `docs/integrations.md` (rights of the account or token, how to
   create it) and the keys in `docs/configuration.md`.
 
+### Follow-ups: phase 5 attempt 2 (8.6), phase 4 attempt 4 (8.9), phase 3 attempt 6 (8.9)
+
+- P5v2-M1: Home Assistant no longer takes the 401 of the area template for a rejected token.
+  Every token without administrator rights gets it; such a token now only loses the area names
+  (documented), search, actions and status keep working, and the template is not sent with that
+  token again until the token or the configuration changes. Only a 401 on the states, an entity
+  or a service call counts as a rejection.
+- P5v2-M2: OPNsense, UniFi, authentik, Traefik, Gitea and GitHub no longer send a rejected key
+  on every search: `common::SignInGuard` (now with the kind of credential and the module's test
+  of what rejects it, `SignInGuard::note`) waits a minute, then twice as long up to 30 minutes,
+  for search, actions and polls alike; a changed secret or entry is tried at once. Rejected
+  means 401, and the 403 authentik ("Token invalid/expired") and GitHub (failed-login limit)
+  answer a bad token with; a rejection is no gap of one list or owner, and no further owner or
+  repository is asked with it. Traefik without a password waits the same way.
+- P5v2-N1: the *stale* badge marks only the lists that show an old answer (OPNsense gateways,
+  interfaces and services, UniFi devices and clients each on their own); the guard's message
+  names the credential ("as soon as the token changes"); requests under way together count as
+  one attempt and double the wait once; one rule for how long an old answer is kept,
+  `common::stale_limit` (ten times the cache time, at most 15 minutes), also for workflow
+  verdicts, the OPNsense firmware check and the health of authentik's outposts (documented in
+  `docs/integrations.md`, "Status overview").
+- P4v4-N1: unit tests in `kubernetes.rs`, `komodo.rs` and `pbs.rs` for the time limit of carried
+  parts and their *stale* badge, and for the owners resolved after the carry-over; the parts are
+  named by constants (Kubernetes resources, Komodo's requests, the lists of OPNsense, authentik
+  and Traefik).
+- P4v3-N2: tests against local servers connect patiently (30 s) instead of within 4 s
+  (`scry-net` unit tests, `tls_e2e`, the phase 1 reviewer tests, the integrations' unit tests);
+  an integration entry with its own `timeout` may also take that long to connect (otherwise
+  4 s), so the reviewer tests with `timeout = "60s"` are patient as well.
+- P4v3-N3 rest: "Check connection" in the settings no longer shows a result that arrives after
+  a save; it asked the configuration from before (component test).
+- P3v6-N1: an Everything query has one deadline: sending it and waiting for the answer share the
+  time limit (no fresh wait after a slow send), and the caller waits only a moment longer for the
+  hand-over. The limit is the engine's search time limit (`search.timeout`, 1.5 s by default,
+  `EverythingIndex::set_timeout`) instead of a fixed 2 s, so Everything is not kept busy with an
+  answer nobody sees. Test `crates/win/tests/everything_deadline.rs`; the late-answer test in
+  `app/tests/review_phase3_v1.rs` uses a stand-in under an instance of its own and runs even
+  while the real Everything runs.
+- Everything (`fd6d123`, before this round): queries are sent without `SMTO_ABORTIFHUNG`, so an
+  Everything that is busy indexing (Windows takes it for hung) still answers within the time
+  limit instead of failing at once; a really hung one costs that limit per query, without a
+  queue building up. The two tests against the real Everything run only on request
+  (`cargo test -p scry-win live_query -- --ignored`, `cargo test -p scry-local live_search --
+  --ignored`; see the README).
+- Reviewer tests adopted: `crates/integrations/tests/review_phase5_v2.rs`,
+  `review_phase4_v4.rs` and `crates/win/tests/review_phase3_v6.rs`; `review_phase5_v1.rs`
+  adapted to the narrower *stale* badge.
+
 ### Phase 5 – review round 1 (8.2) fixed
 
 - P5-H1: a password DSM rejects is no longer sent on every search and poll

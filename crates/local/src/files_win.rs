@@ -1,6 +1,7 @@
 //! The Everything backend of the file search (Windows).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -8,19 +9,54 @@ use scry_win::everything::{Everything, EverythingError, Found};
 
 use crate::files::{FileHit, FileIndex, FileIndexError};
 
-/// How long Everything may take to answer a query.
-const TIMEOUT: Duration = Duration::from_secs(2);
-
 /// Everything's IPC as a [`FileIndex`]. The reply thread starts with the first query; when it
 /// cannot start or stops, the next query starts it again.
-#[derive(Debug, Default)]
+///
+/// **Time limit.** A query may take as long as the engine waits for the file search, the
+/// search time limit (`search.timeout`, 1.5 s by default), and no longer: an answer after that
+/// would never be shown, and the Everything thread would stay busy with it while the next
+/// query waits. The app passes the configured limit with [`EverythingIndex::set_timeout`];
+/// [`EverythingIndex::new`] starts with the default. Sending the query and waiting for the
+/// answer share that one limit (see [`Everything::query`]).
+#[derive(Debug)]
 pub struct EverythingIndex {
     client: Mutex<Option<Arc<Everything>>>,
+    /// The time limit of a query, in milliseconds.
+    timeout_ms: AtomicU64,
+}
+
+impl Default for EverythingIndex {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The default time limit of a query: the default of `search.timeout`.
+fn default_timeout() -> Duration {
+    scry_config::Search::default().timeout.get()
 }
 
 impl EverythingIndex {
     pub fn new() -> Self {
-        Self::default()
+        let index = Self {
+            client: Mutex::new(None),
+            timeout_ms: AtomicU64::new(0),
+        };
+        index.set_timeout(default_timeout());
+        index
+    }
+
+    /// Sets the time limit of a query: the engine's search time limit (`search.timeout`).
+    pub fn set_timeout(&self, timeout: Duration) {
+        let ms = u64::try_from(timeout.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        self.timeout_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// The time limit of a query.
+    pub fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms.load(Ordering::Relaxed))
     }
 
     fn client(&self) -> Result<Arc<Everything>, FileIndexError> {
@@ -56,7 +92,7 @@ fn index_error(e: EverythingError) -> FileIndexError {
 impl FileIndex for EverythingIndex {
     fn search(&self, query: &str, max: u32) -> Result<Vec<FileHit>, FileIndexError> {
         let client = self.client()?;
-        match client.query(query, max, TIMEOUT) {
+        match client.query(query, max, self.timeout()) {
             Ok(found) => Ok(found.into_iter().map(hit).collect()),
             Err(e) => {
                 if matches!(e, EverythingError::Unavailable(_)) {
@@ -96,6 +132,24 @@ mod tests {
             index_error(EverythingError::Unavailable("thread stopped".into())),
             FileIndexError::Failed(m) if m.contains("thread stopped")
         ));
+    }
+
+    #[test]
+    fn a_query_gets_the_search_time_limit() {
+        let index = EverythingIndex::new();
+        assert_eq!(
+            index.timeout(),
+            scry_config::Search::default().timeout.get()
+        );
+        assert_eq!(index.timeout(), Duration::from_millis(1500));
+        index.set_timeout(Duration::from_millis(800));
+        assert_eq!(index.timeout(), Duration::from_millis(800));
+        index.set_timeout(Duration::ZERO);
+        assert_eq!(
+            index.timeout(),
+            Duration::from_millis(1),
+            "never no time at all"
+        );
     }
 
     /// The tests that talk to Everything run one after the other: a real Everything answers a

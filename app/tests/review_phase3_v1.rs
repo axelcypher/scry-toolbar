@@ -3,9 +3,11 @@
 //!
 //! Das Modul `icons` der App ist privat. Der Test bindet deshalb die Quelldatei
 //! `app/src/icons.rs` mit `#[path]` ein (mit einem Ersatz für `crate::state`); die Datei selbst
-//! wird nicht verändert. Die Everything-Tests starten in diesem Prozess ein unsichtbares
-//! Ersatzfenster mit der Fensterklasse von Everything (`EVERYTHING_TASKBAR_NOTIFICATION`); ein
-//! echtes Everything darf dabei nicht laufen (sonst überspringen sie sich).
+//! wird nicht verändert. Der Everything-Test startet in diesem Prozess ein unsichtbares
+//! Ersatzfenster mit der Fensterklasse einer eigenen Everything-Instanz
+//! (`EVERYTHING_TASKBAR_NOTIFICATION_(scry-test-p3v1)`, gewählt mit `set_instance`).
+//! Angepasst nach P3v6-N1 (Abnahme Phase 3, Versuch 6): Er läuft deshalb auch, wenn das echte
+//! Everything läuft, statt sich zu überspringen; das echte wird dabei nicht gefragt.
 //!
 //! Die Tests, die Befunde belegten (vorher mit dem Präfix `befund_`), bestehen nach der Behebung
 //! und tragen das Präfix nicht mehr. Angepasst: `note()` baut Notizen über `Note::new` (seit
@@ -336,7 +338,8 @@ mod win32 {
 }
 
 mod fake_everything {
-    //! A stand-in for Everything's IPC window: answers like Everything does, after the query
+    //! A stand-in for Everything's IPC window under an instance of its own ([`INSTANCE`], so a
+    //! real Everything may run beside it): answers like Everything does, after the query
     //! message has returned; the query "slow" is answered only after 600 ms.
 
     use std::cell::RefCell;
@@ -347,6 +350,9 @@ mod fake_everything {
     use std::time::{Duration, Instant};
 
     use super::win32::*;
+
+    /// The Everything instance of the stand-in (`files.instance`).
+    pub const INSTANCE: &str = "scry-test-p3v1";
 
     struct Pending {
         reply: usize,
@@ -422,7 +428,10 @@ mod fake_everything {
             let flag = stop.clone();
             let (ready_tx, ready_rx) = mpsc::channel();
             let thread = std::thread::spawn(move || {
-                let hwnd = hidden_window("EVERYTHING_TASKBAR_NOTIFICATION", proc_);
+                let hwnd = hidden_window(
+                    &format!("EVERYTHING_TASKBAR_NOTIFICATION_({INSTANCE})"),
+                    proc_,
+                );
                 let _ = ready_tx.send(!hwnd.is_null());
                 while !flag.load(Ordering::SeqCst) {
                     // SAFETY: waits for and dispatches this thread's messages.
@@ -491,10 +500,15 @@ mod fake_everything {
 /// `REPLY_ID`, und es gibt nur ein Antwortfenster).
 #[test]
 fn everything_late_answer_is_not_taken_for_the_next_query() {
-    if scry_win::everything::is_running() {
-        eprintln!("Everything läuft: Test übersprungen");
-        return;
+    /// Talks to the instance of the stand-in while it lives, then to the default one again.
+    struct OwnInstance;
+    impl Drop for OwnInstance {
+        fn drop(&mut self) {
+            scry_win::everything::set_instance(None);
+        }
     }
+    scry_win::everything::set_instance(Some(fake_everything::INSTANCE));
+    let _instance = OwnInstance;
     let _fake = fake_everything::Fake::start();
     assert!(scry_win::everything::is_running());
     let client = scry_win::everything::Everything::start().unwrap();

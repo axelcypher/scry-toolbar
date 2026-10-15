@@ -86,7 +86,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 
 | Key | Default | Range | Description |
 |---|---|---|---|
-| `timeout` | `"1500ms"` | 100ms–30s | Time a provider has to answer; later results are dropped and the provider shows "timed out". |
+| `timeout` | `"1500ms"` | 100ms–30s | Time a provider has to answer; later results are dropped and the provider shows "timed out". It is also the time limit of an Everything query (sending it and waiting for the answer together), so Everything is never kept busy with an answer nobody would see. |
 | `remote_debounce` | `"120ms"` | 0–1s | Pause after the last keystroke before remote systems are asked. |
 | `max_results` | `100` | 10–500 | Results kept per query. |
 | `frecency` | `true` | | Rank by how often and how recently a result was chosen. |
@@ -222,7 +222,7 @@ instance. Every entry has these common keys:
 | `keyword` | type default | Keyword for this instance. |
 | `mode` | `"full"` | `"full"` or `"read-only"`. |
 | `poll_interval` | type default | 10s–1d. Status polling. |
-| `timeout` | type default | 1s–120s. Request timeout. |
+| `timeout` | type default | 1s–120s. Request timeout; when set, also the time a connection may take to be established (otherwise 4 s). |
 | `tls` | | See [TLS](#tls). |
 
 ### `services`

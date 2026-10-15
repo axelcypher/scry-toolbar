@@ -64,6 +64,17 @@ $env:SCRY_BLESS = 1; cargo test -p scry-config; Remove-Item Env:SCRY_BLESS
 The Credential Manager test writes and deletes a credential named `scry-test/<pid>-<line>` of the
 current user.
 
+Two tests ask the real, running Everything and are left out of a normal run (their result
+depends on Everything, which may be busy indexing a build). Run them on request:
+
+```powershell
+cargo test -p scry-win live_query -- --ignored
+cargo test -p scry-local live_search -- --ignored
+```
+
+The other Everything tests use an invisible stand-in window under an instance of their own
+(`set_instance`), so they run, and leave the real Everything alone, whether it runs or not.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
