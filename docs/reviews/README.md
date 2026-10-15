@@ -30,9 +30,11 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
 | 2 – Launcher shell (Nachtrag) | 4 | 8.9 | bestanden | [phase-2-attempt-4.md](phase-2-attempt-4.md) |
 | 2 – Launcher shell (Nachtrag) | 5 | 8.7 | bestanden | [phase-2-attempt-5.md](phase-2-attempt-5.md) |
+| 2 – Launcher shell (Nachtrag) | 6 | 8.9 | bestanden | [phase-2-attempt-6.md](phase-2-attempt-6.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
+| 3 – Local sources (Nachtrag) | 4 | 8.9 | bestanden | [phase-3-attempt-4.md](phase-3-attempt-4.md) |
 
 ## Offene Punkte
 
@@ -42,39 +44,42 @@ nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/rev
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
 
-**Phase 2 (Stand nach Versuch 5, Nachtrag, Note 8.7):** bestanden. Die Befunde aus Versuch 1 bis
-3 sind behoben (`2a0d413..0282eeb`, `84cae14..b7503d6`, `a8fa257`), die aus Versuch 4 mit
-`a5ffbe6`: P2v4-N2 vollständig, P2v4-N1 teilweise (Hilfetext nennt die Voreinstellung, Knopf
-„Voreinstellung „g““). Die englischen Details (Pfadfehler, serde-Typnamen) bleiben als
-dokumentierter Rückfall. Die Reviewer-Tests aus Versuch 1 bis 4 laufen als
-`app/tests/review_phase2_v1.rs` bis `_v4.rs` und `ui/src/review/phase-2-attempt-1.test.ts` bis
-`-4.test.ts`. Offen (für einen kurzen Nachtrags-Review):
-
-- Mittel: Ist die Ersatzsuche in der Datei abgeschaltet (`fallback = ""`), wirkt der Knopf
-  „Voreinstellung „g““ nicht. `equal` in `diff.ts` hält `''` und `null` für gleich, das Fenster
-  sieht keine Änderung; mit einer weiteren Änderung wird das Entfernen doch geschickt (P2v5-M1).
-- Niedrig: Nach dem Klick zeigt das Feld „leer: aus“, und der Knopf bleibt stehen (P2v5-N1).
-- Reviewer-Tests: `review-tests/phase-2-attempt-5.test.ts` (nach `ui/src/review/`); die zwei
-  `befund_`-Tests belegen M1 und N1.
-
-**Phase 3 (Stand nach Versuch 3, Nachtrag, Note 8.9):** bestanden. Alle Befunde aus Versuch 1
-(`681d32f..ebd9475`) und Versuch 2 (`a5ffbe6`: P3v2-M1, N1–N4, N6 vollständig, N5 weitgehend) sind
-behoben. Die Reviewer-Tests aus Versuch 1 und 2 laufen als `app/tests/review_phase3_v1.rs`,
-`_v2.rs` und `ui/src/review/phase-3-attempt-1.test.ts`, `-2.test.ts`. Offen (Politur, kein
-weiterer Nachtrags-Review nötig):
+**Phase 2 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Die Befunde aus Versuch 1 bis
+4 sind behoben (`2a0d413..0282eeb`, `84cae14..b7503d6`, `a8fa257`, `a5ffbe6`), die aus Versuch 5
+mit `6bf841b`: P2v5-M1 und N1 vollständig (der Knopf „Voreinstellung „g““ wirkt auch bei
+`fallback = ""`, das Feld zeigt danach die Voreinstellung). Die englischen Details (Pfadfehler,
+serde-Typnamen) bleiben als dokumentierter Rückfall. Die Reviewer-Tests aus Versuch 1 bis 5 laufen
+als `app/tests/review_phase2_v1.rs` bis `_v4.rs` und `ui/src/review/phase-2-attempt-1.test.ts` bis
+`-5.test.ts`. Offen (Politur, kein weiterer Nachtrags-Review nötig):
 
 - Niedrig:
-  - Ein Eintrag, der keine Tabelle ist (Text in einer Inline-Liste von Suchmaschinen), verschiebt
-    die Positionen weiter (P3v3-N1).
-  - Die Warnung zu einem relativen Vault-Pfad und Keyword-Kollisionen von Integrationen nennen
-    nach einem übersprungenen Eintrag den Index im Fenster statt in der Datei (N2).
-  - Derselbe Vault-Ordner zweimal eingetragen wird doppelt indexiert (N3).
-  - Die Reparaturschleife des toleranten Ladens ist quadratisch: 2000 kaputte Einträge kosten
-    ~1 s (Release) je Laden (N4).
-  - Kleinigkeiten (N5): Ordner mit Punkt im Namen zählen für den Watcher nicht; `launcher.md`
-    nennt die alte Tausenderregel; die Everything-Kennung hat 16 Bit („not guessable“ zu stark),
-    der Live-Test gegen ein echtes Everything steht aus; kein Hinweis „wird indexiert“, solange
-    eine Freigabe im ersten Lauf noch geprüft wird.
-- Reviewer-Tests: `review-tests/phase-3-attempt-3.rs` (nach `app/tests/review_phase3_v3.rs`) und
-  `review-tests/phase-3-attempt-3.test.ts` (nach `ui/src/review/`). Die `befund_`-Tests belegen
-  N1, N2 und N3.
+  - `equal` und `diffOps` sind sich bei einem leeren Text, wo nichts gesetzt war, uneinig
+    (ungespeichert ohne Operation). Über die Oberfläche ist das heute nicht erreichbar (P2v6-N1).
+  - Nach dem Klick auf „Voreinstellung“ führt der Weg zurück zu „aus“ nur über eine zweite
+    Eingabe (P2v6-N2).
+- Reviewer-Tests: `review-tests/phase-2-attempt-6.test.ts` (nach `ui/src/review/`). Der
+  `befund_`-Test belegt N1.
+
+**Phase 3 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Alle Befunde aus Versuch 1
+(`681d32f..ebd9475`) und Versuch 2 (`a5ffbe6`) sind behoben. Aus Versuch 3 sind P3v3-N1 bis N3
+vollständig und N5 weitgehend behoben (`6bf841b`). Der Live-Test gegen ein echtes Everything läuft
+jetzt und besteht, damit ist auch der Rest von P3v2-N5 erledigt. P3v3-N4 (quadratische
+Reparaturschleife, ~1 s für 2000 kaputte Einträge) bleibt bewusst offen; das ist vertretbar und
+sollte beim nächsten Umbau von `load_tolerant` erledigt werden. Die Reviewer-Tests aus Versuch 1
+bis 3 laufen als `app/tests/review_phase3_v1.rs` bis `_v3.rs` und
+`ui/src/review/phase-3-attempt-1.test.ts` bis `-3.test.ts`. Offen (Politur, kein weiterer
+Nachtrags-Review nötig):
+
+- Niedrig:
+  - Gelöschte oder umbenannte Dateien mit einer Endung außerhalb von `noise` (eine DLL, sicheres
+    Speichern über `*.new`) lassen die Anwendungsliste wieder neu lesen. Das nimmt einen Teil
+    von P3v2-N4 zurück (P3v4-N1).
+  - Kleinigkeiten (N2):
+    - Der Kommentar in `everything.rs:278` sagt noch „not guessable“.
+    - `same_folder` und der Hinweis „werden noch indexiert“ haben keinen eigenen Test.
+    - Ein doppelter Vault wird ohne Warnung zusammengelegt.
+    - Bei einer Liste nur aus Texten kommt eine englische Formmeldung.
+    - Die eingebauten Live-Tests bestünden auch mit einer leeren Antwort.
+  - P3v3-N4 (siehe oben).
+- Reviewer-Tests: `review-tests/phase-3-attempt-4.rs` (nach `app/tests/review_phase3_v4.rs`). Die
+  zwei `befund_`-Tests belegen N1.
