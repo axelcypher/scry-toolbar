@@ -102,8 +102,31 @@ describe('Integrations page', () => {
 
   it('offers every system type', () => {
     render(Integrations, { props: { schema, value: {} } });
-    for (const system of ['Proxmox VE', 'Proxmox Backup Server', 'Komodo', 'Docker', 'Glances', 'Kubernetes', 'Argo CD']) {
+    for (const system of [
+      'Proxmox VE',
+      'Proxmox Backup Server',
+      'Komodo',
+      'Docker',
+      'Glances',
+      'Kubernetes',
+      'Argo CD',
+      'Home Assistant',
+      'OPNsense',
+      'UniFi Network',
+      'Synology DSM',
+      'HashiCorp Vault',
+    ]) {
       expect(screen.getByRole('button', { name: `Add ${system}` })).toBeTruthy();
+    }
+  });
+
+  it('shows the fields of a new Home Assistant entry with their labels', async () => {
+    setLanguage('de');
+    render(Integrations, { props: { schema, value: {} } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Home Assistant hinzufügen' }));
+    expect(screen.getByText('new-1')).toBeTruthy();
+    for (const label of ['Adresse', 'Token', 'Domänen', 'Status-Entitäten']) {
+      expect(screen.getAllByText(label).length, label).toBeGreaterThan(0);
     }
   });
 

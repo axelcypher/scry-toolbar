@@ -11,7 +11,7 @@
     value = $bindable(),
   }: { schema: JsonSchema; value: Record<string, unknown[]> } = $props();
 
-  // One section per integration type; this phase knows the service catalogue.
+  // One section per integration type, the service catalogue first.
   const types: { key: string; def: string; title: () => string; empty: () => string; add: () => string }[] = [
     { key: 'services', def: 'ServiceConfig', title: () => tx('services.title'), empty: () => tx('services.empty'), add: () => tx('add.service') },
     ...(
@@ -23,6 +23,11 @@
         ['glances', 'GlancesConfig', 'Glances'],
         ['kubernetes', 'KubernetesConfig', 'Kubernetes'],
         ['argocd', 'ArgoCdConfig', 'Argo CD'],
+        ['homeassistant', 'HomeAssistantConfig', 'Home Assistant'],
+        ['opnsense', 'OpnsenseConfig', 'OPNsense'],
+        ['unifi', 'UnifiConfig', 'UniFi Network'],
+        ['synology', 'SynologyConfig', 'Synology DSM'],
+        ['vault', 'VaultServerConfig', 'HashiCorp Vault'],
       ] as const
     ).map(([key, def, label]) => ({
       key,
