@@ -28,7 +28,9 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
+| 2 – Launcher shell (Nachtrag) | 4 | 8.9 | bestanden | [phase-2-attempt-4.md](phase-2-attempt-4.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
+| 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 
 ## Offene Punkte
 
@@ -38,42 +40,43 @@ nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/rev
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
 
-**Phase 2 (Stand nach Versuch 3, Nachtrag, Note 8.8):** bestanden. Die Befunde aus Versuch 1 sind
-behoben (`2a0d413..0282eeb`), die aus Versuch 2 ebenfalls (`84cae14..b7503d6`): P2v2-M1 und
-N2–N9 vollständig, N1 weitgehend (Rest: P2v3-N1). Die Reviewer-Tests aus Versuch 1 und 2 laufen
-als `app/tests/review_phase2_v1.rs`, `app/tests/review_phase2_v2.rs`,
-`ui/src/review/phase-2-attempt-1.test.ts` und `ui/src/review/phase-2-attempt-2.test.ts`. Offen
-(für einen weiteren Nachtrags-Review):
+**Phase 2 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Die Befunde aus Versuch 1 sind
+behoben (`2a0d413..0282eeb`), die aus Versuch 2 (`84cae14..b7503d6`) und die aus Versuch 3
+(`a8fa257`) ebenfalls: P2v3-M1 (Ersatzsuche abschalten, Schema-Marke `x-empty-disables`), N1
+(gehaltenes `Tab` im Aktionspanel) und N2 (Speichern ohne Wirkung lädt neu und gilt als Antwort)
+vollständig, N3 weitgehend. Die englischen Details (Pfadfehler, serde-Typnamen) bleiben als
+dokumentierter Rückfall. Die Reviewer-Tests aus Versuch 1 bis 3 laufen als
+`app/tests/review_phase2_v1.rs` bis `_v3.rs` und `ui/src/review/phase-2-attempt-1.test.ts` bis
+`-3.test.ts`. Offen (Politur, kein weiterer Nachtrags-Review nötig):
 
-- Mittel: Die Ersatzsuche lässt sich im Einstellungsfenster nicht abschalten. Ein geleertes Feld
-  entfernt den Schlüssel, und es gilt wieder `"g"`. Hat die Datei ein eigenes Keyword, meldet das
-  Fenster dabei „Gespeichert“ (P2v3-M1).
+- Niedrig: Die Ersatzsuche hat im Fenster keinen Weg zurück zur Voreinstellung `g`; Platzhalter
+  und Hilfetext nennen sie nicht (P2v4-N1). Kleinigkeiten (N2): toter Zweig `code: 'unchanged'` in
+  `failureText`; `settings.md` beschreibt das Neulesen nach „unverändert“ und das Abschalten der
+  Ersatzsuche nicht; `set` prüft die Form von Listeneinträgen nur in eine Richtung (die Prüfung
+  beim Speichern fängt den Rest ab); irreführender Kommentar in `Launcher.test.ts:266`.
+- Reviewer-Tests: `review-tests/phase-2-attempt-4.rs` (nach `app/tests/review_phase2_v4.rs`) und
+  `review-tests/phase-2-attempt-4.test.ts` (nach `ui/src/review/`); alle bestehen.
+
+**Phase 3 (Stand nach Versuch 2, Note 8.7):** bestanden. Alle Befunde aus Versuch 1 (P3-H1,
+H2, M1–M4, N1–N9) sind behoben (`681d32f..ebd9475`). Die Reviewer-Tests aus Versuch 1 laufen als
+`app/tests/review_phase3_v1.rs` und `ui/src/review/phase-3-attempt-1.test.ts`. Offen (für einen
+Nachtrags-Review):
+
+- Mittel: Überspringt das Laden eine fehlerhafte Suchmaschine oder einen Vault ohne Pfad,
+  bearbeitet, ersetzt oder entfernt das Einstellungsfenster beim Speichern einen anderen Eintrag
+  als den gezeigten und meldet „Gespeichert“ (P3v2-M1). Die Indizes werden nur für Integrationen
+  übersetzt.
 - Niedrig:
-  - Gehaltenes `Tab` schließt das Aktionspanel gleich wieder, weil das Panel `e.repeat` nicht
-    prüft (N1).
-  - Nach „Nicht gespeichert: keine Änderung“ bleibt das Formular ungespeichert; Schließen und
-    Beenden lassen sich nur über „Verwerfen“ auflösen (N2).
-  - Kleinigkeiten (N3): `refused_backdrop` hängt von der Reihenfolge der Fenster ab; englische
-    Details (Pfadfehler, serde-Typnamen); `set` prüft in Inline-Listen nicht, dass ein Eintrag
-    eine Tabelle bleibt.
-- Reviewer-Tests: `review-tests/phase-2-attempt-3.rs` (nach `app/tests/review_phase2_v3.rs`) und
-  `review-tests/phase-2-attempt-3.test.ts` (nach `ui/src/review/`). Die `befund_`-Tests belegen M1
-  und N1.
-
-**Phase 3 (Stand nach Versuch 1, Note 7.5):** nicht bestanden. Zu beheben:
-
-- Hoch: Pfade mit Mehrbyte-Zeichen an Byte 17 lassen den `scry-icon`-Handler panisch abbrechen und
-  beenden den Prozess (P3-H1); eingebaute Suchmaschinen lassen sich in den Einstellungen nicht
-  hinzufügen, ändern oder entfernen, solange `scry.toml` kein `[web]` hat (P3-H2).
-- Mittel: verspätete Everything-Antwort gilt für die nächste Anfrage (M1); Vaults auf nicht
-  erreichbaren Freigaben blockieren Start und Tray-Neuladen je ~21 s (M2); Obsidian-Volltext
-  schreibt bei jedem Tastendruck alle Notizen klein (M3); ein Fehler in `[web]`, `[files]`, `[apps]`
-  oder `[obsidian]` setzt den ganzen Abschnitt zurück, Ausschlüsse fallen weg (M4).
-- Niedrig: Panik im Obsidian-Ausschnitt bei „İ“ (N1); `cb` filtert nicht (N2); Rechner:
-  „Rechnung kopieren“, `=sqrt 2`, deutsche Eingaben (N3); Anwendungen: wirkungslose Ordnergrenze,
-  versteckte Uninstaller-Tools, spätes Aktualisieren, `>reload` ohne Wirkung auf Caches (N4);
-  Obsidian-Aliasse und Neuindexierung (N5); Icon-Dienst und Netzlaufwerke (N6); Everything-Syntax
-  umgeht das globale Ranking (N7); Doku und `SECURITY.md` (N8); Komfort der Seite „Lokale Quellen“
-  (N9).
-- Reviewer-Tests: `review-tests/phase-3-attempt-1.rs` (nach `app/tests/review_phase3_v1.rs`) und
-  `review-tests/phase-3-attempt-1.test.ts` (nach `ui/src/review/`).
+  - Ein erreichbarer Vault wartet ~21 s auf die Prüfung eines nicht erreichbaren (Start,
+    `>reload`); die Wiederholung im Minutentakt hält den Indexer auf (N1).
+  - Rechner: `0.125` wird in Deutsch zu 125 (N2).
+  - Nach 64 Reparaturen fällt ein Abschnitt stumm auf Standardwerte zurück (N3).
+  - Der Watcher auf `apps.extra_folders` liest bei jeder Dateiänderung neu ein (N4).
+  - Everything-IPC: `wParam = 0` wird angenommen, die Kennungen sind fortlaufend, die
+    Absenderprüfung ist nicht gegen ein echtes Everything getestet, Instanzen mit eigenem Namen
+    werden nicht gefunden (N5).
+  - Kleinigkeiten (N6): Dialog und Status auf Laufzeit-Workern, Neustart-Zähler des Icon-Threads,
+    ein falscher Kommentar, `Note`-Felder.
+- Reviewer-Tests: `review-tests/phase-3-attempt-2.rs` (nach `app/tests/review_phase3_v2.rs`) und
+  `review-tests/phase-3-attempt-2.test.ts` (nach `ui/src/review/`). Die `befund_`-Tests belegen
+  M1 (×4), N1 (`#[ignore]`, Netzwerk), N2 und N3.
