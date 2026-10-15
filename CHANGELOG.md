@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixes
+
+- The app no longer ends right after its start: the synchronous `search` command started the
+  search task outside the Tokio runtime, which panicked at the launcher's first search.
+- The settings window opens again: it was built inside an event handler of the main thread,
+  which deadlocks on Windows (Scry stopped answering). It is built off the main thread now, one
+  window at a time.
+
 ### Phase 6 – AI
 
 - `scry-ai`: Claude Code and Codex through their official command line programs with the user's

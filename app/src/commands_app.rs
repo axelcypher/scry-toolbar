@@ -124,13 +124,14 @@ pub fn run_app_command(app: &AppHandle, cmd: AppCommand) -> Result<ActionOutcome
     let language = appearance::ui_state(&state).language;
     match cmd {
         AppCommand::Settings(section) => {
+            // Off the main thread: on Windows, building a web view inside an event handler of
+            // the main thread deadlocks it (the window never appears and Scry stops answering).
             let handle = app.clone();
-            app.run_on_main_thread(move || {
+            tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = open_settings(&handle, section.as_deref()) {
                     tracing::error!(error = %e, "cannot open the settings window");
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            });
             Ok(ActionOutcome::closed())
         }
         AppCommand::Reload => {
@@ -165,8 +166,12 @@ pub fn run_app_command(app: &AppHandle, cmd: AppCommand) -> Result<ActionOutcome
 }
 
 /// Opens (or focuses) the settings window, centred on the monitor the launcher would use. Call
-/// on the main thread.
+/// it **off** the main thread: Tauri hands the window operations to the main thread and waits,
+/// which deadlocks when the caller is the main thread's own event handler. One call at a time,
+/// so two quick requests open one window.
 pub fn open_settings(app: &AppHandle, section: Option<&str>) -> Result<(), String> {
+    static OPENING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _one = OPENING.lock();
     launcher::hide(app);
     if let Some(w) = app.get_webview_window(SETTINGS_LABEL) {
         if let Some(s) = section {
