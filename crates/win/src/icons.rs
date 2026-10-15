@@ -112,6 +112,20 @@ impl IconService {
     }
 }
 
+/// DRIVE_REMOTE of `GetDriveTypeW`.
+const DRIVE_REMOTE: u32 = 4;
+
+/// Whether a drive letter is mapped to a network share (`GetDriveTypeW`; answers without
+/// touching the network, also for a disconnected share).
+pub fn is_network_drive(letter: char) -> bool {
+    if !letter.is_ascii_alphabetic() {
+        return false;
+    }
+    let root = HSTRING::from(format!("{letter}:\\"));
+    // SAFETY: plain query with a valid, NUL-terminated root path.
+    unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&root) == DRIVE_REMOTE }
+}
+
 /// Deletes a GDI bitmap when dropped.
 struct OwnedBitmap(HBITMAP);
 
@@ -229,6 +243,14 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_drives_are_no_network_drives() {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let letter = system.chars().next().unwrap();
+        assert!(!is_network_drive(letter));
+        assert!(!is_network_drive('1'));
+    }
 
     #[test]
     fn cache_keys() {

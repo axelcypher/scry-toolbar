@@ -329,10 +329,11 @@ pub fn load_str(text: &str) -> Loaded {
             "search" => config.search = ctx.load_section(&["search"], value),
             "actions" => config.actions = ctx.load_section(&["actions"], value),
             "vault" => config.vault = ctx.load_optional(&["vault"], value),
-            "web" => config.web = ctx.load_section(&["web"], value),
-            "files" => config.files = ctx.load_section(&["files"], value),
-            "apps" => config.apps = ctx.load_section(&["apps"], value),
-            "obsidian" => config.obsidian = ctx.load_section(&["obsidian"], value),
+            // Their keys and list entries stand on their own: a mistake costs only that part.
+            "web" => config.web = ctx.load_tolerant(&["web"], value),
+            "files" => config.files = ctx.load_tolerant(&["files"], value),
+            "apps" => config.apps = ctx.load_tolerant(&["apps"], value),
+            "obsidian" => config.obsidian = ctx.load_tolerant(&["obsidian"], value),
             "providers" => config.providers = ctx.load_providers(value),
             "integrations" => match value.as_table() {
                 Some(t) => config.integrations = Integrations::load(t, &mut ctx),
@@ -372,6 +373,47 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "providers",
     "integrations",
 ];
+
+/// A segment of a path inside a section that is being repaired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    Key(String),
+    Index(usize),
+}
+
+/// The key named in serde's "unknown field `x`, expected …".
+fn unknown_field(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("unknown field `")?;
+    rest.split_once('`').map(|(k, _)| k.to_owned())
+}
+
+/// Removes the key or list entry at `path` from a TOML value. Returns whether something was
+/// removed.
+fn remove_part(value: &mut toml::Value, path: &[Part]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut node = value;
+    for p in parents {
+        let next = match (p, node) {
+            (Part::Key(k), toml::Value::Table(t)) => t.get_mut(k),
+            (Part::Index(i), toml::Value::Array(a)) => a.get_mut(*i),
+            _ => None,
+        };
+        match next {
+            Some(n) => node = n,
+            None => return false,
+        }
+    }
+    match (last, node) {
+        (Part::Key(k), toml::Value::Table(t)) => t.remove(k).is_some(),
+        (Part::Index(i), toml::Value::Array(a)) if *i < a.len() => {
+            a.remove(*i);
+            true
+        }
+        _ => false,
+    }
+}
 
 /// One segment of a key path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -483,6 +525,66 @@ impl<'a> LoadContext<'a> {
                 T::default()
             }
         }
+    }
+
+    /// Deserializes a section whose keys and list entries stand on their own (search engines,
+    /// exclusions): a mistake is reported and only the key or list entry it is in is left out,
+    /// so one typo neither drops the user's exclusions nor brings back built-in lists.
+    pub(crate) fn load_tolerant<T: DeserializeOwned + Default>(
+        &mut self,
+        path: &[&str],
+        value: &toml::Value,
+    ) -> T {
+        /// Mistakes repaired per section at most.
+        const MAX_REPAIRS: usize = 64;
+        let base: Vec<Seg<'_>> = path.iter().map(|s| Seg::Key(s)).collect();
+        let mut value = value.clone();
+        for _ in 0..MAX_REPAIRS {
+            let err = match serde_path_to_error::deserialize::<_, T>(value.clone()) {
+                Ok(v) => return v,
+                Err(err) => err,
+            };
+            let mut at: Vec<Part> = err
+                .path()
+                .iter()
+                .filter_map(|seg| match seg {
+                    serde_path_to_error::Segment::Seq { index } => Some(Part::Index(*index)),
+                    serde_path_to_error::Segment::Map { key } => Some(Part::Key(key.clone())),
+                    _ => None,
+                })
+                .collect();
+            let message = err.into_inner().to_string();
+            // An unknown key: its name is in the message (and usually already the end of the
+            // path).
+            let unknown = unknown_field(&message);
+            if let Some(k) = &unknown
+                && !matches!(at.last(), Some(Part::Key(last)) if last == k)
+            {
+                at.push(Part::Key(k.clone()));
+            }
+            // Leave out the list entry with the mistake, or else the key itself.
+            let cut = match at.iter().position(|p| matches!(p, Part::Index(_))) {
+                Some(i) => at[..=i].to_vec(),
+                None => at.clone(),
+            };
+            let mut segs = base.clone();
+            segs.extend(at.iter().map(|p| match p {
+                Part::Key(k) => Seg::Key(k.as_str()),
+                Part::Index(i) => Seg::Index(*i),
+            }));
+            let severity = if unknown.is_some() {
+                Severity::Warning
+            } else {
+                Severity::Error
+            };
+            self.push(severity, &segs, humanize(&message));
+            if cut.is_empty() || !remove_part(&mut value, &cut) {
+                self.effect_on_last(Effect::SectionDefaults);
+                return T::default();
+            }
+            self.effect_on_last(Effect::Ignored);
+        }
+        T::default()
     }
 
     /// Deserializes an optional section; on failure reports the error and returns `None`.

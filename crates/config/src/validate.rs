@@ -723,6 +723,53 @@ mod tests {
     }
 
     #[test]
+    fn a_mistake_costs_only_its_key_or_entry() {
+        // An engine without a name is skipped; the user's other engine stays (not the defaults).
+        let l = load_str(
+            "[[web.engines]]\nkeyword = \"ddg\"\nname = \"DuckDuckGo\"\nurl = \"https://duckduckgo.com/?q={query}\"\n\
+             [[web.engines]]\nkeyword = \"x\"\nurl = \"https://example.internal/?q={query}\"\n",
+        );
+        let kept: Vec<_> = l
+            .config
+            .web
+            .engines
+            .iter()
+            .map(|e| e.keyword.as_str())
+            .collect();
+        assert_eq!(kept, ["ddg"], "{:#?}", l.diagnostics);
+        assert_eq!(l.diagnostics[0].path, "web.engines[1]");
+        assert_eq!(l.diagnostics[0].severity, Severity::Error);
+        // A typo keeps the exclusions and the other keys.
+        let l =
+            load_str("[files]\nexclude = ['C:\\Privat']\npreview = false\npreview_text = false\n");
+        assert_eq!(
+            l.config.files.exclude,
+            [r"C:\Privat"],
+            "{:#?}",
+            l.diagnostics
+        );
+        assert!(!l.config.files.preview_text);
+        assert_eq!(l.diagnostics[0].path, "files.preview");
+        assert_eq!(l.diagnostics[0].severity, Severity::Warning);
+        // A wrong type drops only that key.
+        let l = load_str("[obsidian]\nfull_text = \"yes\"\nexclude_folders = [\"Privat\"]\n");
+        assert_eq!(l.config.obsidian.exclude_folders, ["Privat"]);
+        assert!(
+            l.config.obsidian.full_text,
+            "the default for the broken key"
+        );
+        assert_eq!(l.diagnostics[0].path, "obsidian.full_text");
+        // A section that is no table at all falls back to its defaults.
+        let l = load_str("files = 3\n");
+        assert!(l.config.files.preview_text);
+        assert!(
+            l.diagnostics[0].message.contains("defaults"),
+            "{:?}",
+            l.diagnostics
+        );
+    }
+
+    #[test]
     fn missing_vault_folders_are_reported() {
         let dir = tempfile::tempdir().unwrap();
         let text = format!(

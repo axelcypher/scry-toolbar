@@ -180,6 +180,7 @@ fn apply_tracked(text: &str, ops: &[EditOp]) -> Result<(String, bool), EditError
             path: render(&op.path),
             message: message.to_owned(),
         };
+        materialize_default_list(&mut doc, &op.path).map_err(|m| err(&m))?;
         match op.value.as_ref().filter(|v| !v.is_null()) {
             Some(value) => set(doc.as_item_mut(), &op.path, value, 0).map_err(|m| err(&m))?,
             None => remove(doc.as_item_mut(), &op.path).map_err(|m| err(&m))?,
@@ -194,6 +195,55 @@ fn apply_tracked(text: &str, ops: &[EditOp]) -> Result<(String, bool), EditError
         out
     };
     Ok((out, changed))
+}
+
+/// A list the file does not contain is in effect with its default (the built-in web search
+/// engines). The settings window shows that list and addresses its entries by index; before such
+/// an operation the default list is written into the file, so the index means what the window
+/// showed.
+fn materialize_default_list(doc: &mut DocumentMut, path: &[PathSegment]) -> Result<(), String> {
+    let Some(at) = path.iter().position(|s| matches!(s, PathSegment::Index(_))) else {
+        return Ok(());
+    };
+    let prefix = &path[..at];
+    if prefix.is_empty() || present(doc.as_item(), prefix) {
+        return Ok(());
+    }
+    match default_list(prefix) {
+        Some(list) => set(doc.as_item_mut(), prefix, &list, 0),
+        None => Ok(()),
+    }
+}
+
+/// The default of a list with entries of its own (the serialised configuration leaves defaults
+/// out, so they are named here). Lists that default to empty need nothing.
+fn default_list(path: &[PathSegment]) -> Option<serde_json::Value> {
+    let keys: Vec<&str> = path
+        .iter()
+        .map(|s| match s {
+            PathSegment::Key(k) => Some(k.as_str()),
+            PathSegment::Index(_) => None,
+        })
+        .collect::<Option<_>>()?;
+    match keys.as_slice() {
+        ["web", "engines"] => serde_json::to_value(crate::local::default_engines()).ok(),
+        _ => None,
+    }
+}
+
+/// Whether the document has a value at `path` (keys only).
+fn present(item: &Item, path: &[PathSegment]) -> bool {
+    let mut current = item;
+    for seg in path {
+        let PathSegment::Key(k) = seg else {
+            return true;
+        };
+        match current.as_table_like().and_then(|t| t.get(k)) {
+            Some(next) => current = next,
+            None => return false,
+        }
+    }
+    !current.is_none()
 }
 
 /// Applies the operations to the file at `path`, validates the result and writes it.
@@ -538,36 +588,39 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
 
 fn new_item(value: &serde_json::Value, depth: usize) -> Item {
     match value {
-        serde_json::Value::Object(map) if depth <= 2 => {
-            let mut t = Table::new();
-            for (k, v) in map {
-                if !v.is_null() {
-                    // Nested objects of a section become inline tables (`tls = { … }`).
-                    let item = if v.is_object() {
-                        Item::Value(to_value(v))
-                    } else {
-                        new_item(v, depth + 1)
-                    };
-                    t.insert(k, item);
-                }
-            }
-            Item::Table(t)
-        }
+        serde_json::Value::Object(map) if depth <= 2 => Item::Table(table_of(map, depth)),
         serde_json::Value::Array(values)
             if !values.is_empty()
                 && values.iter().all(serde_json::Value::is_object)
                 && depth <= 2 =>
         {
+            // Every entry is a `[[…]]` table, however deep the list itself is.
             let mut array = ArrayOfTables::new();
             for v in values {
-                if let Item::Table(t) = new_item(v, depth + 1) {
-                    array.push(t);
+                if let serde_json::Value::Object(map) = v {
+                    array.push(table_of(map, depth + 1));
                 }
             }
             Item::ArrayOfTables(array)
         }
         other => Item::Value(to_value(other)),
     }
+}
+
+/// A table of an object's values; nested objects become inline tables (`tls = { … }`).
+fn table_of(map: &serde_json::Map<String, serde_json::Value>, depth: usize) -> Table {
+    let mut t = Table::new();
+    for (k, v) in map {
+        if !v.is_null() {
+            let item = if v.is_object() {
+                Item::Value(to_value(v))
+            } else {
+                new_item(v, depth + 1)
+            };
+            t.insert(k, item);
+        }
+    }
+    t
 }
 
 fn to_value(value: &serde_json::Value) -> Value {
@@ -900,6 +953,50 @@ mod tests {
         save_if_unchanged(&path, &op, Some(&fresh)).unwrap();
         // A missing file has the revision of the empty text.
         assert_eq!(read(&dir.path().join("none.toml")).unwrap(), "");
+    }
+
+    #[test]
+    fn built_in_lists_can_be_edited_by_index() {
+        let keywords = |text: &str| -> Vec<String> {
+            load_str(text)
+                .config
+                .web
+                .engines
+                .iter()
+                .map(|e| e.keyword.clone())
+                .collect()
+        };
+        // Add a seventh to the six built-in engines of an empty file.
+        let out = apply(
+            "# mine\n",
+            &ops(json!([{"path": ["web", "engines", 6], "value": {"keyword": "sp", "name": "Startpage", "url": "https://www.startpage.com/do/search?q={query}"}}])),
+        )
+        .unwrap();
+        assert_eq!(
+            keywords(&out),
+            ["g", "ddg", "gh", "yt", "wiki", "maps", "sp"],
+            "{out}"
+        );
+        assert!(out.contains("# mine"), "the comment stays: {out}");
+        // Edit one in place.
+        let out = apply("", &ops(json!([{"path": ["web", "engines", 4, "url"], "value": "https://en.wikipedia.org/w/index.php?search={query}"}]))).unwrap();
+        let l = load_str(&out);
+        assert!(l.diagnostics.is_empty(), "{out}\n{:?}", l.diagnostics);
+        assert_eq!(l.config.web.engines.len(), 6);
+        assert!(l.config.web.engines[4].url.starts_with("https://en."));
+        // Remove one.
+        let out = apply("", &ops(json!([{"path": ["web", "engines", 5]}]))).unwrap();
+        assert_eq!(keywords(&out), ["g", "ddg", "gh", "yt", "wiki"]);
+        // A list that is in the file is used as it is.
+        let own = "[[web.engines]]\nkeyword = \"ddg\"\nname = \"DuckDuckGo\"\nurl = \"https://duckduckgo.com/?q={query}\"\n";
+        let out = apply(
+            own,
+            &ops(json!([{"path": ["web", "engines", 0, "global"], "value": true}])),
+        )
+        .unwrap();
+        assert_eq!(keywords(&out), ["ddg"]);
+        // Lists without defaults (integrations) are not filled in.
+        assert!(apply("", &ops(json!([{"path": ["integrations", "services", 3, "url"], "value": "https://x.example.internal"}]))).is_err());
     }
 
     #[test]
