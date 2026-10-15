@@ -238,8 +238,86 @@ Web applications to open from the launcher, with an optional health check.
 | `health.path` | `"/"` | Path of the check, relative to `url`. |
 | `health.expect_status` | 2xx/3xx | Status codes that count as healthy. |
 
-Further types (Proxmox, Komodo, Kubernetes, Home Assistant, …) follow with their phases; see the
-[roadmap](roadmap.md).
+The types below are described with examples and the rights their credentials need in
+[Homelab integrations](integrations.md). Unless noted, the status is polled every 30 s and a
+request times out after 10 s.
+
+### `proxmox`
+
+A Proxmox VE cluster or single node. Keyword `px`.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the web interface, e.g. `https://pve.example.internal:8006`. |
+| `token_id` | required | API token id `user@realm!tokenname`. |
+| `token_secret` | required | Secret reference of the token. |
+| `include_templates` | `false` | Also list VM and container templates. |
+
+### `pbs`
+
+A Proxmox Backup Server. Keyword `pbs`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://pbs.example.internal:8007`. |
+| `token_id` | required | API token id `user@realm!tokenname`. |
+| `token_secret` | required | Secret reference of the token. |
+| `datastores` | `[]` | Datastores to show; all when empty. |
+| `max_backup_age` | `"26h"` | 1h–30d. A backup group whose newest snapshot is older is overdue. |
+
+### `komodo`
+
+A Komodo core. Keyword `ko`.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://komodo.example.internal`. |
+| `api_key` | required | Secret reference of the API key. |
+| `api_secret` | required | Secret reference of the API secret. |
+
+### `docker`
+
+A Docker host through a read-only socket proxy. Keyword `dk`; timeout 8 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the socket proxy, e.g. `http://docker-01.example.internal:2375`. Plain `http://` to another machine is warned about. |
+| `logs_url` | | Page with a container's logs, with `{name}`, `{id}` or `{short_id}`, e.g. a Dozzle address. |
+
+### `glances`
+
+A host running Glances in web server mode (REST API v4). Keyword `gl`; timeout 8 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `http://nas.example.internal:61208`. |
+| `username` | | User name, if Glances runs with a password. |
+| `password` | | Secret reference of the password; only together with `username`. |
+| `cpu_warn` | `90` | 1–100. CPU load in percent from which the host is degraded. |
+| `memory_warn` | `90` | 1–100. Memory use in percent from which the host is degraded. |
+| `disk_warn` | `90` | 1–100. Use of a file system in percent from which it is degraded. |
+
+### `kubernetes`
+
+A Kubernetes cluster (k3s, …) through its API server. Keyword `k8s`. No kubeconfig is read; a
+cluster CA goes into `tls.ca_file`.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the API server, e.g. `https://k3s.example.internal:6443`. |
+| `token` | required | Secret reference of a service account's bearer token. |
+| `namespaces` | `[]` | Namespaces to show; all when empty. Empty names are ignored (warning). |
+
+### `argocd`
+
+An Argo CD instance. Keyword `argo`.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://argocd.example.internal`. |
+| `token` | required | Secret reference of an API token (account with the `apiKey` capability). |
+
+Further types (Home Assistant, …) follow with their phases; see the [roadmap](roadmap.md).
 
 ## Secrets
 

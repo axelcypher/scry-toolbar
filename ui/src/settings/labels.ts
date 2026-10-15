@@ -127,7 +127,7 @@ export const fields: Record<string, Entry> = {
   'KomodoConfig.api_secret': { label: L('API-Secret', 'API secret'), help: L('Das Secret zum Schlüssel.', 'The secret belonging to the key.') },
 
   'DockerConfig.url': { label: L('Adresse', 'Address'), help: L('Der nur lesende Socket-Proxy, z. B. http://docker-01.example.internal:2375.', 'The read-only socket proxy, e.g. http://docker-01.example.internal:2375.') },
-  'DockerConfig.logs_url': { label: L('Log-Adresse', 'Logs address'), help: L('Seite mit den Logs eines Containers, mit {name} oder {id}, z. B. eine Dozzle-Adresse.', 'Page with a container\'s logs, with {name} or {id}, e.g. a Dozzle address.') },
+  'DockerConfig.logs_url': { label: L('Log-Adresse', 'Logs address'), help: L('Seite mit den Logs eines Containers, mit {name}, {id} oder {short_id} (die ersten 12 Zeichen der ID), z. B. eine Dozzle-Adresse.', 'Page with a container\'s logs, with {name}, {id} or {short_id} (the first 12 characters of the id), e.g. a Dozzle address.') },
 
   'GlancesConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. http://nas.example.internal:61208.', 'e.g. http://nas.example.internal:61208.') },
   'GlancesConfig.username': { label: L('Benutzer', 'User name'), help: L('Nur wenn Glances mit Passwort läuft.', 'Only if Glances runs with a password.') },

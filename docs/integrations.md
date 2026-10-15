@@ -13,6 +13,12 @@ or a pinned fingerprint for self-signed certificates, see [TLS](configuration.md
 |---|---|---|---|---|
 | `services` | `web` | web applications | open, copy address | HTTP reachability |
 | `proxmox` | `px` | nodes, VMs, containers, storage | open, console, start, shut down, reboot, stop | nodes, storage use, HA errors |
+| `pbs` | `pbs` | datastores, backup groups | open, copy name or ID | datastore use, overdue backups, failed tasks |
+| `komodo` | `ko` | servers, stacks, deployments, procedures | open, open repository, deploy, start, restart, stop, pull, run | servers, stacks and deployments, failed procedures |
+| `docker` | `dk` | containers | open logs, copy name or ID | unhealthy, restarting or dead containers, running count |
+| `glances` | `gl` | the host | open, copy host name | CPU, memory, file systems |
+| `kubernetes` | `k8s` | nodes, workloads, ingresses, pods with problems | open ingress hosts, copy name or `kubectl logs` command, rollout restart, scale, delete pod | node readiness, ready replicas, pods with problems |
+| `argocd` | `argo` | applications | open, open repository, copy name, sync, refresh | health, sync state, last operation |
 
 Results of these systems come from other machines: they can only open web addresses (no
 programs, no local files, no file icons), and actions that change something follow
@@ -66,3 +72,161 @@ from 90 % use, and guests whose high availability failed.
 `PVEAuditor` on `/` for searching and the status. For actions, add `PVEVMUser` (or a role with
 `VM.PowerMgmt` and `VM.Console`) on the VMs or pools Scry may control. Without privilege
 separation the token has the user's rights.
+
+## Proxmox Backup Server (`pbs`)
+
+```toml
+[[integrations.pbs]]
+name = "backup"
+url = "https://pbs.example.internal:8007"
+token_id = "scry@pbs!launcher"
+token_secret = "credman:scry/pbs"
+datastores = ["main"]        # all when empty
+max_backup_age = "26h"       # 1h–30d
+tls = { fingerprint_sha256 = "…" }
+```
+
+Finds datastores (with their use and number of backup groups) and backup groups (by ID,
+`type/ID`, datastore and comment, with the age of the newest snapshot). Enter opens the datastore in
+the PBS web interface; further actions copy the name or the group ID. PBS has no actions that
+change something. The status reports datastores from 90 % use or with an error, backup groups
+whose newest snapshot is older than `max_backup_age`, and the tasks that failed in the last
+24 hours.
+
+**Token.** Create an API token (Configuration → Access Control → API Token) and give it the role
+`Audit` on `/` (or `DatastoreAudit` on the datastores plus `Audit` on `/system/tasks`).
+
+## Komodo (`komodo`)
+
+```toml
+[[integrations.komodo]]
+name = "home"
+url = "https://komodo.example.internal"
+api_key = "credman:scry/komodo-key"
+api_secret = "credman:scry/komodo-secret"
+```
+
+Finds servers, stacks, deployments and procedures (by name; stacks and deployments also by
+server and image, stacks by service and repository). Enter opens the
+object in Komodo; stacks with a repository also open it. Depending on the state, stacks and
+deployments can be deployed, started, restarted, stopped and their images pulled; procedures can
+be run. Restart, stop and run are dangerous and always ask. The status reports servers that are
+not ok, stacks and deployments that are unhealthy, restarting or dead, and failed procedures;
+stopped stacks are stopped on purpose and no problem.
+
+**Key.** Create an API key in Komodo (Settings → API keys). It has the rights of its user; a user
+with read access to the resources is enough for searching and the status.
+
+## Docker (`docker`)
+
+```toml
+[[integrations.docker]]
+name = "docker-01"
+url = "http://docker-01.example.internal:2375"
+logs_url = "https://logs.example.internal/container/{short_id}"   # optional, e.g. Dozzle
+```
+
+Scry talks to the Docker Engine API through a **read-only socket proxy** (for example
+`tecnativa/docker-socket-proxy` with `CONTAINERS=1` and, for the counts, `INFO=1`), never to the
+socket itself. Finds containers by name, image, Compose project and service. With `logs_url`
+(placeholders `{name}`, `{id}`, `{short_id}`), Enter opens the container's logs; further actions
+copy the name or the ID. There are no actions that change a container. The status reports
+containers that are unhealthy, restarting or dead, and one check with how many containers run.
+Plain `http://` is readable by everyone in the network; the loader warns unless the proxy is on
+the same machine.
+
+## Glances (`glances`)
+
+```toml
+[[integrations.glances]]
+name = "nas"
+url = "http://nas.example.internal:61208"
+username = "glances"               # only if Glances runs with --password
+password = "credman:scry/glances"
+cpu_warn = 90
+memory_warn = 90
+disk_warn = 90
+```
+
+Glances runs in web server mode (`glances -w`, REST API v4). The host is one result with CPU,
+memory, load, uptime and the file systems in the preview; Enter opens the Glances web interface.
+The status reports CPU, memory and every real file system (no squashfs, overlay or tmpfs) as
+degraded from the thresholds in percent.
+
+## Kubernetes (`kubernetes`)
+
+```toml
+[[integrations.kubernetes]]
+name = "k3s"
+url = "https://k3s.example.internal:6443"
+token = "credman:scry/k8s"
+namespaces = ["apps", "media"]    # all when empty
+tls = { ca_file = 'C:\ProgramData\scry\k3s-ca.pem' }   # or fingerprint_sha256
+```
+
+Scry uses only the API server address, the bearer token and the `tls` table; it never reads a
+kubeconfig. Finds nodes (by name, role and internal IP), Deployments, StatefulSets and DaemonSets
+(by name, namespace and kind) and ingresses (by name, namespace, host and class). With the
+keyword, pods with a problem are listed too: a container in `CrashLoopBackOff`, `ImagePullBackOff`
+or a similar state, a failed pod, a pod pending for more than 5 minutes, or more than 5 restarts
+with the last one within the hour. Ingresses open their hosts (`https://` when the host is listed
+under `tls`); workloads and pods copy their name or a `kubectl -n <namespace> logs …` command.
+
+Actions: rollout restart of a workload (dangerous, like `kubectl rollout restart`), scaling a
+Deployment or StatefulSet by one (down is dangerous, never below 0), and deleting a pod with a
+controller so it is replaced (dangerous). With `mode = "read-only"` none of them is offered.
+The status reports every node (not ready is down), every workload (ok with all replicas ready,
+degraded with some, down with none; scaled to 0 is ok) and pods with a problem (degraded).
+
+With `namespaces`, the namespaced lists are read per namespace, so the account only needs a
+`Role` there; nodes are left out when the account may not list them.
+
+**Token.** A service account with read access, for example:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: scry-read
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list]
+```
+
+Bind it to the account (`kubectl create clusterrolebinding scry-read --clusterrole=scry-read
+--serviceaccount=scry:scry`) and create a token (`kubectl -n scry create token scry
+--duration=8760h`, or a `kubernetes.io/service-account-token` secret for one that does not
+expire). For the actions, add `patch` on `deployments`, `statefulsets`, `daemonsets`,
+`deployments/scale` and `statefulsets/scale`, and `delete` on `pods`.
+
+## Argo CD (`argocd`)
+
+```toml
+[[integrations.argocd]]
+name = "gitops"
+url = "https://argocd.example.internal"
+token = "credman:scry/argocd"
+```
+
+Finds the applications the account may see (by name, project, target namespace and path or
+chart), with their sync and health state. Enter opens the application in the Argo CD web
+interface; further actions open the repository (http(s) only, without credentials), copy the
+name, **sync** (without pruning) and **refresh** (compare with Git again). Sync and refresh change
+the server's state and are not offered with `mode = "read-only"`. Applications in other
+namespaces than Argo CD's own (apps in any namespace) are addressed with their namespace.
+
+The status has one check per application: degraded or missing resources are down; a failed last
+operation, a difference to Git (`OutOfSync`) or a rollout in progress (`Progressing`) are
+degraded, so they count only when they last two polls; healthy (or suspended) and synced is ok.
+
+**Token.** Add a local account with the `apiKey` capability (`accounts.scry: apiKey` in
+`argocd-cm`), allow it to read applications in `argocd-rbac-cm`
+(`p, scry, applications, get, */*, allow`; for sync also `p, scry, applications, sync, */*,
+allow`) and create the token with `argocd account generate-token --account scry`.
