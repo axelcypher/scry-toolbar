@@ -6,6 +6,7 @@
 //! interface translates; the `Display` text is the English detail for logs and tooltips.
 
 use std::error::Error as StdError;
+use std::time::Duration;
 
 use scry_common::redact;
 use url::Url;
@@ -60,7 +61,12 @@ pub enum NetError {
     #[error("{service}: not found: {path}")]
     NotFound { service: String, path: String },
     #[error("{service}: too many requests, try again later")]
-    RateLimited { service: String },
+    RateLimited {
+        service: String,
+        /// How long the server asks to wait (`Retry-After`, or until a used-up quota is reset,
+        /// `x-ratelimit-reset`), if it says.
+        retry_after: Option<Duration>,
+    },
     #[error("{service}: HTTP {status}: {detail}")]
     Status {
         service: String,
@@ -293,9 +299,30 @@ fn chain_text(err: &(dyn StdError + 'static)) -> String {
     parts.join(": ")
 }
 
-/// Builds the error for an HTTP status of 400 or above.
-pub(crate) fn status_error(service: &str, url: &Url, status: u16, body: &str) -> NetError {
+/// What an answer says about a rate limit: whether the quota is used up and how long to wait.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RateLimit {
+    /// `x-ratelimit-remaining: 0`, or a 403 with `Retry-After` (GitHub's secondary limits).
+    pub exhausted: bool,
+    pub wait: Option<Duration>,
+}
+
+/// Builds the error for an HTTP status of 400 or above. A 403 that says the rate limit is used
+/// up is a rate limit, not missing permission (GitHub answers so).
+pub(crate) fn status_error(
+    service: &str,
+    url: &Url,
+    status: u16,
+    body: &str,
+    limit: RateLimit,
+) -> NetError {
     let service = service.to_owned();
+    if status == 429 || (status == 403 && limit.exhausted) {
+        return NetError::RateLimited {
+            service,
+            retry_after: limit.wait,
+        };
+    }
     let detail = body_message(body);
     match status {
         401 => NetError::Unauthorized { service, status },
@@ -311,7 +338,6 @@ pub(crate) fn status_error(service: &str, url: &Url, status: u16, body: &str) ->
             service,
             path: url.path().to_owned(),
         },
-        429 => NetError::RateLimited { service },
         _ => NetError::Status {
             service,
             status,
@@ -364,31 +390,62 @@ mod tests {
     #[test]
     fn status_mapping() {
         assert_eq!(
-            status_error("px", &url(), 401, "").kind(),
+            status_error("px", &url(), 401, "", RateLimit::default()).kind(),
             ErrorKind::Unauthorized
         );
         assert_eq!(
-            status_error("px", &url(), 403, "").kind(),
+            status_error("px", &url(), 403, "", RateLimit::default()).kind(),
             ErrorKind::Forbidden
         );
         assert_eq!(
-            status_error("px", &url(), 404, "").kind(),
+            status_error("px", &url(), 404, "", RateLimit::default()).kind(),
             ErrorKind::NotFound
         );
         assert_eq!(
-            status_error("px", &url(), 429, "").kind(),
+            status_error("px", &url(), 429, "", RateLimit::default()).kind(),
             ErrorKind::RateLimited
         );
         assert_eq!(
-            status_error("px", &url(), 503, "").kind(),
+            status_error("px", &url(), 503, "", RateLimit::default()).kind(),
             ErrorKind::Server
         );
         assert_eq!(
-            status_error("px", &url(), 400, "").kind(),
+            status_error("px", &url(), 400, "", RateLimit::default()).kind(),
             ErrorKind::Client
         );
-        assert!(status_error("px", &url(), 503, "").is_transient());
-        assert!(!status_error("px", &url(), 401, "").is_transient());
+        assert!(status_error("px", &url(), 503, "", RateLimit::default()).is_transient());
+        assert!(!status_error("px", &url(), 401, "", RateLimit::default()).is_transient());
+    }
+
+    #[test]
+    fn a_used_up_quota_is_a_rate_limit_even_as_403() {
+        let used_up = RateLimit {
+            exhausted: true,
+            wait: Some(Duration::from_secs(600)),
+        };
+        let e = status_error(
+            "GitHub",
+            &url(),
+            403,
+            r#"{"message":"API rate limit exceeded"}"#,
+            used_up,
+        );
+        assert!(
+            matches!(
+                e,
+                NetError::RateLimited {
+                    retry_after: Some(d),
+                    ..
+                } if d == Duration::from_secs(600)
+            ),
+            "{e:?}"
+        );
+        assert_eq!(e.http_status(), Some(429));
+        // Without the quota header a 403 stays missing permission.
+        assert_eq!(
+            status_error("GitHub", &url(), 403, "", RateLimit::default()).kind(),
+            ErrorKind::Forbidden
+        );
     }
 
     #[test]
@@ -424,6 +481,7 @@ mod tests {
             &url(),
             403,
             r#"{"message":"Permission check failed (/vms/100, VM.PowerMgmt)"}"#,
+            RateLimit::default(),
         );
         assert!(e.to_string().contains("VM.PowerMgmt"), "{e}");
     }
