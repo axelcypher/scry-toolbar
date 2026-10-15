@@ -121,6 +121,7 @@ mod tests {
 
     /// Runs against a real Everything when it is running (skipped otherwise).
     #[test]
+    #[ignore = "needs a running Everything that is not busy (it may be indexing a build); run with --ignored"]
     fn live_search_when_available() {
         if !scry_win::everything::is_running() {
             return;
