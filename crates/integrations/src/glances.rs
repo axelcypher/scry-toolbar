@@ -8,8 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use scry_config::integrations::GlancesConfig;
 use scry_config::{CommonFields, Integration};
 use scry_core::{
@@ -246,12 +244,7 @@ impl Glances {
         let password = self.ctx.secret(password).await?;
         // The bare password is removed from errors too, not only the encoded header.
         self.http.set_secret("glances-password", password.expose());
-        let pair = SecretString::new(format!("{user}:{}", password.expose()));
-        // Encoded straight into the header value, which is zeroed when dropped.
-        let mut value = String::with_capacity(6 + pair.expose().len().div_ceil(3) * 4);
-        value.push_str("Basic ");
-        STANDARD.encode_string(pair.expose(), &mut value);
-        Ok(Some(SecretString::new(value)))
+        Ok(Some(common::basic_auth(user, password.expose())))
     }
 
     /// One endpoint of the API; `None` when this version of Glances lacks it.

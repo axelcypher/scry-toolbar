@@ -5,6 +5,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
 use scry_config::{AccessMode, CommonFields, HttpUrl, SecretRef};
 use scry_core::{Icon, ProviderError, ProviderInfo};
@@ -117,6 +119,16 @@ fn client(
         ..HttpOptions::default()
     };
     Http::new(display_name(kind, common.name), url.clone(), &options).map_err(ProviderError::from)
+}
+
+/// The `Authorization` value for HTTP Basic (`Basic base64(user:password)`), encoded straight
+/// into a value that is zeroed when dropped.
+pub fn basic_auth(user: &str, password: &str) -> SecretString {
+    let pair = SecretString::new(format!("{user}:{password}"));
+    let mut value = String::with_capacity(6 + pair.expose().len().div_ceil(3) * 4);
+    value.push_str("Basic ");
+    STANDARD.encode_string(pair.expose(), &mut value);
+    SecretString::new(value)
 }
 
 /// The poll interval of an instance.
@@ -280,5 +292,13 @@ mod tests {
         assert_eq!(bytes(3 * 1024 * 1024 * 1024 / 2, true), "1,5 GiB");
         assert_eq!(percent(0.923, true), "92 %");
         assert_eq!(percent(0.5, false), "50%");
+    }
+
+    #[test]
+    fn basic_authorization() {
+        assert_eq!(
+            basic_auth("glances", "glances-pw-77").expose(),
+            "Basic Z2xhbmNlczpnbGFuY2VzLXB3LTc3"
+        );
     }
 }
