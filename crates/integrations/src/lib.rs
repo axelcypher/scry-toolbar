@@ -16,6 +16,7 @@
 //! | `kubernetes` | [`kubernetes`] | `k8s` |
 //! | `argocd` | [`argocd`] | `argo` |
 //! | `homeassistant` | [`homeassistant`] | `ha` |
+//! | `opnsense` | [`opnsense`] | `fw` |
 
 pub mod argocd;
 pub mod common;
@@ -24,6 +25,7 @@ pub mod glances;
 pub mod homeassistant;
 pub mod komodo;
 pub mod kubernetes;
+pub mod opnsense;
 pub mod pbs;
 pub mod proxmox;
 pub mod services;
@@ -116,6 +118,14 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         HomeAssistant,
         HomeAssistantProvider
     );
+    instances!(
+        out,
+        ctx,
+        config.opnsense,
+        opnsense,
+        Opnsense,
+        OpnsenseProvider
+    );
     for (id, reason) in &out.failed {
         tracing::warn!(%id, %reason, "integration not available");
     }
@@ -171,6 +181,11 @@ token = "credman:scry/argo"
 name = "home"
 url = "https://ha.example.internal:8123"
 token = "credman:scry/ha"
+[[integrations.opnsense]]
+name = "fw"
+url = "https://fw.example.internal"
+api_key = "credman:scry/opnsense-key"
+api_secret = "credman:scry/opnsense-secret"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -191,7 +206,8 @@ token = "credman:scry/ha"
                 "glances.nas",
                 "kubernetes.k3s",
                 "argocd.gitops",
-                "homeassistant.home"
+                "homeassistant.home",
+                "opnsense.fw"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
@@ -206,7 +222,8 @@ token = "credman:scry/ha"
                 "glances.nas",
                 "kubernetes.k3s",
                 "argocd.gitops",
-                "homeassistant.home"
+                "homeassistant.home",
+                "opnsense.fw"
             ]
         );
         assert!(built.failed.is_empty());

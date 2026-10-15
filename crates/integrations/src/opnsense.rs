@@ -1,0 +1,1099 @@
+//! OPNsense: interfaces, gateways and services of a firewall.
+//!
+//! The API takes the key and secret as HTTP basic authentication. Three lists are fetched at
+//! once and cached briefly: interfaces (`/api/interfaces/overview/interfacesInfo`, OPNsense
+//! 23.1 and later; left out on older versions), gateways (`/api/routes/gateway/status`) and
+//! services (`/api/core/service/search`). Actions restart a running service and start a stopped
+//! one (`POST /api/core/service/<restart|start>/<id>`). Every restart is dangerous: it
+//! interrupts the service, and for DNS (Unbound), DHCP, the firewall or the web interface the
+//! whole network, or Scry's own access, depends on it.
+//! Status: every gateway (down, packet loss, latency) and the result of the last firmware check
+//! (`/api/core/firmware/status`; Scry does not start a check itself, that would change the
+//! firewall's state).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use scry_config::integrations::OpnsenseConfig;
+use scry_config::{CommonFields, Integration};
+use scry_core::{
+    Action, ActionKind, ActionOutcome, Badge, Icon, Item, Preview, Provider, ProviderError,
+    ProviderInfo, Query, Risk, Tone,
+};
+use scry_net::{ErrorKind, Http, Method, NetError, RequestBuilder, header};
+use scry_secrets::SecretString;
+use scry_status::{Check, Health, StatusSource};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use url::Url;
+
+use crate::common::{self, Cache, Ctx, Kind};
+
+pub const KIND: Kind = Kind {
+    key: "opnsense",
+    label: "OPNsense",
+    keyword: "fw",
+    icon: "shield",
+    timeout: Duration::from_secs(10),
+    poll: Duration::from_secs(60),
+    inventory_ttl: Duration::from_secs(30),
+};
+
+/// Pages of the web interface (OPNsense 24.1 and later).
+mod page {
+    pub const INTERFACE: &str = "interfaces.php";
+    pub const GATEWAYS: &str = "ui/routing/configuration";
+    pub const SERVICES: &str = "ui/core/service";
+    pub const FIRMWARE: &str = "ui/core/firmware";
+}
+
+/// A text that is set and not blank.
+fn present(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A value that is set, not blank and not OPNsense's placeholder `~`.
+fn known(s: Option<&str>) -> Option<&str> {
+    present(s).filter(|s| *s != "~")
+}
+
+/// OPNsense sends flags as `true`, `1` or `"1"`.
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_u64().is_some_and(|n| n != 0),
+        Value::String(s) => matches!(s.trim(), "1" | "true" | "yes"),
+        _ => false,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Rows<T> {
+    #[serde(default = "Vec::new")]
+    rows: Vec<T>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Items<T> {
+    #[serde(default = "Vec::new")]
+    items: Vec<T>,
+}
+
+/// An interface (`interfaces/overview/interfacesInfo`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Interface {
+    /// `lan`, `wan`, `opt1`, …
+    pub identifier: String,
+    pub description: Option<String>,
+    /// `igb0`, `vtnet1`, …
+    pub device: Option<String>,
+    /// `up`, `down`, `no carrier`.
+    pub status: Option<String>,
+    pub addr4: Option<String>,
+    pub addr6: Option<String>,
+    pub macaddr: Option<String>,
+    pub enabled: Value,
+}
+
+impl Interface {
+    fn label(&self) -> &str {
+        present(self.description.as_deref()).unwrap_or(&self.identifier)
+    }
+
+    /// Enabled unless the API says otherwise.
+    fn enabled(&self) -> bool {
+        self.enabled.is_null() || truthy(&self.enabled)
+    }
+
+    /// The IPv4 address without its prefix length.
+    fn ip(&self) -> Option<&str> {
+        present(self.addr4.as_deref()).map(|a| a.split('/').next().unwrap_or(a))
+    }
+}
+
+/// A gateway (`routes/gateway/status`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Gateway {
+    pub name: String,
+    pub address: Option<String>,
+    /// `none` (online), `down`, `loss`, `delay`, `delay+loss`, `force_down`, …
+    pub status: Option<String>,
+    pub status_translated: Option<String>,
+    /// "0.0 %".
+    pub loss: Option<String>,
+    /// "1.2 ms".
+    pub delay: Option<String>,
+    pub monitor: Option<String>,
+}
+
+impl Gateway {
+    /// Down, degraded by loss or latency, or ok; `None` for a gateway marked down on purpose.
+    fn health(&self) -> Option<Health> {
+        Some(match self.status.as_deref().unwrap_or("").trim() {
+            "none" | "online" => Health::Ok,
+            "down" => Health::Down,
+            "force_down" => return None,
+            "loss" | "highloss" | "delay" | "highdelay" | "delay+loss" => Health::Degraded,
+            _ => Health::Unknown,
+        })
+    }
+
+    fn address(&self) -> Option<&str> {
+        known(self.address.as_deref())
+    }
+
+    /// "1.2 ms · 0.0 %", without the placeholders of an unmonitored gateway.
+    fn quality(&self) -> Option<String> {
+        let parts: Vec<&str> = [known(self.delay.as_deref()), known(self.loss.as_deref())]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
+/// A service (`core/service/search`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Service {
+    /// `unbound`, `openvpn/1`, …
+    pub id: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub running: Value,
+    pub locked: Value,
+}
+
+impl Service {
+    fn label(&self) -> &str {
+        present(self.description.as_deref())
+            .or(present(self.name.as_deref()))
+            .unwrap_or(&self.id)
+    }
+
+    fn running(&self) -> bool {
+        truthy(&self.running)
+    }
+}
+
+/// The result of the last firmware check (`core/firmware/status`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct Firmware {
+    /// `none`, `update`, `upgrade`, `error`, …
+    status: Option<String>,
+    status_msg: Option<String>,
+    product: Option<Product>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct Product {
+    product_version: Option<String>,
+    product_latest: Option<String>,
+}
+
+/// Interfaces, gateways and services.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Inventory {
+    pub interfaces: Vec<Interface>,
+    pub gateways: Vec<Gateway>,
+    pub services: Vec<Service>,
+}
+
+/// A service command: the action id, the API verb, labels, risk and whether it fits.
+struct Command {
+    id: &'static str,
+    verb: &'static str,
+    de: &'static str,
+    en: &'static str,
+    risk: Risk,
+    running: bool,
+}
+
+const COMMANDS: &[Command] = &[
+    Command {
+        id: "service.restart",
+        verb: "restart",
+        de: "Neu starten",
+        en: "Restart",
+        risk: Risk::Dangerous,
+        running: true,
+    },
+    Command {
+        id: "service.start",
+        verb: "start",
+        de: "Starten",
+        en: "Start",
+        risk: Risk::Change,
+        running: false,
+    },
+];
+
+/// An OPNsense firewall: search provider and status source.
+pub struct Opnsense {
+    cfg: OpnsenseConfig,
+    http: Http,
+    ctx: Ctx,
+    cache: Cache<Inventory>,
+}
+
+impl std::fmt::Debug for Opnsense {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Opnsense")
+            .field("name", &self.cfg.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Opnsense {
+    pub fn new(cfg: OpnsenseConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
+        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        Ok(Arc::new(Self {
+            cfg,
+            http,
+            ctx,
+            cache: Cache::new(KIND.inventory_ttl),
+        }))
+    }
+
+    fn common(&self) -> CommonFields<'_> {
+        self.cfg.common()
+    }
+
+    /// The `Authorization` value: key and secret as HTTP basic authentication.
+    async fn authorization(&self) -> Result<SecretString, ProviderError> {
+        let key = self.ctx.secret(&self.cfg.api_key).await?;
+        let secret = self.ctx.secret(&self.cfg.api_secret).await?;
+        // The bare values are removed from errors too, not only the encoded header.
+        self.http.set_secret("opnsense-key", key.expose());
+        self.http.set_secret("opnsense-secret", secret.expose());
+        Ok(common::basic_auth(key.expose(), secret.expose()))
+    }
+
+    fn auth(
+        &self,
+        auth: &SecretString,
+        builder: RequestBuilder,
+    ) -> Result<RequestBuilder, NetError> {
+        self.http.secret_header(
+            builder.header(header::ACCEPT, "application/json"),
+            "Authorization",
+            auth.expose(),
+        )
+    }
+
+    async fn get<T: DeserializeOwned>(
+        &self,
+        auth: &SecretString,
+        path: &str,
+    ) -> Result<T, NetError> {
+        let req = self.auth(auth, self.http.get(path)?)?;
+        self.http.json(req).await
+    }
+
+    /// Interfaces, gateways and services (cached).
+    pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
+        self.cache
+            .get(|| async {
+                let auth = self.authorization().await?;
+                let (interfaces, gateways, services) = tokio::join!(
+                    self.get::<Rows<Interface>>(&auth, "api/interfaces/overview/interfacesInfo"),
+                    self.get::<Items<Gateway>>(&auth, "api/routes/gateway/status"),
+                    self.get::<Rows<Service>>(&auth, "api/core/service/search"),
+                );
+                // Versions before 23.1 have no interface overview.
+                let interfaces = match interfaces {
+                    Ok(r) => r.rows,
+                    Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+                    Err(e) => return Err(e.into()),
+                };
+                let mut inv = Inventory {
+                    interfaces,
+                    gateways: gateways?.items,
+                    services: services?.rows,
+                };
+                inv.interfaces.retain(|i| !i.identifier.trim().is_empty());
+                inv.gateways.retain(|g| !g.name.trim().is_empty());
+                inv.services.retain(|s| !s.id.trim().is_empty());
+                Ok(inv)
+            })
+            .await
+    }
+
+    /// A page of the web interface, with a query if given.
+    fn page(&self, path: &str, query: Option<(&str, &str)>) -> String {
+        let mut url = self
+            .http
+            .url(path)
+            .unwrap_or_else(|_| self.cfg.url.as_url().clone());
+        if let Some((k, v)) = query {
+            url.query_pairs_mut().append_pair(k, v);
+        }
+        url.to_string()
+    }
+
+    /// `<base>/api/core/service/<verb>/<id…>`, each part of the id percent-encoded.
+    fn service_url(&self, verb: &str, id: &str) -> Result<Url, ProviderError> {
+        let mut url = self.http.url("api/core/service")?;
+        url.path_segments_mut()
+            .map_err(|()| ProviderError::config("the OPNsense address cannot take a path"))?
+            .push(verb)
+            .extend(id.split('/'));
+        Ok(url)
+    }
+
+    fn open(&self, target: String) -> Action {
+        Action::new(
+            "open",
+            self.ctx.tr("In OPNsense öffnen", "Open in OPNsense"),
+            Risk::Safe,
+            ActionKind::Open { target },
+        )
+    }
+
+    fn interface_item(&self, i: &Interface) -> Item {
+        let ctx = &self.ctx;
+        let status = present(i.status.as_deref());
+        let mut parts = vec![ctx.tr("Schnittstelle", "Interface").to_owned()];
+        parts.extend(present(i.device.as_deref()).map(str::to_owned));
+        parts.extend(present(i.addr4.as_deref()).map(str::to_owned));
+        let mut item = Item::new(format!("interface/{}", i.identifier), i.label())
+            .icon(Icon::Builtin("network".to_owned()))
+            .action(self.open(self.page(page::INTERFACE, Some(("if", &i.identifier)))))
+            .keyword(i.identifier.clone());
+        let badge = if !i.enabled() {
+            Some(Badge::new(ctx.tr("deaktiviert", "disabled"), Tone::Neutral))
+        } else {
+            status.map(|s| {
+                let tone = if s == "up" { Tone::Ok } else { Tone::Error };
+                Badge::new(s, tone)
+            })
+        };
+        if let Some(b) = badge {
+            item = item.badge(b);
+        }
+        for k in [&i.device, &i.addr4, &i.macaddr].into_iter().flatten() {
+            if !k.trim().is_empty() {
+                item = item.keyword(k.clone());
+            }
+        }
+        if let Some(ip) = i.ip() {
+            item = item.action(Action::copy(
+                "copy-ip",
+                ctx.tr("IP-Adresse kopieren", "Copy IP address"),
+                ip.to_owned(),
+            ));
+        }
+        let mut rows = vec![(
+            ctx.tr("Kennung", "Identifier").to_owned(),
+            i.identifier.clone(),
+        )];
+        let mut row = |k: &str, v: Option<&str>| {
+            if let Some(v) = present(v) {
+                rows.push((k.to_owned(), v.to_owned()));
+            }
+        };
+        row(ctx.tr("Gerät", "Device"), i.device.as_deref());
+        row("Status", status);
+        row("IPv4", i.addr4.as_deref());
+        row("IPv6", i.addr6.as_deref());
+        row("MAC", i.macaddr.as_deref());
+        item.subtitle(parts.join(" · "))
+            .preview(Preview::Table(rows))
+    }
+
+    fn gateway_badge(&self, g: &Gateway) -> Badge {
+        let text = present(g.status_translated.as_deref())
+            .or(present(g.status.as_deref()))
+            .unwrap_or("?");
+        let tone = match g.health() {
+            Some(Health::Ok) => Tone::Ok,
+            Some(Health::Degraded) => Tone::Warning,
+            Some(Health::Down) => Tone::Error,
+            _ => Tone::Neutral,
+        };
+        Badge::new(text, tone)
+    }
+
+    fn gateway_item(&self, g: &Gateway) -> Item {
+        let ctx = &self.ctx;
+        let mut parts = vec!["Gateway".to_owned()];
+        parts.extend(g.address().map(str::to_owned));
+        parts.extend(g.quality());
+        let mut item = Item::new(format!("gateway/{}", g.name), g.name.clone())
+            .subtitle(parts.join(" · "))
+            .icon(Icon::Builtin("globe".to_owned()))
+            .badge(self.gateway_badge(g))
+            .action(self.open(self.page(page::GATEWAYS, None)));
+        for k in [g.address(), known(g.monitor.as_deref())]
+            .into_iter()
+            .flatten()
+        {
+            item = item.keyword(k.to_owned());
+        }
+        let mut rows = Vec::new();
+        let mut row = |k: &str, v: Option<&str>| {
+            if let Some(v) = present(v) {
+                rows.push((k.to_owned(), v.to_owned()));
+            }
+        };
+        row(ctx.tr("Adresse", "Address"), g.address());
+        row(ctx.tr("Überwacht", "Monitor"), known(g.monitor.as_deref()));
+        row(
+            "Status",
+            g.status_translated.as_deref().or(g.status.as_deref()),
+        );
+        row(ctx.tr("Latenz", "Latency"), g.delay.as_deref());
+        row(ctx.tr("Verlust", "Loss"), g.loss.as_deref());
+        item.preview(Preview::Table(rows))
+    }
+
+    fn service_item(&self, s: &Service) -> Item {
+        let ctx = &self.ctx;
+        let running = s.running();
+        let state = if running {
+            ctx.tr("läuft", "running")
+        } else {
+            ctx.tr("gestoppt", "stopped")
+        };
+        let mut parts = vec![ctx.tr("Dienst", "Service").to_owned()];
+        parts.extend(present(s.name.as_deref()).map(str::to_owned));
+        parts.push(state.to_owned());
+        let mut item = Item::new(format!("service/{}", s.id), s.label())
+            .subtitle(parts.join(" · "))
+            .icon(Icon::Builtin("tools".to_owned()))
+            .badge(Badge::new(
+                state,
+                if running { Tone::Ok } else { Tone::Neutral },
+            ))
+            .action(self.open(self.page(page::SERVICES, None)))
+            .keyword(s.id.clone());
+        if let Some(n) = present(s.name.as_deref()) {
+            item = item.keyword(n.to_owned());
+        }
+        for c in COMMANDS.iter().filter(|c| c.running == running) {
+            item = item.action(Action::invoke(
+                c.id,
+                ctx.tr(c.de, c.en),
+                c.risk,
+                json!({ "id": s.id }),
+            ));
+        }
+        let mut rows = vec![
+            ("ID".to_owned(), s.id.clone()),
+            ("Status".to_owned(), state.to_owned()),
+        ];
+        if truthy(&s.locked) {
+            rows.push((
+                ctx.tr("Geschützt", "Locked").to_owned(),
+                ctx.tr("ja", "yes").to_owned(),
+            ));
+        }
+        item.preview(Preview::Table(rows))
+    }
+
+    /// The firmware check: updates pending is degraded, an error unknown.
+    async fn firmware_check(&self, auth: &SecretString) -> Result<Check, ProviderError> {
+        let fw: Firmware = self.get(auth, "api/core/firmware/status").await?;
+        let ctx = &self.ctx;
+        let product = fw.product.unwrap_or_default();
+        let version = present(product.product_version.as_deref());
+        let latest = present(product.product_latest.as_deref());
+        let message = present(fw.status_msg.as_deref()).map(str::to_owned);
+        let (health, detail) = match present(fw.status.as_deref()) {
+            Some("update" | "upgrade") => (
+                Health::Degraded,
+                message
+                    .unwrap_or_else(|| ctx.tr("Updates verfügbar", "updates available").to_owned()),
+            ),
+            Some("error") => (
+                Health::Unknown,
+                message
+                    .unwrap_or_else(|| ctx.tr("Prüfung fehlgeschlagen", "check failed").to_owned()),
+            ),
+            _ => match (version, latest) {
+                (Some(v), Some(l)) if v != l => (Health::Degraded, format!("{v} → {l}")),
+                _ => (
+                    Health::Ok,
+                    version.map_or_else(
+                        || ctx.tr("aktuell", "up to date").to_owned(),
+                        |v| format!("{v} · {}", ctx.tr("aktuell", "up to date")),
+                    ),
+                ),
+            },
+        };
+        Ok(Check::new("firmware", "Firmware", health)
+            .detail(detail)
+            .url(self.page(page::FIRMWARE, None)))
+    }
+}
+
+/// The search provider of an OPNsense firewall.
+#[derive(Debug, Clone)]
+pub struct OpnsenseProvider(pub Arc<Opnsense>);
+
+#[async_trait]
+impl Provider for OpnsenseProvider {
+    fn info(&self) -> ProviderInfo {
+        common::provider_info(&KIND, &self.0.common())
+    }
+
+    async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
+        if query.is_empty() && query.keyword.is_none() {
+            return Ok(Vec::new());
+        }
+        let o = &self.0;
+        let inv = o.inventory().await?;
+        let mut out =
+            Vec::with_capacity(inv.interfaces.len() + inv.gateways.len() + inv.services.len());
+        out.extend(inv.interfaces.iter().map(|i| o.interface_item(i)));
+        out.extend(inv.gateways.iter().map(|g| o.gateway_item(g)));
+        out.extend(inv.services.iter().map(|s| o.service_item(s)));
+        Ok(out)
+    }
+
+    async fn execute(
+        &self,
+        item_id: &str,
+        command: &str,
+        args: &Value,
+    ) -> Result<ActionOutcome, ProviderError> {
+        let o = &self.0;
+        let c = COMMANDS
+            .iter()
+            .find(|c| c.id == command)
+            .ok_or_else(|| ProviderError::invalid(format!("unknown action {command:?}")))?;
+        let id = item_id
+            .strip_prefix("service/")
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| ProviderError::invalid(format!("{item_id} is no service")))?;
+        if args.get("id").and_then(Value::as_str) != Some(id) {
+            return Err(ProviderError::invalid(
+                "the action does not belong to this service",
+            ));
+        }
+        let inv = o.inventory().await?;
+        let s = inv
+            .services
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| ProviderError::invalid(format!("{id} is no longer in OPNsense")))?;
+        if id
+            .split('/')
+            .any(|part| part.trim().is_empty() || part == "..")
+        {
+            return Err(ProviderError::invalid(format!("{id:?} is no service id")));
+        }
+        let auth = o.authorization().await?;
+        let url = o.service_url(c.verb, id)?;
+        let req = o.auth(
+            &auth,
+            o.http.request_url(Method::POST, url).json(&json!({})),
+        )?;
+        let answer: Value = o.http.json(req).await?;
+        let result = answer.get("result").and_then(Value::as_str).unwrap_or("ok");
+        if !result.eq_ignore_ascii_case("ok") {
+            return Err(ProviderError::failed(format!(
+                "OPNsense did not {} {}: {result}",
+                c.verb,
+                s.label()
+            )));
+        }
+        o.cache.invalidate();
+        let label = s.label();
+        let msg = if o.ctx.german {
+            format!("{label}: {} angefordert", c.de)
+        } else {
+            format!("{label}: {} requested", c.en.to_lowercase())
+        };
+        Ok(ActionOutcome::message(msg).refreshed())
+    }
+}
+
+#[async_trait]
+impl StatusSource for Opnsense {
+    fn id(&self) -> String {
+        common::provider_id(&KIND, &self.cfg.name)
+    }
+
+    fn name(&self) -> String {
+        common::display_name(&KIND, &self.cfg.name)
+    }
+
+    fn interval(&self) -> Duration {
+        common::poll_interval(&KIND, &self.common())
+    }
+
+    async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
+        // The status is always fresh, not the search cache.
+        self.cache.invalidate();
+        let inv = self.inventory().await?;
+        let ctx = &self.ctx;
+        let url = self.page(page::GATEWAYS, None);
+        let mut out = Vec::new();
+        for g in &inv.gateways {
+            let Some(health) = g.health() else { continue };
+            let mut detail = vec![self.gateway_badge(g).text];
+            if health != Health::Down {
+                detail.extend(g.quality());
+            }
+            out.push(
+                Check::new(format!("gateway/{}", g.name), g.name.clone(), health)
+                    .detail(detail.join(" · "))
+                    .url(url.clone()),
+            );
+        }
+        let auth = self.authorization().await?;
+        match self.firmware_check(&auth).await {
+            Ok(c) => out.push(c),
+            // An account without the firmware privilege still has its gateways.
+            Err(e) if e.kind == scry_core::ProviderErrorKind::Unauthorized => {
+                tracing::debug!(error = %e, "OPNsense firmware status not allowed");
+                out.push(
+                    Check::new("firmware", "Firmware", Health::Unknown).detail(ctx.tr(
+                        "keine Berechtigung für den Firmware-Status",
+                        "no permission for the firmware status",
+                    )),
+                );
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scry_secrets::{CredentialStore, MemoryStore, Secrets};
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const KEY: &str = "opn-key-0001";
+    const SECRET: &str = "opn-secret-0002";
+    /// `base64("opn-key-0001:opn-secret-0002")`.
+    const BASIC: &str = "Basic b3BuLWtleS0wMDAxOm9wbi1zZWNyZXQtMDAwMg==";
+
+    const INTERFACES: &str = r#"{"total":3,"rowCount":3,"current":1,"rows":[
+        {"identifier":"wan","description":"WAN","device":"igb0","status":"up","addr4":"203.0.113.10/24","addr6":"","macaddr":"00:00:5e:00:53:01","enabled":true},
+        {"identifier":"lan","description":"LAN","device":"igb1","status":"up","addr4":"192.0.2.1/24","enabled":true},
+        {"identifier":"opt1","description":"","device":"igb2","status":"no carrier","enabled":false},
+        {"identifier":"","description":"ghost"}
+    ]}"#;
+
+    const GATEWAYS: &str = r#"{"items":[
+        {"name":"WAN_DHCP","address":"203.0.113.1","status":"none","status_translated":"Online","loss":"0.0 %","stddev":"0.2 ms","delay":"1.4 ms","monitor":"203.0.113.1"},
+        {"name":"WAN_LTE","address":"198.51.100.1","status":"loss","status_translated":"Packetloss","loss":"25.0 %","delay":"60.1 ms","monitor":"198.51.100.1"},
+        {"name":"VPN_GW","address":"~","status":"down","status_translated":"Offline","loss":"100.0 %","delay":"~","monitor":"~"},
+        {"name":"OLD_GW","status":"force_down","status_translated":"Offline (forced)"}
+    ],"status":"ok"}"#;
+
+    const SERVICES: &str = r#"{"total":3,"rowCount":3,"current":1,"rows":[
+        {"id":"unbound","locked":0,"running":1,"description":"Unbound DNS","name":"unbound"},
+        {"id":"openvpn/1","locked":0,"running":0,"description":"OpenVPN server: road warrior","name":"openvpn"},
+        {"id":"configd","locked":1,"running":1,"description":"System Configuration Daemon","name":"configd"}
+    ]}"#;
+
+    async fn setup(german: bool) -> (MockServer, OpnsenseProvider) {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        store
+            .write("scry/opn-key", &SecretString::new(KEY), None)
+            .unwrap();
+        store
+            .write("scry/opn-secret", &SecretString::new(SECRET), None)
+            .unwrap();
+        let ctx = Ctx {
+            secrets: Secrets::new(store, None),
+            german,
+        };
+        let toml = format!(
+            "[[integrations.opnsense]]\nname = \"fw\"\nurl = \"{}\"\napi_key = \"credman:scry/opn-key\"\napi_secret = \"credman:scry/opn-secret\"\n",
+            server.uri()
+        );
+        let cfg = scry_config::load_str(&toml)
+            .config
+            .integrations
+            .opnsense
+            .remove(0);
+        (server, OpnsenseProvider(Opnsense::new(cfg, ctx).unwrap()))
+    }
+
+    fn q(text: &str) -> Query {
+        Query {
+            raw: format!("fw {text}"),
+            text: text.into(),
+            keyword: Some("fw".into()),
+            generation: 1,
+        }
+    }
+
+    async fn mock_get(server: &MockServer, p: &str, body: &str) {
+        Mock::given(method("GET"))
+            .and(path(p.to_owned()))
+            .and(header("Authorization", BASIC))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+            .mount(server)
+            .await;
+    }
+
+    async fn mock_lists(server: &MockServer) {
+        mock_get(
+            server,
+            "/api/interfaces/overview/interfacesInfo",
+            INTERFACES,
+        )
+        .await;
+        mock_get(server, "/api/routes/gateway/status", GATEWAYS).await;
+        mock_get(server, "/api/core/service/search", SERVICES).await;
+    }
+
+    fn action_ids(item: &Item) -> Vec<&str> {
+        item.actions.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn lists_interfaces_gateways_and_services() {
+        let (server, p) = setup(true).await;
+        mock_lists(&server).await;
+        let items = p.search(&q("")).await.unwrap();
+        let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "interface/wan",
+                "interface/lan",
+                "interface/opt1",
+                "gateway/WAN_DHCP",
+                "gateway/WAN_LTE",
+                "gateway/VPN_GW",
+                "gateway/OLD_GW",
+                "service/unbound",
+                "service/openvpn/1",
+                "service/configd"
+            ]
+        );
+        let by_id = |id: &str| items.iter().find(|i| i.id == id).unwrap();
+        let wan = by_id("interface/wan");
+        assert_eq!(wan.title, "WAN");
+        assert_eq!(
+            wan.subtitle.as_deref(),
+            Some("Schnittstelle · igb0 · 203.0.113.10/24")
+        );
+        assert_eq!(wan.badges, [Badge::new("up", Tone::Ok)]);
+        assert_eq!(action_ids(wan), ["open", "copy-ip"]);
+        assert!(matches!(
+            &wan.actions[0].kind,
+            ActionKind::Open { target } if *target == format!("{}/interfaces.php?if=wan", server.uri())
+        ));
+        assert!(matches!(
+            &wan.actions[1].kind,
+            ActionKind::Copy { text } if text == "203.0.113.10"
+        ));
+        let opt1 = by_id("interface/opt1");
+        assert_eq!(opt1.title, "opt1");
+        assert_eq!(opt1.badges[0].text, "deaktiviert");
+
+        let lte = by_id("gateway/WAN_LTE");
+        assert_eq!(
+            lte.subtitle.as_deref(),
+            Some("Gateway · 198.51.100.1 · 60.1 ms · 25.0 %")
+        );
+        assert_eq!(lte.badges, [Badge::new("Packetloss", Tone::Warning)]);
+        assert_eq!(by_id("gateway/VPN_GW").badges[0].tone, Tone::Error);
+        assert_eq!(
+            by_id("gateway/VPN_GW").subtitle.as_deref(),
+            Some("Gateway · 100.0 %")
+        );
+
+        let unbound = by_id("service/unbound");
+        assert_eq!(unbound.title, "Unbound DNS");
+        assert_eq!(action_ids(unbound), ["open", "service.restart"]);
+        assert_eq!(unbound.actions[1].risk, Risk::Dangerous);
+        assert!(matches!(
+            &unbound.actions[1].kind,
+            ActionKind::Invoke { command, args } if command == "service.restart" && args == &json!({"id": "unbound"})
+        ));
+        let vpn = by_id("service/openvpn/1");
+        assert_eq!(action_ids(vpn), ["open", "service.start"]);
+        assert_eq!(vpn.actions[1].risk, Risk::Change);
+        assert_eq!(vpn.badges[0].text, "gestoppt");
+
+        assert_eq!(p.info().keyword.as_deref(), Some("fw"));
+        assert!(p.info().remote);
+        let _ = p.search(&q("dns")).await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap().len(), 3, "cached");
+        assert!(p.search(&Query::new("", 1)).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn older_versions_without_the_interface_overview_still_work() {
+        let (server, p) = setup(false).await;
+        mock_get(&server, "/api/routes/gateway/status", GATEWAYS).await;
+        mock_get(&server, "/api/core/service/search", SERVICES).await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 7);
+        assert!(items.iter().all(|i| !i.id.starts_with("interface/")));
+    }
+
+    #[tokio::test]
+    async fn services_are_restarted_and_started_with_their_id() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/api/core/service/restart/unbound"))
+            .and(header("Authorization", BASIC))
+            .and(body_json(json!({})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(r#"{"result":"ok"}"#, "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/core/service/start/openvpn/1"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(r#"{"result":"ok"}"#, "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/core/service/restart/configd"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(r#"{"result":"failed"}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        let out = p
+            .execute(
+                "service/unbound",
+                "service.restart",
+                &json!({"id": "unbound"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            out.message.as_deref(),
+            Some("Unbound DNS: restart requested")
+        );
+        assert!(out.refresh);
+        p.execute(
+            "service/openvpn/1",
+            "service.start",
+            &json!({"id": "openvpn/1"}),
+        )
+        .await
+        .unwrap();
+        let e = p
+            .execute(
+                "service/configd",
+                "service.restart",
+                &json!({"id": "configd"}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Failed);
+        assert!(e.message.contains("failed"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn foreign_ids_and_unknown_commands_are_refused() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        for (id, cmd, args) in [
+            (
+                "service/unbound",
+                "service.restart",
+                json!({"id": "configd"}),
+            ),
+            ("service/unbound", "service.restart", json!({})),
+            ("service/gone", "service.restart", json!({"id": "gone"})),
+            (
+                "gateway/WAN_DHCP",
+                "service.restart",
+                json!({"id": "WAN_DHCP"}),
+            ),
+            ("service/unbound", "service.stop", json!({"id": "unbound"})),
+            ("service/", "service.restart", json!({"id": ""})),
+        ] {
+            let e = p.execute(id, cmd, &args).await.unwrap_err();
+            assert_eq!(
+                e.kind,
+                scry_core::ProviderErrorKind::InvalidRequest,
+                "{id} {cmd}: {e}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn status_reports_gateways_and_firmware() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        mock_get(
+            &server,
+            "/api/core/firmware/status",
+            r#"{"status":"update","status_msg":"There are 4 updates available, total download size is 30.1MiB.","product":{"product_version":"25.1.3","product_latest":"25.1.4"},"all_packages":{}}"#,
+        )
+        .await;
+        let checks = p.0.poll().await.unwrap();
+        let by_id = |id: &str| checks.iter().find(|c| c.id == id).unwrap();
+        let dhcp = by_id("gateway/WAN_DHCP");
+        assert_eq!(dhcp.health, Health::Ok);
+        assert_eq!(dhcp.detail.as_deref(), Some("Online · 1.4 ms · 0.0 %"));
+        assert_eq!(
+            dhcp.url.as_deref(),
+            Some(format!("{}/ui/routing/configuration", server.uri()).as_str())
+        );
+        assert_eq!(by_id("gateway/WAN_LTE").health, Health::Degraded);
+        let vpn = by_id("gateway/VPN_GW");
+        assert_eq!(vpn.health, Health::Down);
+        assert_eq!(vpn.detail.as_deref(), Some("Offline"));
+        assert!(
+            !checks.iter().any(|c| c.id == "gateway/OLD_GW"),
+            "marked down on purpose"
+        );
+        let fw = by_id("firmware");
+        assert_eq!(fw.health, Health::Degraded);
+        assert!(
+            fw.detail
+                .as_deref()
+                .unwrap()
+                .starts_with("There are 4 updates")
+        );
+        assert_eq!(checks.len(), 4);
+        assert_eq!(p.0.id(), "opnsense.fw");
+    }
+
+    #[tokio::test]
+    async fn firmware_states() {
+        let (server, p) = setup(false).await;
+        let auth = p.0.authorization().await.unwrap();
+        for (body, health, detail) in [
+            (
+                r#"{"status":"none","status_msg":"There are no updates available on the selected mirror.","product":{"product_version":"25.1.4","product_latest":"25.1.4"}}"#,
+                Health::Ok,
+                "25.1.4 · up to date",
+            ),
+            (
+                r#"{"product":{"product_version":"25.1.3","product_latest":"25.1.4"}}"#,
+                Health::Degraded,
+                "25.1.3 → 25.1.4",
+            ),
+            (
+                r#"{"status":"error","status_msg":"Could not connect to the mirror."}"#,
+                Health::Unknown,
+                "Could not connect to the mirror.",
+            ),
+            ("{}", Health::Ok, "up to date"),
+        ] {
+            server.reset().await;
+            mock_get(&server, "/api/core/firmware/status", body).await;
+            let c = p.0.firmware_check(&auth).await.unwrap();
+            assert_eq!(c.health, health, "{body}");
+            assert_eq!(c.detail.as_deref(), Some(detail));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_without_the_firmware_privilege_still_reports_gateways() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/api/core/firmware/status"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        let checks = p.0.poll().await.unwrap();
+        assert_eq!(checks.len(), 4);
+        assert_eq!(
+            checks.iter().find(|c| c.id == "firmware").unwrap().health,
+            Health::Unknown
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_keys_are_reported_without_the_secret() {
+        let (server, p) = setup(false).await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_string(format!("bad credentials {KEY}:{SECRET} {BASIC}")),
+            )
+            .mount(&server)
+            .await;
+        let e = p.search(&q("")).await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        for s in [KEY, SECRET, BASIC] {
+            assert!(!e.message.contains(s), "{}", e.message);
+        }
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500).set_body_string(format!("crash {SECRET}")))
+            .mount(&server)
+            .await;
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable);
+        assert!(!format!("{e:?}").contains(SECRET));
+    }
+
+    #[tokio::test]
+    async fn search_keeps_the_last_lists_while_the_firewall_fails() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 10);
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        tokio::time::pause();
+        tokio::time::advance(KIND.inventory_ttl * 2).await;
+        tokio::time::resume();
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 10, "the last lists");
+        assert!(p.0.poll().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_slow_firewall_is_reported_as_unavailable() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        store.write("k", &SecretString::new(KEY), None).unwrap();
+        store.write("s", &SecretString::new(SECRET), None).unwrap();
+        let ctx = Ctx {
+            secrets: Secrets::new(store, None),
+            german: false,
+        };
+        let toml = format!(
+            "[[integrations.opnsense]]\nname = \"fw\"\nurl = \"{}\"\napi_key = \"credman:k\"\napi_secret = \"credman:s\"\ntimeout = \"1s\"\n",
+            server.uri()
+        );
+        let cfg = scry_config::load_str(&toml)
+            .config
+            .integrations
+            .opnsense
+            .remove(0);
+        let p = OpnsenseProvider(Opnsense::new(cfg, ctx).unwrap());
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(GATEWAYS, "application/json")
+                    .set_delay(Duration::from_secs(5)),
+            )
+            .mount(&server)
+            .await;
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "{e}");
+    }
+}
