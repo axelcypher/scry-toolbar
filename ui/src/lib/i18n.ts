@@ -88,6 +88,8 @@ const de = {
   'ai.error.working-dir': 'Der Arbeitsordner ist nicht verfügbar: {detail}',
   'ai.error.not-logged-in': '{tool} ist nicht angemeldet. Einmal in einem Terminal „{login}“ ausführen und anmelden.',
   'ai.error.rate-limited': 'Das Nutzungslimit von {tool} ist erreicht. {detail}',
+  'ai.error.tool-used':
+    '{tool} wollte ohne Dateizugriff einen Befehl ausführen oder eine Datei ändern; Scry hat es sofort beendet.',
   'ai.error.timeout': 'Keine Antwort innerhalb des Zeitlimits; {tool} wurde beendet.',
   'ai.error.cancelled': 'Abgebrochen.',
   'ai.error.exit-code': '{tool} wurde mit einem Fehler beendet. {detail}',
@@ -190,6 +192,8 @@ const en: Record<Key, string> = {
   'ai.error.working-dir': 'The working folder is not available: {detail}',
   'ai.error.not-logged-in': '{tool} is not signed in. Run "{login}" once in a terminal and sign in.',
   'ai.error.rate-limited': 'The usage limit of {tool} is reached. {detail}',
+  'ai.error.tool-used':
+    '{tool} tried to run a command or change a file without file access; Scry ended it at once.',
   'ai.error.timeout': 'No answer within the time limit; {tool} was ended.',
   'ai.error.cancelled': 'Cancelled.',
   'ai.error.exit-code': '{tool} ended with an error. {detail}',

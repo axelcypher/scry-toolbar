@@ -102,9 +102,80 @@ describe('Integrations page', () => {
 
   it('offers every system type', () => {
     render(Integrations, { props: { schema, value: {} } });
-    for (const system of ['Proxmox VE', 'Proxmox Backup Server', 'Komodo', 'Docker', 'Glances', 'Kubernetes', 'Argo CD']) {
+    for (const system of [
+      'Proxmox VE',
+      'Proxmox Backup Server',
+      'Komodo',
+      'Docker',
+      'Glances',
+      'Kubernetes',
+      'Argo CD',
+      'Home Assistant',
+      'OPNsense',
+      'UniFi Network',
+      'Synology DSM',
+      'HashiCorp Vault',
+      'authentik',
+      'Uptime Kuma',
+      'Traefik',
+      'Gitea / Forgejo',
+      'GitHub',
+    ]) {
       expect(screen.getByRole('button', { name: `Add ${system}` })).toBeTruthy();
     }
+  });
+
+  it('shows the fields of a new Home Assistant entry with their labels', async () => {
+    setLanguage('de');
+    render(Integrations, { props: { schema, value: {} } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Home Assistant hinzufügen' }));
+    expect(screen.getByText('new-1')).toBeTruthy();
+    for (const label of ['Adresse', 'Token', 'Domänen', 'Status-Entitäten']) {
+      expect(screen.getAllByText(label).length, label).toBeGreaterThan(0);
+    }
+  });
+
+  it('adds the network and services systems with their fields', async () => {
+    setLanguage('de');
+    let value: Record<string, unknown[]> = {};
+    const { rerender } = render(Integrations, { props: { schema, value } });
+    const fields: [string, string, string[]][] = [
+      ['authentik', 'authentik', ['Adresse', 'Token']],
+      ['Uptime Kuma', 'uptime_kuma', ['Adresse', 'Statusseiten']],
+      ['Traefik', 'traefik', ['Adresse', 'Benutzer', 'Passwort', 'Entrypoints']],
+      ['Gitea / Forgejo', 'gitea', ['Adresse', 'Token', 'Besitzer']],
+      ['GitHub', 'github', ['API-Adresse', 'Token', 'Besitzer']],
+    ];
+    for (const [system, key, labels] of fields) {
+      await fireEvent.click(screen.getByRole('button', { name: `${system} hinzufügen` }));
+      for (const label of labels) {
+        expect(screen.getAllByText(label).length, `${system}: ${label}`).toBeGreaterThan(0);
+      }
+      expect(screen.getAllByText('new-1').length, key).toBeGreaterThan(0);
+      value = {};
+      await rerender({ schema, value });
+    }
+  });
+
+  it('starts a GitHub entry without an address (github.com)', async () => {
+    let changed: Record<string, unknown[]> = {};
+    render(Integrations, {
+      props: {
+        schema,
+        get value() {
+          return changed;
+        },
+        set value(v) {
+          changed = v;
+        },
+      },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add GitHub' }));
+    const entry = changed.github?.[0] as Record<string, unknown>;
+    expect(entry.name).toBe('new-1');
+    expect('url' in entry).toBe(false);
+    await fireEvent.click(screen.getByRole('button', { name: 'Add Gitea / Forgejo' }));
+    expect((changed.gitea?.[0] as Record<string, unknown>).url).toBe('https://');
   });
 
   it('removes only the list item that was clicked', async () => {
@@ -157,6 +228,25 @@ describe('Integrations page', () => {
     await rerender({ schema, value: { proxmox: [{ ...lab, url: 'https://pve2.example.internal:8006' }] }, saved: { proxmox: [lab] } });
     expect(screen.getByRole('button', { name: /Check connection/ })).toBeDisabled();
     expect(screen.getByText(/Save first/)).toBeTruthy();
+  });
+
+  it('drops the result of a check that finishes after a save', async () => {
+    let finish: (report: unknown) => void = () => {};
+    handlers.integration_check = () => new Promise((resolve) => (finish = resolve));
+    const { rerender } = render(Integrations, { props: { schema, value: { proxmox: [{ ...lab }] }, saved: { proxmox: [lab] } } });
+    await fireEvent.click(screen.getByRole('button', { name: /lab/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /Check connection/ }));
+    await waitFor(() => expect(cmds('integration_check').length).toBe(1));
+    // Saved while the check runs: it asked the old configuration.
+    const moved = { ...lab, url: 'https://pve2.example.internal:8006' };
+    await rerender({ schema, value: { proxmox: [{ ...moved }] }, saved: { proxmox: [moved] } });
+    finish({ checks: 3, worst: 'ok', problems: [] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText('Connection works · 3 checks')).toBeNull();
+    // A check of the new configuration shows its own result.
+    handlers.integration_check = () => ({ checks: 5, worst: 'ok', problems: [] });
+    await fireEvent.click(screen.getByRole('button', { name: /Check connection/ }));
+    expect(await screen.findByText('Connection works · 5 checks')).toBeTruthy();
   });
 
   it('words a failed connection check by its code', async () => {

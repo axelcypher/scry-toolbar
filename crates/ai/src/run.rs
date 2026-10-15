@@ -182,6 +182,11 @@ pub async fn run(
     // moment to exit; it is given EXIT_GRACE in the background and then ended with everything
     // it started.
     if ended.is_none() && (state.done.is_some() || state.failed.is_some()) {
+        // A forbidden tool: end the program now, before it can send what the tool read.
+        if matches!(state.failed, Some((Failure::ToolUsed, _))) {
+            tree.kill();
+            let _ = child.start_kill();
+        }
         tokio::spawn(async move {
             let _ = tokio::time::timeout(EXIT_GRACE, child.wait()).await;
             tree.kill();
@@ -331,6 +336,10 @@ fn failure(kind: Failure, message: &str) -> AiError {
     let (code, text) = match kind {
         Failure::NotLoggedIn => (ErrorCode::NotLoggedIn, "the program is not signed in"),
         Failure::RateLimited => (ErrorCode::RateLimited, "the usage limit is reached"),
+        Failure::ToolUsed => (
+            ErrorCode::ToolUsed,
+            "the program started a command or a file change without file access; it was ended",
+        ),
         Failure::Other => (ErrorCode::Failed, "the program reported an error"),
     };
     AiError::new(code, text).with_detail(message)

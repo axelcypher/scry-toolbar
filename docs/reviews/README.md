@@ -37,9 +37,13 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
 | 3 – Local sources (Nachtrag) | 4 | 8.9 | bestanden | [phase-3-attempt-4.md](phase-3-attempt-4.md) |
 | 3 – Local sources (Nachtrag) | 5 | 9.0 | bestanden | [phase-3-attempt-5.md](phase-3-attempt-5.md) |
+| 3 – Local sources (Nachtrag) | 6 | 8.9 | bestanden | [phase-3-attempt-6.md](phase-3-attempt-6.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 | 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
+| 4 – Infrastructure (Nachtrag) | 4 | 8.9 | bestanden | [phase-4-attempt-4.md](phase-4-attempt-4.md) |
+| 5 – Network, home and services | 1 | 8.2 | nicht bestanden | [phase-5-attempt-1.md](phase-5-attempt-1.md) |
+| 5 – Network, home and services | 2 | 8.6 | bestanden | [phase-5-attempt-2.md](phase-5-attempt-2.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 
@@ -71,68 +75,101 @@ Nachtrags-Review nötig):
 - Reviewer-Tests: `review-tests/phase-2-attempt-7.test.ts` (nach `ui/src/review/`). Der
   `befund_`-Test belegt N1.
 
-**Phase 3 (Stand nach Versuch 5, Nachtrag, Note 9.0):** bestanden. Alle Befunde aus Versuch 1 bis
-3 sind behoben, bis auf P3v3-N4 (`681d32f..ebd9475`, `a5ffbe6`, `6bf841b`). Aus Versuch 4 sind
-mit `7711a03` behoben:
+**Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
+`898d2d6`:
 
-- P3v4-N1 weitgehend: Eine gelöschte DLL und sicheres Speichern über `*.new` lesen nicht mehr
-  neu.
-- P3v4-N2 bis auf die englische Formmeldung bei einer Liste nur aus Texten:
-  - Kommentar in `everything.rs`,
-  - Tests für `same_folder` und den Indexierungshinweis,
-  - Warnung `vault-duplicate`,
-  - Live-Tests verlangen Treffer.
+- Everything fragt ohne `SMTO_ABORTIFHUNG`. Ein hängendes Everything kostet jetzt das Limit
+  der Abfrage (2 s), ohne Stau; das ist gemessen und vertretbar.
+- Die zwei Live-Tests laufen nur mit `--ignored`. Im ersten Lauf waren sie rot, weil Everything
+  den Build-Ordner einarbeitete; im zweiten waren sie grün.
 
-P3v3-N4 (quadratische Reparaturschleife, ~1 s für 2000 kaputte Einträge) bleibt bewusst offen.
-Sie sollte beim nächsten Umbau von `load_tolerant` erledigt werden. Die Reviewer-Tests aus
-Versuch 1 bis 4 laufen als `app/tests/review_phase3_v1.rs` bis `_v4.rs` und
-`ui/src/review/phase-3-attempt-1.test.ts` bis `-3.test.ts`. Offen (Politur, kein weiterer
-Nachtrags-Review nötig):
+Die Befunde aus Versuch 1 bis 3 sind behoben, bis auf P3v3-N4 (`681d32f..ebd9475`, `a5ffbe6`,
+`6bf841b`), die aus Versuch 4 weitgehend mit `7711a03`. Die Reviewer-Tests aus Versuch 1 bis 4
+laufen als `app/tests/review_phase3_v1.rs` bis `_v4.rs` und
+`ui/src/review/phase-3-attempt-1.test.ts` bis `-3.test.ts`. Offen (Politur, kein weiterer Nachtrags-Review nötig):
 
 - Niedrig:
+  - Everything (P3v6-N1):
+    - Der Thread wartet bis zum doppelten Limit (Senden, dann Antwort).
+    - Das Limit von 2 s liegt über dem Suchlimit der Engine (1,5 s).
+    - Läuft Everything, prüft kein normaler Lauf die IPC Ende zu Ende: Der Fake-Test
+      überspringt sich, die Live-Tests sind ignoriert. Eine eigene Instanz über
+      `set_instance` löst das.
+    - `CHANGELOG.md` fehlt die Änderung.
   - SQLite-Journale (`*.db-journal`, `*.sqlite-wal`) und rotierte Protokolle (`app.log.5`) in
-    einem zusätzlichen Ordner lassen die Anwendungsliste weiter neu lesen. Die Ordnerregel rät
-    an der Endung (P3v5-N1).
-  - Kleinigkeiten (N2):
+    einem zusätzlichen Ordner lassen die Anwendungsliste weiter neu lesen (P3v5-N1).
+  - Kleinigkeiten aus Versuch 5 (P3v5-N2):
     - `vault-duplicate` hat keinen Test in `scry-config`.
-    - Die Normalisierung der Pfade steht doppelt (`validate.rs`, `same_folder`).
-    - Der deutsche Text der Warnung ist holprig.
+    - Die Normalisierung der Pfade steht doppelt.
+    - Der Text der Warnung ist holprig.
     - `CHANGELOG.md` fehlt die Nacharbeit.
   - Die englische Formmeldung bei einer Liste nur aus Texten (Rest von P3v4-N2) und P3v3-N4
-    (siehe oben).
-- Reviewer-Tests: `review-tests/phase-3-attempt-5.rs` (nach `app/tests/review_phase3_v5.rs`). Die
-  zwei `befund_`-Tests belegen N1.
+    (quadratische Reparaturschleife, beim nächsten Umbau von `load_tolerant`).
+- Reviewer-Tests:
+  - `review-tests/phase-3-attempt-5.rs` (nach `app/tests/review_phase3_v5.rs`); die zwei
+    `befund_`-Tests belegen P3v5-N1.
+  - `review-tests/phase-3-attempt-6.rs` (nach `crates/win/tests/review_phase3_v6.rs`): drei
+    bestehende Tests zum hängenden Everything, einer davon live und ignoriert.
 
-**Phase 4 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `7711a03`. Alle
-Befunde aus Versuch 1 sind behoben. Aus Versuch 2 sind mit `809bd10` behoben:
+**Phase 4 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `495c6b1` auf
+`898d2d6`. Alle Befunde aus Versuch 1 und 2 sind behoben. Aus Versuch 3 sind behoben:
 
-- M1 im Kern: Ein einmal fehlgeschlagener Teil wird aus der letzten Inventur übernommen.
-- N1, N2, N3 und N5 vollständig.
-- N4 teilweise.
+- P4v3-M1: Übernommene Teile behalten die Zeit ihrer letzten Antwort (`AnsweredParts`), enden
+  nach zehnmal der Cache-Zeit und tragen in der Suche „stale“. PBS beurteilt Gruppen gewählter
+  Datastores nicht.
+- P4v3-N1: Gewählte Zustände erkennt PBS nur an HTTP 403 oder an der eigenen Meldung.
+- P4v3-N3 teilweise: Die Pod-Eigentümer werden nach der Übernahme aufgelöst, die fehlenden
+  Tests decken die übernommenen Reviewer-Tests ab.
 
-Die Reviewer-Tests aus Versuch 1 und 2 laufen als `crates/integrations/tests/review_phase4_v1.rs`,
-`_v2.rs` und `ui/src/review/phase-4-attempt-1.test.ts`, `-2.test.ts`. Offen (für einen
-Nachtrags-Review):
+Die Reviewer-Tests aus Versuch 1 bis 3 laufen als `crates/integrations/tests/review_phase4_v1.rs`
+bis `_v3.rs` und `ui/src/review/phase-4-attempt-1.test.ts`, `-2.test.ts`. Offen (Politur, kein
+weiterer Nachtrags-Review nötig):
 
-- Mittel: Übernommene Teile altern nicht (P4v3-M1).
-  - Sie werden mit neuem Zeitstempel gespeichert und so ohne Ende weitergereicht.
-  - In der Suche erscheinen sie ohne „veraltet“.
-  - Bei PBS werden die Gruppen eines ausgehängten Datastores nach `max_backup_age` als
-    überfällig gemeldet.
 - Niedrig:
-  - Der „gewählte Zustand“ eines Datastores wird an Wörtern im ganzen Fehlertext erkannt
-    („403“ im Port, „Permission denied“ des Betriebssystems). Echte Störungen gelten so als
-    „unbekannt“ (N1).
-  - Unter paralleler Last scheitern weiter einzelne Tests; das Verbindungslimit bleibt 4 s
-    (N2).
-  - Kleinigkeiten (N3):
-    - Komodo, PBS und das Auslassen von `refresh` im Hub haben keine eigenen Tests.
-    - Bei Kubernetes werden die Eigentümer der Pods vor der Übernahme aufgelöst.
-    - Eine Verbindungsprüfung, die über ein Speichern läuft, kann ein altes Ergebnis zeigen.
-    - Komodo prüft den Zustand gegen den Cache.
-- Reviewer-Tests: `review-tests/phase-4-attempt-3.rs` (nach
-  `crates/integrations/tests/review_phase4_v3.rs`). Die vier `befund_`-Tests belegen M1 (drei)
-  und N1.
+  - Unter paralleler Last können einzelne Tests scheitern; das Verbindungslimit bleibt 4 s
+    (P4v3-N2). Im Lauf dieser Runde gab es keinen Ausfall.
+  - Eine Verbindungsprüfung, die über ein Speichern läuft, kann ein altes Ergebnis zeigen.
+    Komodo prüft den Zustand vor einer Aktion gegen den Cache, der jetzt höchstens 150 s alt
+    ist (Rest von P4v3-N3).
+  - Die späte Auflösung der Eigentümer und die Zeitgrenze in Kubernetes, Komodo und PBS haben
+    keine eigenen Unit-Tests. Die Teile heißen in `AnsweredParts` freie Texte (P4v4-N1).
+- Reviewer-Tests: `review-tests/phase-4-attempt-4.rs` (nach
+  `crates/integrations/tests/review_phase4_v4.rs`): vier bestehende Tests (PBS: Grenze, „stale“,
+  403, andere Fehler; Kubernetes: Eigentümer nach der Übernahme).
+
+**Phase 5 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `898d2d6`. Alle Befunde
+aus Versuch 1 sind behoben (`75af24d`, `479bdd2`, `de35b27`, `ade9d9f`):
+
+- H1: `SignInGuard` für DSM und Home Assistant, 1 min bis 30 min, neues Secret sofort.
+- M1: alle zehn Module mit `clients`, `get_fresh` und „stale“.
+- M2: Teilausfälle mit `AnsweredParts` und Zeitgrenze.
+- N1–N6.
+
+Die Reviewer-Tests aus Versuch 1 laufen als `crates/integrations/tests/review_phase5_v1.rs`, dazu
+die Hub-Tests `tests/partial_failures.rs`. Offen (vor dem nächsten Release):
+
+- Mittel:
+  - Home Assistant wertet die 401 des Bereichs-Templates, die jeder Nicht-Administrator
+    bekommt, als abgelehntes Token (P5v2-M1). Nach jedem Neuladen der Bereiche (alle 5 min)
+    scheitern Suche, Aktionen und Status eine Minute lang. Der Hub meldet dann eine Störung,
+    und das bei genau der Einrichtung, die die Doku empfiehlt.
+  - OPNsense, UniFi, authentik, Traefik, Gitea und GitHub senden einen abgelehnten Schlüssel
+    bei jeder Suche erneut, weil `Cache::get` sich keinen Fehlschlag merkt (P5v2-M2). Belegt
+    sind 6 Anfragen in 6 Suchen bei GitHub und 12 bei Traefik. Das riskiert GitHubs „failed
+    login limit“ und Sperren durch CrowdSec oder fail2ban.
+- Niedrig (P5v2-N1):
+  - Die Markierung „stale“ schießt bei OPNsense und UniFi über.
+  - Der Guard-Text sagt auch bei einem Token „Passwort“.
+  - Gleichzeitige Versuche nach der Wartezeit verdoppeln den Rückzug mehrfach.
+  - Die Grenzen für Listen und Urteile sind uneinheitlich (GitHub-Urteile bis 50 min).
+- Reviewer-Tests: `review-tests/phase-5-attempt-2.rs` (nach
+  `crates/integrations/tests/review_phase5_v2.rs`). Die drei `befund_`-Tests belegen M1 und M2.
+
+Nachtrag ohne Review (2026-10-16): P5v2-M1, M2 und N1 sowie P4v4-N1, P4v3-N2, der Rest von
+P4v3-N3 (Verbindungsprüfung nach dem Speichern) und P3v6-N1 sind in `bb87c80`, `e859e29` und
+`20d2223` behoben, die Reviewer-Tests übernommen. Der Nachtrags-Review dazu ist auf Wunsch des
+Auftraggebers zurückgestellt. Offen bleibt: Komodo prüft Aktionen gegen den Cache; die Module
+aus Phase 4 mit Zugangsdaten nutzen `SignInGuard` noch nicht.
 
 **Phase 6 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `4448dc4`. Die Befunde aus
 Versuch 1 sind mit `7188215` und `4448dc4` behoben: H1, M2, M3 und N1 bis N6 vollständig, M1
@@ -154,3 +191,9 @@ teilweise. Die Reviewer-Tests aus Versuch 1 laufen als `crates/ai/tests/review_p
 - Reviewer-Tests: `review-tests/phase-6-attempt-2.rs` (nach `crates/ai/tests/review_phase6_v2.rs`)
   und `review-tests/phase-6-attempt-2.test.ts` (nach `ui/src/review/phase-6-attempt-2.test.ts`).
   Der `befund_`-Test belegt M1.
+
+Nachtrag ohne Review (2026-10-16): Zu P6v2-M1 beendet Scry einen Codex-Lauf ohne
+`ai.codex_read_files` sofort, wenn ein `command_execution`, `file_change` oder `mcp_tool_call`
+beginnt (Fehlercode `tool-used`); die Doku verspricht keinen sicheren Ausschluss mehr. Die
+Reviewer-Tests aus Versuch 2 sind übernommen. Offen: ein echter Lauf (wirkt `shell_tool=false`,
+bleibt die Anmeldung im `--safe-mode`), P6v2-N1 (Web-Icons), der Nachtrags-Review.

@@ -43,6 +43,9 @@ pub enum Parsed {
 pub enum Failure {
     NotLoggedIn,
     RateLimited,
+    /// The program started a tool it was not allowed: a command or a file change without
+    /// `ai.codex_read_files`.
+    ToolUsed,
     Other,
 }
 
@@ -323,15 +326,39 @@ impl StreamParser for ClaudeParser {
     }
 }
 
+/// Codex items that run a command, change a file or call an MCP tool. Without file access Scry
+/// switches the tools behind them off; `unified_exec` cannot be switched off in every Codex
+/// version, so an item of these kinds fails the question and Scry ends the program at once.
+const CODEX_TOOL_ITEMS: [&str; 3] = ["command_execution", "file_change", "mcp_tool_call"];
+
 /// The parser for Codex.
 #[derive(Debug, Default)]
 pub struct CodexParser {
     wrote: bool,
+    /// Commands are allowed (`ai.codex_read_files`).
+    file_access: bool,
 }
 
 impl CodexParser {
+    /// A parser for a run without file access: a command or file change fails the question.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A parser for a run with or without file access (`ai.codex_read_files`).
+    pub fn with_file_access(file_access: bool) -> Self {
+        Self {
+            file_access,
+            ..Self::default()
+        }
+    }
+
+    fn forbidden(&self, item: &Value) -> Option<Parsed> {
+        let kind = str_at(item, "type")?;
+        (!self.file_access && CODEX_TOOL_ITEMS.contains(&kind)).then(|| Parsed::Failed {
+            kind: Failure::ToolUsed,
+            message: format!("Codex started a {kind} item although it has no file access"),
+        })
     }
 }
 
@@ -345,10 +372,18 @@ impl StreamParser for CodexParser {
                 .map(|s| Parsed::Session(s.to_owned()))
                 .into_iter()
                 .collect(),
+            Some("item.started") => v
+                .get("item")
+                .and_then(|item| self.forbidden(item))
+                .into_iter()
+                .collect(),
             Some("item.completed") => {
                 let Some(item) = v.get("item") else {
                     return Vec::new();
                 };
+                if let Some(stop) = self.forbidden(item) {
+                    return vec![stop];
+                }
                 match str_at(item, "type") {
                     Some("agent_message") => {
                         let Some(text) = str_at(item, "text").filter(|t| !t.is_empty()) else {
@@ -616,7 +651,9 @@ mod tests {
 
     #[test]
     fn codex_events() {
-        let mut p = CodexParser::new();
+        // With file access a command item is skipped; without it fails the question (see
+        // `codex_without_file_access_fails_at_a_command_or_file_change`).
+        let mut p = CodexParser::with_file_access(true);
         let out = feed(
             &mut p,
             &[
@@ -642,5 +679,34 @@ mod tests {
                 Parsed::Error("stream disconnected".into()),
             ]
         );
+    }
+
+    #[test]
+    fn codex_without_file_access_fails_at_a_command_or_file_change() {
+        let started = r#"{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"dir","status":"in_progress"}}"#;
+        let change =
+            r#"{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[]}}"#;
+        let tool = r#"{"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"s","tool":"t"}}"#;
+        for line in [started, change, tool] {
+            let out = CodexParser::new().line(line);
+            assert!(
+                matches!(
+                    out.as_slice(),
+                    [Parsed::Failed {
+                        kind: Failure::ToolUsed,
+                        ..
+                    }]
+                ),
+                "{line}: {out:?}"
+            );
+            assert!(
+                CodexParser::with_file_access(true).line(line).is_empty(),
+                "{line}"
+            );
+        }
+        // Other items stay as they were.
+        let search =
+            r#"{"type":"item.started","item":{"id":"item_3","type":"web_search","query":"x"}}"#;
+        assert!(CodexParser::new().line(search).is_empty());
     }
 }

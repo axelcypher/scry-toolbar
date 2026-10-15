@@ -34,6 +34,16 @@
         ['glances', 'GlancesConfig', 'Glances'],
         ['kubernetes', 'KubernetesConfig', 'Kubernetes'],
         ['argocd', 'ArgoCdConfig', 'Argo CD'],
+        ['homeassistant', 'HomeAssistantConfig', 'Home Assistant'],
+        ['opnsense', 'OpnsenseConfig', 'OPNsense'],
+        ['unifi', 'UnifiConfig', 'UniFi Network'],
+        ['synology', 'SynologyConfig', 'Synology DSM'],
+        ['vault', 'VaultServerConfig', 'HashiCorp Vault'],
+        ['authentik', 'AuthentikConfig', 'authentik'],
+        ['uptime_kuma', 'UptimeKumaConfig', 'Uptime Kuma'],
+        ['traefik', 'TraefikConfig', 'Traefik'],
+        ['gitea', 'GiteaConfig', 'Gitea / Forgejo'],
+        ['github', 'GithubConfig', 'GitHub'],
       ] as const
     ).map(([key, def, label]) => ({
       key,
@@ -49,9 +59,12 @@
   let certs = $state<Record<string, CertificateInfo | string>>({});
   // Connection checks by type and name; a renamed entry shows no result of another one.
   let checks = $state<Record<string, ConnectionReport | string | 'checking'>>({});
-  // A save changes what a check asks: results from before it no longer apply.
+  // A save changes what a check asks: results from before it no longer apply, also those of a
+  // check that is still running (it asked the old configuration).
+  let generation = 0;
   $effect(() => {
     void saved;
+    generation += 1;
     checks = {};
   });
 
@@ -65,7 +78,9 @@
 
   function add(type: string, def: string): void {
     const list = entries(type);
-    const entry = { ...defaultsOf(schema.$defs![def]!, schema), name: `new-${list.length + 1}`, url: 'https://' };
+    const entry: Record<string, unknown> = { ...defaultsOf(schema.$defs![def]!, schema), name: `new-${list.length + 1}`, url: 'https://' };
+    // GitHub needs no address (github.com); one is only for GitHub Enterprise Server.
+    if (type === 'github') delete entry.url;
     setEntries(type, [...list, entry]);
     open = `${type}:${list.length}`;
   }
@@ -88,12 +103,17 @@
 
   async function check(type: string, name: string): Promise<void> {
     const key = `${type}:${name}`;
+    const started = generation;
     checks = { ...checks, [key]: 'checking' };
+    let result: ConnectionReport | string;
     try {
-      checks = { ...checks, [key]: await settingsApi.checkIntegration(type, name) };
+      result = await settingsApi.checkIntegration(type, name);
     } catch (e) {
-      checks = { ...checks, [key]: tx('action.failed', { error: commandErrorText(e) }) };
+      result = tx('action.failed', { error: commandErrorText(e) });
     }
+    // Saved in the meantime: the result is about the configuration from before.
+    if (started !== generation) return;
+    checks = { ...checks, [key]: result };
   }
 
   function reportText(r: ConnectionReport): string {

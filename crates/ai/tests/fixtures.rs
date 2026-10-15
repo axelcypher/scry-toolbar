@@ -115,8 +115,21 @@ fn codex_messages_warnings_and_thread() {
     assert_eq!(text(&events), "OK");
     assert_eq!(events.last(), Some(&Parsed::Done { text: None }));
 
-    let events = parse(&mut CodexParser::new(), "codex-two-messages.jsonl");
+    // Recorded from a run with a shell: with file access the commands are skipped, without it
+    // the first command fails the question.
+    let events = parse(
+        &mut CodexParser::with_file_access(true),
+        "codex-two-messages.jsonl",
+    );
     assert_eq!(text(&events), "First part.\n\nSecond part with `code`.");
+    let events = parse(&mut CodexParser::new(), "codex-two-messages.jsonl");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Parsed::Failed {
+            kind: Failure::ToolUsed,
+            ..
+        }
+    )));
 }
 
 #[test]

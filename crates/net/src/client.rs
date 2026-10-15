@@ -11,7 +11,7 @@ use scry_config::{HttpUrl, Tls};
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::error::{NetError, classify, status_error};
+use crate::error::{NetError, RateLimit, classify, status_error};
 use crate::tls::client_config;
 
 /// Retry behaviour for idempotent requests.
@@ -298,7 +298,7 @@ impl Http {
             let started = Instant::now();
             let outcome = self.client.execute(current).await;
             let elapsed = started.elapsed();
-            let (error, retry_after) = match outcome {
+            let (error, limit) = match outcome {
                 Ok(response) if response.status().as_u16() < 400 => {
                     tracing::debug!(
                         service = %self.service, %method, url = %redact::url(&url),
@@ -309,21 +309,27 @@ impl Http {
                 }
                 Ok(response) => {
                     let status = response.status();
-                    let retry_after = retry_after(&response);
+                    let limit = rate_limit(&response);
                     let body = read_limited(response, MAX_ERROR_BODY_BYTES)
                         .await
                         .map(|b| String::from_utf8_lossy(&b).into_owned())
                         .unwrap_or_default();
                     (
-                        status_error(&self.service, &url, status.as_u16(), &body),
-                        retry_after,
+                        status_error(&self.service, &url, status.as_u16(), &body, limit),
+                        limit,
                     )
                 }
-                Err(e) => (classify(&self.service, &url, e), None),
+                Err(e) => (classify(&self.service, &url, e), RateLimit::default()),
             };
             // Scrubbed before anything else sees it, the debug log included.
             let error = self.scrub(error);
-            let retry = attempt < attempts && pending.is_some() && error.is_transient();
+            // A used-up quota, or a server that asks for a longer pause than a retry waits, is
+            // not asked again now: the answer would be the same.
+            let retry = attempt < attempts
+                && pending.is_some()
+                && error.is_transient()
+                && !limit.exhausted
+                && limit.wait.is_none_or(|d| d <= self.retry.max_delay);
             tracing::debug!(
                 service = %self.service, %method, url = %redact::url(&url), attempt,
                 ms = elapsed.as_millis() as u64, error = %error, retry, "request failed"
@@ -331,7 +337,7 @@ impl Http {
             if !retry {
                 return Err(error);
             }
-            tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
+            tokio::time::sleep(self.retry.delay(attempt, limit.wait)).await;
         }
         Err(NetError::Config("request could not be sent".to_owned()))
     }
@@ -339,10 +345,15 @@ impl Http {
     /// Sends the request and decodes a JSON response.
     pub async fn json<T: DeserializeOwned>(&self, builder: RequestBuilder) -> Result<T, NetError> {
         let bytes = self.body(builder).await?;
-        serde_json::from_slice(&bytes.0).map_err(|e| {
+        self.decode(&bytes.0, &bytes.1)
+    }
+
+    /// Decodes a JSON body that came from `url` (errors name the address without secrets).
+    pub fn decode<T: DeserializeOwned>(&self, bytes: &[u8], url: &Url) -> Result<T, NetError> {
+        serde_json::from_slice(bytes).map_err(|e| {
             self.scrub(NetError::Decode {
                 service: self.service.clone(),
-                detail: format!("{} (at {})", e, redact::url(&bytes.1)),
+                detail: format!("{} (at {})", e, redact::url(url)),
             })
         })
     }
@@ -350,6 +361,12 @@ impl Http {
     /// Sends the request and returns the body (at most [`MAX_BODY_BYTES`]) and the final URL.
     pub async fn body(&self, builder: RequestBuilder) -> Result<(Vec<u8>, Url), NetError> {
         let response = self.send(builder).await?;
+        self.read_body(response).await
+    }
+
+    /// Reads the body of a response from [`Http::send`] (at most [`MAX_BODY_BYTES`]), for
+    /// callers that look at its headers first; returns it with the final URL.
+    pub async fn read_body(&self, response: Response) -> Result<(Vec<u8>, Url), NetError> {
         let url = response.url().clone();
         match read_limited(response, MAX_BODY_BYTES).await {
             Ok(bytes) => Ok((bytes, url)),
@@ -390,19 +407,42 @@ async fn read_limited(mut response: Response, limit: usize) -> Result<Vec<u8>, O
     Ok(out)
 }
 
-fn retry_after(response: &Response) -> Option<Duration> {
+/// What a failed answer says about waiting: `Retry-After` (on 403, 429 and 503) and a used-up
+/// quota (`x-ratelimit-remaining: 0`, with `x-ratelimit-reset` as the time it is renewed, in
+/// seconds since 1970; GitHub, Gitea and others send these).
+fn rate_limit(response: &Response) -> RateLimit {
+    let status = response.status();
     if !matches!(
-        response.status(),
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+        status,
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
     ) {
-        return None;
+        return RateLimit::default();
     }
-    let value = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?;
-    value.trim().parse::<u64>().ok().map(Duration::from_secs)
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+    };
+    let retry_after = header(reqwest::header::RETRY_AFTER.as_str())
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_secs);
+    let used_up = header("x-ratelimit-remaining") == Some("0");
+    let until_reset = header("x-ratelimit-reset")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|at| {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            Duration::from_secs(at.saturating_sub(now))
+        });
+    let wait = retry_after.or(if used_up { until_reset } else { None });
+    RateLimit {
+        // A 403 that asks to wait is GitHub's secondary rate limit.
+        exhausted: used_up || (status == StatusCode::FORBIDDEN && retry_after.is_some()),
+        wait,
+    }
 }
 
 #[cfg(test)]
@@ -424,6 +464,8 @@ mod tests {
                 ..retry
             },
             timeout,
+            // Patient: a busy machine may take seconds to accept a local connection.
+            connect_timeout: Duration::from_secs(30),
             ..HttpOptions::default()
         };
         Http::new("Test", base, &options).unwrap()
@@ -537,6 +579,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_used_up_quota_is_not_asked_again() {
+        let server = MockServer::start().await;
+        let reset = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 900;
+        Mock::given(method("GET"))
+            .and(path("/api/quota"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("x-ratelimit-remaining", "0")
+                    .insert_header("x-ratelimit-reset", reset.to_string().as_str())
+                    .set_body_string(r#"{"message":"API rate limit exceeded"}"#),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        // A pause longer than a retry waits: asked once as well.
+        Mock::given(method("GET"))
+            .and(path("/api/busy"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "120"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let h = http(&server, RetryPolicy::default());
+        let e = h.get_json::<serde_json::Value>("quota").await.unwrap_err();
+        let NetError::RateLimited {
+            retry_after: Some(wait),
+            ..
+        } = e
+        else {
+            panic!("{e:?}");
+        };
+        assert!(
+            wait > Duration::from_secs(800) && wait <= Duration::from_secs(900),
+            "{wait:?}"
+        );
+        let e = h.get_json::<serde_json::Value>("busy").await.unwrap_err();
+        assert!(
+            matches!(e, NetError::RateLimited { retry_after: Some(d), .. } if d == Duration::from_secs(120)),
+            "{e:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_short_rate_limit_is_retried() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(Sequence(std::sync::Mutex::new(vec![429, 200])))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let v: serde_json::Value = http(&server, RetryPolicy::default())
+            .get_json("x")
+            .await
+            .unwrap();
+        assert!(v.is_object());
+    }
+
+    #[tokio::test]
+    async fn headers_first_then_the_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("etag", "\"v1\"")
+                    .set_body_string(r#"{"a":1}"#),
+            )
+            .mount(&server)
+            .await;
+        let h = http(&server, RetryPolicy::NONE);
+        let response = h.send(h.get("x").unwrap()).await.unwrap();
+        assert_eq!(response.headers()["etag"], "\"v1\"");
+        let (bytes, url) = h.read_body(response).await.unwrap();
+        let v: serde_json::Value = h.decode(&bytes, &url).unwrap();
+        assert_eq!(v["a"], 1);
+        let e = h.decode::<serde_json::Value>(b"nope", &url).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Decode);
+    }
+
+    #[tokio::test]
     async fn redirects_follow_only_the_same_origin() {
         let server = MockServer::start().await;
         let other = MockServer::start().await;
@@ -633,6 +757,9 @@ mod tests {
         let base: HttpUrl = format!("http://127.0.0.1:{port}").parse().unwrap();
         let options = HttpOptions {
             retry: RetryPolicy::NONE,
+            // Windows tries a refused connection again for about two seconds; a busy machine
+            // must not turn that into a timeout.
+            connect_timeout: Duration::from_secs(30),
             ..HttpOptions::default()
         };
         let h = Http::new("Test", base, &options).unwrap();
@@ -698,6 +825,8 @@ mod tests {
             base,
             &HttpOptions {
                 retry: RetryPolicy::NONE,
+                // Windows tries a refused connection again for about two seconds.
+                connect_timeout: Duration::from_secs(30),
                 ..HttpOptions::default()
             },
         )

@@ -616,7 +616,7 @@ impl AiHub {
         };
         let parser: Box<dyn StreamParser> = match tool {
             Tool::Claude => Box::new(ClaudeParser::new()),
-            Tool::Codex => Box::new(CodexParser::new()),
+            Tool::Codex => Box::new(CodexParser::with_file_access(settings.codex_read_files)),
         };
         tracing::info!(
             tool = tool.id(),

@@ -20,6 +20,8 @@ pub enum ErrorCode {
     NotLoggedIn,
     /// The program reports a usage or rate limit.
     RateLimited,
+    /// Codex started a command or a file change without file access; it was ended at once.
+    ToolUsed,
     /// No answer within the time limit; the program was ended.
     Timeout,
     /// The user cancelled (Esc, a new question).
@@ -50,6 +52,7 @@ impl ErrorCode {
             Self::WorkingDir => "working-dir",
             Self::NotLoggedIn => "not-logged-in",
             Self::RateLimited => "rate-limited",
+            Self::ToolUsed => "tool-used",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
             Self::ExitCode => "exit-code",

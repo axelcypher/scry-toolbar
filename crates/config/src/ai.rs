@@ -64,8 +64,8 @@ pub struct Ai {
     pub keep_sessions: bool,
     /// Let Codex read files: its shell runs in the read-only sandbox and can read any file your
     /// account can read, including keys and other programs' credential files, and Codex sends
-    /// what it reads to the provider. Off (the default), Codex has no shell and no file access,
-    /// like Claude Code.
+    /// what it reads to the provider. Off (the default), Scry switches Codex's command and file
+    /// tools off and ends a run at once if Codex still starts a command or a file change.
     pub codex_read_files: bool,
     /// Claude Code.
     pub claude: AiTool,

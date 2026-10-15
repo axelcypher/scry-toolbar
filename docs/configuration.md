@@ -86,7 +86,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 
 | Key | Default | Range | Description |
 |---|---|---|---|
-| `timeout` | `"1500ms"` | 100ms–30s | Time a provider has to answer; later results are dropped and the provider shows "timed out". |
+| `timeout` | `"1500ms"` | 100ms–30s | Time a provider has to answer; later results are dropped and the provider shows "timed out". It is also the time limit of an Everything query (sending it and waiting for the answer together), so Everything is never kept busy with an answer nobody would see. |
 | `remote_debounce` | `"120ms"` | 0–1s | Pause after the last keystroke before remote systems are asked. |
 | `max_results` | `100` | 10–500 | Results kept per query. |
 | `frecency` | `true` | | Rank by how often and how recently a result was chosen. |
@@ -210,7 +210,7 @@ and the sessions are described in [AI tools](ai.md).
 | `timeout` | `"5m"` | Time an answer may take (10s–60m); then the program is ended. |
 | `working_dir` | – | Folder the programs run in (a full path that exists); unset: an empty folder `ai` in Scry's data folder, created when needed. A folder of your own is not empty: project files of the programs in it (such as `AGENTS.md`, `.codex\`, `.claude\`) apply to the questions. A conversation keeps the folder of its first question. |
 | `keep_sessions` | `true` | Let the programs keep their sessions, so follow-ups continue them and "Open in terminal" resumes them. `false`: Claude Code gets `--no-session-persistence`, Codex `--ephemeral`; follow-ups send the earlier exchange along. |
-| `codex_read_files` | `false` | Let Codex read files: it gets its shell in the read-only sandbox. **It can then read any file your account can read, including keys and other programs' credential files, and sends what it reads to the provider.** Off, Codex has no shell and no file access, like Claude Code. |
+| `codex_read_files` | `false` | Let Codex read files: it gets its shell in the read-only sandbox. **It can then read any file your account can read, including keys and other programs' credential files, and sends what it reads to the provider.** Off, Scry switches Codex's command and file tools off and ends a run at once if Codex still starts a command or a file change (see [AI tools](ai.md)). |
 
 `[ai.claude]` and `[ai.codex]`:
 
@@ -254,7 +254,7 @@ instance. Every entry has these common keys:
 | `keyword` | type default | Keyword for this instance. |
 | `mode` | `"full"` | `"full"` or `"read-only"`. |
 | `poll_interval` | type default | 10s–1d. Status polling. |
-| `timeout` | type default | 1s–120s. Request timeout. |
+| `timeout` | type default | 1s–120s. Request timeout; when set, also the time a connection may take to be established (otherwise 4 s). |
 | `tls` | | See [TLS](#tls). |
 
 ### `services`
@@ -352,7 +352,105 @@ An Argo CD instance. Keyword `argo`.
 | `url` | required | Address, e.g. `https://argocd.example.internal`. |
 | `token` | required | Secret reference of an API token (account with the `apiKey` capability). |
 
-Further types (Home Assistant, …) follow with their phases; see the [roadmap](roadmap.md).
+### `homeassistant`
+
+A Home Assistant instance. Keyword `ha`.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://ha.example.internal:8123`. |
+| `token` | required | Secret reference of a long-lived access token. Area names need an administrator's token. |
+| `domains` | common ones | Entity domains to search (`light`, `switch`, `climate`, …); lower-case letters, digits, `_` and `-`. Empty: light, switch, fan, cover, climate, media_player, scene, script, automation, input_boolean, lock, vacuum. |
+| `status_entities` | `[]` | Entity IDs whose state is part of the status, e.g. `binary_sensor.nas_online`. |
+
+### `opnsense`
+
+An OPNsense firewall. Keyword `fw`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the web interface, e.g. `https://fw.example.internal`. |
+| `api_key` | required | Secret reference of the API key. |
+| `api_secret` | required | Secret reference of the API secret. |
+
+### `unifi`
+
+A UniFi Network application on a UniFi OS console. Keyword `unifi`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the console, e.g. `https://unifi.example.internal`. |
+| `api_key` | required | Secret reference of an Integration API key. |
+| `site` | `"default"` | Site whose devices and clients are shown: internal reference, name or ID. |
+
+### `synology`
+
+A Synology NAS through the DSM Web API. Keyword `nas`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of DSM, e.g. `https://nas.example.internal:5001`. |
+| `username` | required | A DSM account without two-factor sign-in; volumes and drives need an administrator. |
+| `password` | required | Secret reference of its password. |
+
+### `vault`
+
+The seal state of a HashiCorp Vault server (no token needed). Keyword `vault`; timeout 5 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://vault.example.internal:8200`. |
+
+### `authentik`
+
+An authentik instance. Keyword `auth`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://auth.example.internal`. |
+| `token` | required | Secret reference of an API token of a user who may view applications and outposts. |
+
+### `uptime_kuma`
+
+An Uptime Kuma instance, read through its public status pages (no credentials). Keyword `kuma`;
+polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://status.example.internal`. |
+| `status_pages` | required | Slugs of the status pages (the last part of `/status/<slug>`); at least one; lower-case letters, digits, `_` and `-`. |
+
+### `traefik`
+
+A Traefik instance through its API. Keyword `traefik`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the API and dashboard, e.g. `https://traefik.example.internal`. |
+| `username` | | User name, if the API is behind basic authentication. |
+| `password` | | Secret reference of the password; only together with `username`. |
+| `entry_points` | `[]` | Entry points whose routers are listed, e.g. `websecure`; all when empty. Empty names are ignored (warning). |
+
+### `gitea`
+
+A Gitea or Forgejo server. Keyword `git`; polled every 120 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://git.example.internal`. |
+| `token` | required | Secret reference of an access token with the scope `repository: Read`. |
+| `owners` | `[]` | Users or organisations whose repositories are listed; all the token sees when empty. Empty names are ignored (warning). |
+
+### `github`
+
+GitHub or a GitHub Enterprise Server. Keyword `ghub` (`gh` is the GitHub web search); polled
+every 300 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | github.com | API address of a GitHub Enterprise Server, e.g. `https://ghe.example.internal/api/v3`. |
+| `token` | required | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`). |
+| `owners` | `[]` | Users or organisations whose repositories are listed; all the token may access when empty. Empty names are ignored (warning). |
 
 ## Secrets
 

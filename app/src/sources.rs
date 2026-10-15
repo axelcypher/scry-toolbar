@@ -199,6 +199,8 @@ pub fn local_providers(
         .everything
         .get_or_insert_with(|| Arc::new(EverythingIndex::new()))
         .clone();
+    // An Everything query may take as long as the engine waits for the file search, no longer.
+    everything.set_timeout(config.search.timeout.get());
     out.push(Arc::new(FilesProvider::new(
         everything,
         &config.files,

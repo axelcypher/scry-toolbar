@@ -125,6 +125,15 @@ fn q(keyword: &str, text: &str) -> Query {
     }
 }
 
+/// Die Engine mit großzügigem Zeitlimit: Ein ausgelasteter Rechner soll aus einer lokalen
+/// Antwort keinen ausgefallenen Provider machen (P4v2-N4).
+fn patient() -> EngineConfig {
+    EngineConfig {
+        timeout: Duration::from_secs(30),
+        ..EngineConfig::default()
+    }
+}
+
 async fn last(mut rx: tokio::sync::mpsc::UnboundedReceiver<SearchUpdate>) -> SearchUpdate {
     let mut last = None;
     while let Some(u) = rx.recv().await {
@@ -206,7 +215,7 @@ async fn read_only_proxmox_offers_and_runs_no_changes() {
     assert_eq!(p.info().mode, AccessMode::ReadOnly);
     let platform = Arc::new(RecordingPlatform::default());
     let history = Arc::new(History::in_memory(Duration::from_secs(86_400)).unwrap());
-    let engine = Engine::new(platform, Some(history), EngineConfig::default());
+    let engine = Engine::new(platform, Some(history), patient());
     engine.set_providers(
         vec![Arc::new(p.clone())],
         &scry_config::Config::default().providers,
@@ -259,7 +268,7 @@ async fn dangerous_proxmox_actions_ask_first() {
         .await;
     let platform = Arc::new(RecordingPlatform::default());
     let history = Arc::new(History::in_memory(Duration::from_secs(86_400)).unwrap());
-    let engine = Engine::new(platform, Some(history.clone()), EngineConfig::default());
+    let engine = Engine::new(platform, Some(history.clone()), patient());
     engine.set_providers(vec![Arc::new(p)], &scry_config::Config::default().providers);
     let _ = last(engine.search("px web")).await;
     let token = match engine

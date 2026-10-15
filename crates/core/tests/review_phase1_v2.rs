@@ -148,6 +148,8 @@ fn http(port: u16, follow_redirects: bool) -> Http {
     let options = HttpOptions {
         retry: RetryPolicy::NONE,
         timeout: Duration::from_secs(5),
+        // Patient (P4v3-N2): a busy machine may take seconds to accept a local connection.
+        connect_timeout: Duration::from_secs(30),
         follow_redirects,
         ..HttpOptions::default()
     };

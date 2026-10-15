@@ -17,16 +17,39 @@
 //! | `glances` | [`glances`] | `gl` |
 //! | `kubernetes` | [`kubernetes`] | `k8s` |
 //! | `argocd` | [`argocd`] | `argo` |
+//! | `homeassistant` | [`homeassistant`] | `ha` |
+//! | `opnsense` | [`opnsense`] | `fw` |
+//! | `unifi` | [`unifi`] | `unifi` |
+//! | `synology` | [`synology`] | `nas` |
+//! | `vault` | [`vault`] | `vault` |
+//! | `authentik` | [`authentik`] | `auth` |
+//! | `uptime_kuma` | [`uptime_kuma`] | `kuma` |
+//! | `traefik` | [`traefik`] | `traefik` |
+//! | `gitea` | [`gitea`] | `git` |
+//! | `github` | [`github`] | `ghub` |
+//!
+//! [`forge`] holds what Gitea and GitHub share.
 
 pub mod argocd;
+pub mod authentik;
 pub mod common;
 pub mod docker;
+pub mod forge;
+pub mod gitea;
+pub mod github;
 pub mod glances;
+pub mod homeassistant;
 pub mod komodo;
 pub mod kubernetes;
+pub mod opnsense;
 pub mod pbs;
 pub mod proxmox;
 pub mod services;
+pub mod synology;
+pub mod traefik;
+pub mod unifi;
+pub mod uptime_kuma;
+pub mod vault;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -112,6 +135,16 @@ fn system_label(kind: &str) -> &'static str {
         "glances" => "Glances",
         "kubernetes" => "Kubernetes",
         "argocd" => "Argo CD",
+        "homeassistant" => "Home Assistant",
+        "opnsense" => "OPNsense",
+        "unifi" => "UniFi Network",
+        "synology" => "Synology DSM",
+        "vault" => "HashiCorp Vault",
+        "authentik" => "authentik",
+        "uptime_kuma" => "Uptime Kuma",
+        "traefik" => "Traefik",
+        "gitea" => "Gitea / Forgejo",
+        "github" => "GitHub",
         _ => "Integration",
     }
 }
@@ -174,6 +207,69 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         KubernetesProvider
     );
     instances!(out, ctx, config.argocd, argocd, ArgoCd, ArgoCdProvider);
+    // Network, home and services.
+    instances!(
+        out,
+        ctx,
+        config.homeassistant,
+        homeassistant,
+        HomeAssistant,
+        HomeAssistantProvider
+    );
+    instances!(
+        out,
+        ctx,
+        config.opnsense,
+        opnsense,
+        Opnsense,
+        OpnsenseProvider
+    );
+    instances!(out, ctx, config.unifi, unifi, Unifi, UnifiProvider);
+    instances!(
+        out,
+        ctx,
+        config.synology,
+        synology,
+        Synology,
+        SynologyProvider
+    );
+    instances!(out, ctx, config.vault, vault, VaultServer, VaultProvider);
+    instances!(
+        out,
+        ctx,
+        config.authentik,
+        authentik,
+        Authentik,
+        AuthentikProvider
+    );
+    instances!(
+        out,
+        ctx,
+        config.uptime_kuma,
+        uptime_kuma,
+        UptimeKuma,
+        UptimeKumaProvider
+    );
+    // Traefik's routers complement the bookmarks: a router with a bookmark's host is not a
+    // result of its own.
+    let bookmarks: Vec<url::Url> = config
+        .services
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.url.as_url().clone())
+        .collect();
+    for cfg in config.traefik.iter().filter(|c| c.enabled) {
+        match traefik::Traefik::with_bookmarks(cfg.clone(), ctx.clone(), &bookmarks) {
+            Ok(system) => {
+                out.providers
+                    .push(Arc::new(traefik::TraefikProvider(system.clone())));
+                out.sources.push(system);
+            }
+            Err(e) => out.failed.push(failure(traefik::KIND.key, &cfg.name, e)),
+        }
+    }
+    instances!(out, ctx, config.gitea, gitea, Gitea, GiteaProvider);
+    instances!(out, ctx, config.github, github, Github, GithubProvider);
     for f in &out.failed {
         tracing::warn!(id = %f.id(), reason = %f.error, "integration not available");
     }
@@ -279,6 +375,16 @@ pub async fn check_connection(
         "glances" => poll!(config.glances, glances, Glances),
         "kubernetes" => poll!(config.kubernetes, kubernetes, Kubernetes),
         "argocd" => poll!(config.argocd, argocd, ArgoCd),
+        "homeassistant" => poll!(config.homeassistant, homeassistant, HomeAssistant),
+        "opnsense" => poll!(config.opnsense, opnsense, Opnsense),
+        "unifi" => poll!(config.unifi, unifi, Unifi),
+        "synology" => poll!(config.synology, synology, Synology),
+        "vault" => poll!(config.vault, vault, VaultServer),
+        "authentik" => poll!(config.authentik, authentik, Authentik),
+        "uptime_kuma" => poll!(config.uptime_kuma, uptime_kuma, UptimeKuma),
+        "traefik" => poll!(config.traefik, traefik, Traefik),
+        "gitea" => poll!(config.gitea, gitea, Gitea),
+        "github" => poll!(config.github, github, Github),
         _ => return Err(unknown()),
     };
     Ok(ConnectionReport::from_checks(&checks))
@@ -288,6 +394,53 @@ pub async fn check_connection(
 mod tests {
     use super::*;
     use scry_secrets::{MemoryStore, Secrets};
+
+    #[test]
+    fn every_built_type_has_a_label_and_a_connection_check() {
+        // Types without a module yet (later parts of a phase) are not built at all.
+        let built = [
+            "services",
+            "proxmox",
+            "pbs",
+            "komodo",
+            "docker",
+            "glances",
+            "kubernetes",
+            "argocd",
+            "homeassistant",
+            "opnsense",
+            "unifi",
+            "synology",
+            "vault",
+            "authentik",
+            "uptime_kuma",
+            "traefik",
+            "gitea",
+            "github",
+        ];
+        for kind in built {
+            assert_ne!(system_label(kind), "Integration", "{kind}");
+        }
+        let ctx = Ctx {
+            secrets: Secrets::new(Arc::new(MemoryStore::default()), None),
+            german: false,
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for kind in built {
+            // No such entry: every known type answers "unknown instance" for the name, not for
+            // the type, so the check reaches the type's branch.
+            let err = rt
+                .block_on(check_connection(&Integrations::default(), &ctx, kind, "x"))
+                .unwrap_err();
+            assert!(
+                matches!(&err, ConnectionError::UnknownInstance { kind: k, .. } if k == kind),
+                "{kind}: {err:?}"
+            );
+        }
+    }
 
     #[test]
     fn every_type_is_built_from_the_configuration() {
@@ -329,6 +482,45 @@ namespaces = ["apps"]
 name = "gitops"
 url = "https://argocd.example.internal"
 token = "credman:scry/argo"
+[[integrations.homeassistant]]
+name = "home"
+url = "https://ha.example.internal:8123"
+token = "credman:scry/ha"
+[[integrations.opnsense]]
+name = "fw"
+url = "https://fw.example.internal"
+api_key = "credman:scry/opnsense-key"
+api_secret = "credman:scry/opnsense-secret"
+[[integrations.unifi]]
+name = "net"
+url = "https://unifi.example.internal"
+api_key = "credman:scry/unifi"
+[[integrations.synology]]
+name = "nas"
+url = "https://nas.example.internal:5001"
+username = "scry"
+password = "credman:scry/nas"
+[[integrations.vault]]
+name = "vault"
+url = "https://vault.example.internal:8200"
+[[integrations.authentik]]
+name = "sso"
+url = "https://auth.example.internal"
+token = "credman:scry/authentik"
+[[integrations.uptime_kuma]]
+name = "kuma"
+url = "https://status.example.internal"
+status_pages = ["homelab"]
+[[integrations.traefik]]
+name = "edge"
+url = "https://traefik.example.internal"
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:scry/gitea"
+[[integrations.github]]
+name = "github"
+token = "credman:scry/github"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -348,7 +540,17 @@ token = "credman:scry/argo"
                 "docker.docker-01",
                 "glances.nas",
                 "kubernetes.k3s",
-                "argocd.gitops"
+                "argocd.gitops",
+                "homeassistant.home",
+                "opnsense.fw",
+                "unifi.net",
+                "synology.nas",
+                "vault.vault",
+                "authentik.sso",
+                "uptime_kuma.kuma",
+                "traefik.edge",
+                "gitea.git",
+                "github.github"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
@@ -362,7 +564,17 @@ token = "credman:scry/argo"
                 "docker.docker-01",
                 "glances.nas",
                 "kubernetes.k3s",
-                "argocd.gitops"
+                "argocd.gitops",
+                "homeassistant.home",
+                "opnsense.fw",
+                "unifi.net",
+                "synology.nas",
+                "vault.vault",
+                "authentik.sso",
+                "uptime_kuma.kuma",
+                "traefik.edge",
+                "gitea.git",
+                "github.github"
             ]
         );
         assert!(built.failed.is_empty());

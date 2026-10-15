@@ -72,8 +72,10 @@ pub const CODEX_DISABLED_FEATURES: &[&str] = &[
     "shell_snapshot",
 ];
 /// Codex features that run commands or read local files; off unless `ai.codex_read_files`
-/// allows them. `shell_tool` is the shell itself (with it off, Codex has no command tool);
-/// `unified_exec` is its newer form, `view_image` reads image files from disk.
+/// allows them. `shell_tool` is the shell itself, `unified_exec` its newer form (Codex 0.160.1
+/// keeps it on whatever the setting says), `view_image` reads image files from disk. Because the
+/// switches are not a guarantee, the parser also ends a run that starts a command
+/// ([`crate::parse::CodexParser`]).
 pub const CODEX_FILE_FEATURES: &[&str] = &["shell_tool", "unified_exec", "view_image"];
 
 /// Longest question (with the earlier exchange, if it is sent along) passed to a program.

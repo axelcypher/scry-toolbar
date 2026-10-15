@@ -63,8 +63,12 @@ Its design rules:
   (`--ignore-user-config`, so no MCP servers of the user), without the user's execution policy
   rules (`--ignore-rules`) and with the features that act outside the sandbox or keep data
   switched off (apps, browser and computer use, local automation, hooks, memories, shell
-  snapshots). By default Codex also has no shell and no tool that reads local files
-  (`shell_tool`, `unified_exec`, `view_image` off), like Claude Code. "Open in terminal" starts
+  snapshots). By default Scry also switches off Codex's tools that run commands or read local
+  files (`shell_tool`, `unified_exec`, `view_image`). Codex 0.160.1 keeps `unified_exec` on
+  whatever the setting says, so this is not a guarantee: if Codex still starts a command, a file
+  change or an MCP tool, Scry ends the program at once and the question fails (`tool-used`).
+  Whether a command's output can reach the provider before that has not been checked with a
+  real run. "Open in terminal" starts
   the user's normal, interactive program, with the user's own settings and permissions.
 - **Codex reading files is an explicit choice.** With `ai.codex_read_files = true` Codex gets
   its shell inside the read-only sandbox. Its commands cannot change files or reach the network,
@@ -120,6 +124,25 @@ Its design rules:
 
 ## Homelab integrations
 
+- **Session credentials stay out of addresses.** Synology DSM is the one system Scry signs in to
+  with a password: account and password go in a `POST` body, the session id it returns is kept in
+  memory as a secret, sent only in `POST` bodies and removed from every error; when DSM ends the
+  session, Scry signs in again once. API keys and tokens of the other systems go in headers.
+- **A rejected credential is not sent again and again.** A password, token or API key a system
+  rejects (Synology DSM, Home Assistant, OPNsense, UniFi, authentik, Traefik, Gitea, GitHub) is
+  not sent again on every search, action and poll: a wait of one minute that doubles up to
+  30 minutes, requests under way together counting as one attempt, or until the credential or
+  the entry changes. DSM's "Auto Block", Home Assistant's `ip_ban_enabled`, GitHub's
+  failed-login limit and CrowdSec or fail2ban in front of a web interface would otherwise block
+  the computer's address, the browser included. The rejected value is kept only in memory, as a
+  secret that is zeroed when dropped, to compare it with the next one; it never appears in a
+  message or log. A refusal that only means a missing permission (most 403s, Home Assistant's
+  area template for a token without administrator rights) does not count.
+- **Risky actions are marked as such.** Restarting an OPNsense service or a UniFi device,
+  opening a Home Assistant cover (a garage door) and unlocking a lock are dangerous and always
+  ask; `mode = "read-only"` hides every action that changes something.
+- **Health checks without credentials where possible.** The Vault seal state is read from
+  `sys/health`, which needs no token.
 - **Docker only through a read-only socket proxy.** Scry never talks to the Docker socket
   itself (access to it equals root on the host). The `docker` integration expects a socket proxy
   such as `tecnativa/docker-socket-proxy` that allows only reading containers (`CONTAINERS=1`,
@@ -128,9 +151,13 @@ Its design rules:
 - **Minimal rights per system.** Every system gets its own account or token with the least
   rights it needs; [Homelab integrations](docs/integrations.md) lists them (Proxmox `PVEAuditor`,
   PBS `Audit`, Komodo Read, a Kubernetes `ClusterRole` with `get`/`list`, an Argo CD account
-  with `applications, get`). Rights for actions (Proxmox `VM.PowerMgmt`, Komodo Execute,
-  Kubernetes `patch`/`delete`, Argo CD `sync`) are added only where Scry should act. Kubernetes
-  never reads a kubeconfig, which often holds administrator certificates.
+  with `applications, get`, an authentik user that may view applications and outposts, a Gitea
+  token with `repository: Read`, a fine-grained GitHub token with Metadata and Actions: Read).
+  Uptime Kuma is read only through public status pages, without any credential; authentik,
+  Uptime Kuma, Traefik, Gitea and GitHub offer no action that changes something. Rights for
+  actions (Proxmox `VM.PowerMgmt`, Komodo Execute, Kubernetes `patch`/`delete`, Argo CD `sync`)
+  are added only where Scry should act. Kubernetes never reads a kubeconfig, which often holds
+  administrator certificates.
 - **Read-only mode per instance.** `mode = "read-only"` on an entry hides every action that
   changes something and makes the engine refuse it, whatever the user interface sends. Actions
   that interrupt a system (shut down, restart, stop, deploying a running stack, scaling down,
@@ -139,9 +166,15 @@ Its design rules:
 - **Status data is foreign text.** Names, details and error messages of checks come from other
   machines. The integrations put them into titles, subtitles and tables, which are shown as
   plain text, never as HTML or Markdown. The links of checks are built from the configured
-  address of the instance (or `logs_url`), results of remote systems may only open http(s)
+  address of the instance (or `logs_url`), except the checks of failed workflows of Gitea and
+  GitHub, which link the run page the answer names (http(s) only, without user name and
+  password, see below); results of remote systems may only open http(s)
   addresses, and repository links from the answers (Komodo, Argo CD) are dropped unless they are
-  http(s); Argo CD's lose any user name and password. Error messages pass through the redaction
+  http(s); Argo CD's lose any user name and password. The same holds for authentik's launch
+  addresses, the addresses Uptime Kuma pages show, and the web, clone and run addresses of
+  Gitea and GitHub (SSH clone addresses are only copied, and only when they look like one).
+  Traefik addresses are built from literal host names of `Host` rules only, never from
+  regular expressions. Error messages pass through the redaction
   of the HTTP client, so a system that echoes a token (or a proxy in front of it) does not leak
   it; the bare secret of every token is registered besides the header that carries it.
 - **Connection checks** in the settings window ask only saved entries, with the same client and

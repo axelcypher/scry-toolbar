@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::common::{self, Cache, Ctx, Kind, nullable, present};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, nullable, present};
 
 pub const KIND: Kind = Kind {
     key: "komodo",
@@ -224,6 +224,12 @@ pub struct ProcedureInfo {
     pub last_run_at: Option<i64>,
 }
 
+/// The four read requests of an inventory; each is also its part in [`Inventory::parts`].
+const LIST_SERVERS: &str = "ListServers";
+const LIST_STACKS: &str = "ListStacks";
+const LIST_DEPLOYMENTS: &str = "ListDeployments";
+const LIST_PROCEDURES: &str = "ListProcedures";
+
 /// Everything Komodo lists.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inventory {
@@ -233,18 +239,25 @@ pub struct Inventory {
     pub procedures: Vec<Procedure>,
     /// Lists that could not be read: the request (`ListStacks`) and why.
     pub failed: Vec<(&'static str, String)>,
+    /// When each list last answered (by request), and which ones are taken over.
+    pub parts: AnsweredParts,
 }
 
 impl Inventory {
     /// Takes the lists that could not be read from `previous` (see `kubernetes::Inventory`):
-    /// a list that fails once does not make its resources and their problems vanish.
-    fn carry_over(&mut self, previous: &Inventory) {
+    /// a list that fails once does not make its resources and their problems vanish. A list is
+    /// taken over only while its last real answer is younger than `limit`; its resources are
+    /// stale in the search.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
         for (request, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, request, limit) {
+                continue;
+            }
             match *request {
-                "ListServers" => self.servers = previous.servers.clone(),
-                "ListStacks" => self.stacks = previous.stacks.clone(),
-                "ListDeployments" => self.deployments = previous.deployments.clone(),
-                "ListProcedures" => self.procedures = previous.procedures.clone(),
+                LIST_SERVERS => self.servers = previous.servers.clone(),
+                LIST_STACKS => self.stacks = previous.stacks.clone(),
+                LIST_DEPLOYMENTS => self.deployments = previous.deployments.clone(),
+                LIST_PROCEDURES => self.procedures = previous.procedures.clone(),
                 _ => {}
             }
         }
@@ -537,18 +550,20 @@ impl Komodo {
     async fn fetch(&self, http: &Http) -> Result<Inventory, ProviderError> {
         let keys = self.keys().await?;
         let (servers, stacks, deployments, procedures) = tokio::join!(
-            self.read::<Vec<Server>>(http, &keys, "ListServers"),
-            self.read::<Vec<Stack>>(http, &keys, "ListStacks"),
-            self.read::<Vec<Deployment>>(http, &keys, "ListDeployments"),
-            self.read::<Vec<Procedure>>(http, &keys, "ListProcedures"),
+            self.read::<Vec<Server>>(http, &keys, LIST_SERVERS),
+            self.read::<Vec<Stack>>(http, &keys, LIST_STACKS),
+            self.read::<Vec<Deployment>>(http, &keys, LIST_DEPLOYMENTS),
+            self.read::<Vec<Procedure>>(http, &keys, LIST_PROCEDURES),
         );
         let mut failed: Vec<(&'static str, ProviderError)> = Vec::new();
+        let mut parts = AnsweredParts::default();
         let mut inv = Inventory {
-            servers: part("ListServers", servers, &mut failed),
-            stacks: part("ListStacks", stacks, &mut failed),
-            deployments: part("ListDeployments", deployments, &mut failed),
-            procedures: part("ListProcedures", procedures, &mut failed),
+            servers: part(LIST_SERVERS, servers, &mut failed, &mut parts),
+            stacks: part(LIST_STACKS, stacks, &mut failed, &mut parts),
+            deployments: part(LIST_DEPLOYMENTS, deployments, &mut failed, &mut parts),
+            procedures: part(LIST_PROCEDURES, procedures, &mut failed, &mut parts),
             failed: Vec::new(),
+            parts,
         };
         if failed.len() == 4 {
             let (_, e) = failed.swap_remove(0);
@@ -559,7 +574,7 @@ impl Komodo {
         }
         inv.failed = failed.into_iter().map(|(r, e)| (r, e.message)).collect();
         if let Some(previous) = self.cache.last() {
-            inv.carry_over(&previous);
+            inv.carry_over(&previous, self.cache.max_age());
         }
         // Without an id nothing can be opened or run.
         inv.servers.retain(|r| !r.id.is_empty());
@@ -856,11 +871,18 @@ fn part<T>(
     request: &'static str,
     list: Result<Vec<T>, ProviderError>,
     failed: &mut Vec<(&'static str, ProviderError)>,
+    parts: &mut AnsweredParts,
 ) -> Vec<T> {
-    list.unwrap_or_else(|e| {
-        failed.push((request, e));
-        Vec::new()
-    })
+    match list {
+        Ok(list) => {
+            parts.answered(request);
+            list
+        }
+        Err(e) => {
+            failed.push((request, e));
+            Vec::new()
+        }
+    }
 }
 
 /// Now as Unix time in milliseconds.
@@ -907,11 +929,37 @@ impl Provider for KomodoProvider {
         let mut out = Vec::with_capacity(
             inv.servers.len() + inv.stacks.len() + inv.deployments.len() + inv.procedures.len(),
         );
-        out.extend(inv.servers.iter().map(|s| k.server_item(s)));
-        out.extend(inv.stacks.iter().map(|s| k.stack_item(&inv, s)));
-        out.extend(inv.deployments.iter().map(|d| k.deployment_item(&inv, d)));
-        out.extend(inv.procedures.iter().map(|p| k.procedure_item(p, now)));
-        Ok(common::mark_stale(out, k.cache.stale(), &k.ctx))
+        let stale = k.cache.stale();
+        // Resources of a list taken over from an earlier answer are stale as well.
+        let mark = |request: &str| {
+            let stale = stale || inv.parts.is_carried(request);
+            move |item: Item| common::mark_stale_one(item, stale, &k.ctx)
+        };
+        out.extend(
+            inv.servers
+                .iter()
+                .map(|s| k.server_item(s))
+                .map(mark(LIST_SERVERS)),
+        );
+        out.extend(
+            inv.stacks
+                .iter()
+                .map(|s| k.stack_item(&inv, s))
+                .map(mark(LIST_STACKS)),
+        );
+        out.extend(
+            inv.deployments
+                .iter()
+                .map(|d| k.deployment_item(&inv, d))
+                .map(mark(LIST_DEPLOYMENTS)),
+        );
+        out.extend(
+            inv.procedures
+                .iter()
+                .map(|p| k.procedure_item(p, now))
+                .map(mark(LIST_PROCEDURES)),
+        );
+        Ok(out)
     }
 
     async fn execute(
@@ -982,9 +1030,9 @@ impl StatusSource for Komodo {
         let mut out = Vec::new();
         for (request, error) in &inv.failed {
             let (id, de, en) = match *request {
-                "ListServers" => ("servers", "Server", "Servers"),
-                "ListStacks" => ("stacks", "Stacks", "Stacks"),
-                "ListDeployments" => ("deployments", "Deployments", "Deployments"),
+                LIST_SERVERS => ("servers", "Server", "Servers"),
+                LIST_STACKS => ("stacks", "Stacks", "Stacks"),
+                LIST_DEPLOYMENTS => ("deployments", "Deployments", "Deployments"),
                 _ => ("procedures", "Prozeduren", "Procedures"),
             };
             out.push(
@@ -1723,5 +1771,52 @@ mod tests {
         let sources: Vec<_> = built.sources.iter().map(|s| s.id()).collect();
         assert_eq!(sources, ["komodo.home"]);
         assert!(built.failed.is_empty());
+    }
+
+    /// A stack list that keeps failing is carried (its stacks stale in the search, the other
+    /// lists not) only until ten cache times after its last real answer (150 s), however often
+    /// it is carried; the gap stays a check of its own.
+    #[tokio::test]
+    async fn a_failing_list_is_carried_for_its_time_limit_and_marked_stale() {
+        let (server, p) = setup(false).await;
+        mock_lists(&server).await;
+        p.0.poll().await.unwrap();
+        server.reset().await;
+        mock_read(&server, "ListServers", SERVERS).await;
+        mock_read(&server, "ListDeployments", DEPLOYMENTS).await;
+        mock_read(&server, "ListProcedures", PROCEDURES).await;
+        Mock::given(method("POST"))
+            .and(path("/read"))
+            .and(body_json(json!({ "type": "ListStacks", "params": {} })))
+            .respond_with(ResponseTemplate::new(500).set_body_string("stacks unavailable"))
+            .mount(&server)
+            .await;
+        let stale = |i: &Item| i.badges.iter().any(|b| b.text == "stale");
+        for (step, carried) in [(1, true), (2, true), (3, false)] {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(60)).await;
+            tokio::time::resume();
+            let checks = p.0.poll().await.unwrap();
+            assert!(checks.iter().any(|c| c.id == "list/stacks"), "{step}");
+            assert_eq!(
+                checks.iter().any(|c| c.id == "stack/stk3"),
+                carried,
+                "{step}: {checks:#?}"
+            );
+            let items = p.search(&q("")).await.unwrap();
+            let stacks: Vec<&Item> = items
+                .iter()
+                .filter(|i| i.id.starts_with("stack/"))
+                .collect();
+            assert_eq!(!stacks.is_empty(), carried, "{step}");
+            assert!(stacks.iter().all(|i| stale(i)), "{step}");
+            assert!(
+                items
+                    .iter()
+                    .filter(|i| !i.id.starts_with("stack/"))
+                    .all(|i| !stale(i)),
+                "{step}: the other lists are current"
+            );
+        }
     }
 }

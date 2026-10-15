@@ -238,9 +238,15 @@ async fn follow_ups_resume_the_session() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_runs_exec_and_resumes_its_thread() {
+    // The second recording comes from a run with a shell; without file access its commands
+    // would end the run, so they are left out here.
+    let two: Vec<String> = fixture_lines("codex-two-messages.jsonl")
+        .into_iter()
+        .filter(|l| !l.contains("command_execution"))
+        .collect();
     let env = env(json!([
         { "lines": fixture_lines("codex-answer.jsonl") },
-        { "lines": fixture_lines("codex-two-messages.jsonl") }
+        { "lines": two }
     ]));
     let id = env.hub.ask(Some(Tool::Codex), "hello").unwrap();
     let end = env.end(id, 0).await;

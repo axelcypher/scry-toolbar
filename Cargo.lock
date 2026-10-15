@@ -3830,6 +3830,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures",
+ "indexmap 2.14.2",
  "parking_lot",
  "scry-common",
  "scry-config",

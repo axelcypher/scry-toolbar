@@ -140,6 +140,7 @@ mod tests {
         assert_eq!(e.code, "net.timeout");
         let e = CommandError::from(NetError::RateLimited {
             service: "x".into(),
+            retry_after: None,
         });
         assert_eq!(e.code, "net.rate-limited");
 

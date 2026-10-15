@@ -131,12 +131,18 @@ codex exec resume --json --skip-git-repo-check --ignore-user-config --ignore-rul
   outside the sandbox), `hooks` (your hooks run commands), `memories` (Codex would keep notes
   across sessions, also with `--ephemeral`) and `shell_snapshot` (it runs your shell profile).
 * **No file access by default:** `shell_tool`, `unified_exec` and `view_image` are switched off
-  as well, so Codex has no command to run and no tool that reads a local file; it answers like
-  Claude Code, from its own knowledge and its web search. `shell_tool` is the switch that
-  matters: with it off, Codex offers no shell at all. (`codex features list` with the same
-  overrides shows `shell_tool`, `view_image`, `hooks`, `memories` and the other features as
-  off; `unified_exec`, the newer form of the shell, stays listed as on in 0.160.1 whatever the
-  override says, which is why `shell_tool` is switched off too.)
+  as well, so that Codex answers like Claude Code, from its own knowledge and its web search.
+  This is not proven: `codex features list` with the same overrides shows `shell_tool`,
+  `view_image`, `hooks`, `memories` and the other features as off, but `unified_exec`, the newer
+  form of the shell, stays listed as on in 0.160.1 whatever the override says, and the bundled
+  models use it as their shell. Whether `shell_tool = false` removes the command tool anyway
+  only a real run shows.
+* **The safety net:** without `ai.codex_read_files`, an event for a command
+  (`command_execution`), a file change (`file_change`) or an MCP tool call (`mcp_tool_call`)
+  fails the question with `tool-used`, and Scry ends Codex and everything it started at once
+  (already at `item.started`). The answer is not shown. A command that already ran may have read
+  something; Codex sends that to the provider only with its next request, which ending it should
+  prevent — also this is unchecked against a real run.
 * With **`ai.codex_read_files = true`** Codex gets its shell back, inside the **read-only
   sandbox**: its commands cannot change files or reach the network, but **they can read any file
   your account can read, including keys (`~/.ssh`), browser profiles and other programs'

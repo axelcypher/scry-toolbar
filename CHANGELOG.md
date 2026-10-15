@@ -27,8 +27,10 @@
     their alt text. The CSP allows no image from the network; web icons of services are fetched
     by the backend (`scry-icon` protocol, only configured addresses). A navigation guard keeps
     every window on Scry's own pages.
-  - Codex has no shell and no file access by default (`shell_tool`, `unified_exec`,
-    `view_image` off); `ai.codex_read_files` allows reading in the read-only sandbox, with a
+  - Codex's command and file tools are switched off by default (`shell_tool`, `unified_exec`,
+    `view_image`; Codex 0.160.1 keeps `unified_exec` on, so a command, file change or MCP tool
+    call without file access ends the run at once with `tool-used`);
+    `ai.codex_read_files` allows reading in the read-only sandbox, with a
     warning on the settings page. Always off as well: `hooks`, `memories`, `shell_snapshot`;
     `--ignore-rules` in both command lines.
   - Claude Code: `--no-chrome`, `--safe-mode` (no hooks, plugins, skills, `CLAUDE.md`),
@@ -41,6 +43,114 @@
     text only with specific phrases and whole status codes.
   - The program starts suspended and runs only once it is in its job object; without a job it
     does not run. Output is read for one more second after the program exited.
+
+### Phase 5 – Network, home and services
+
+- `scry-integrations`: Home Assistant (entities of the chosen domains with their areas; toggle,
+  turn on/off, brightness, scripts, scenes, automations, thermostat targets, covers, locks,
+  vacuums – opening covers and unlocking are dangerous; status of chosen entities and pending
+  updates), OPNsense (interfaces, gateways, services; restart or start a service; gateway and
+  firmware status), UniFi Network through the local Integration API (devices and clients of a
+  site; restart a device; device status), Synology DSM (shares and volumes; volume and drive
+  health; a session that is renewed when DSM ends it, never in an address) and the seal state of
+  HashiCorp Vault servers (`sys/health`, no token).
+- `scry-integrations`: authentik (applications with their launch address, outposts; outpost
+  health: not connected, outdated), Uptime Kuma through public status pages (monitors; one
+  check per monitor: down, pending, maintenance, up), Traefik (HTTP routers as a service
+  catalogue with addresses from plain `Host` rules only; router errors, services with failing
+  servers), Gitea/Forgejo and GitHub (repositories of owners or of the token; open Actions,
+  issues, pull requests, copy clone URLs; failed workflow runs on the default branch). GitHub
+  asks conditionally (`ETag`) and sends nothing while its rate limit is used up; its keyword
+  is `ghub`, `gh` stays the web search.
+- `scry-integrations`: HTTP basic authentication in one place (`common::basic_auth`); read-only
+  entries of all ten types checked through the engine (`tests/read_only.rs`).
+- `scry-net`: a 403 with a used-up quota is a rate limit; `RateLimited` says how long to wait,
+  and such answers are not retried at once. `Http::read_body`/`decode` read an answer after its
+  headers.
+- App: the ten types on the settings page "Integrations", with German and English labels and
+  help texts; a new GitHub entry starts without an address.
+- Docs: a section per system in `docs/integrations.md` (rights of the account or token, how to
+  create it) and the keys in `docs/configuration.md`.
+
+### Follow-ups: phase 5 attempt 2 (8.6), phase 4 attempt 4 (8.9), phase 3 attempt 6 (8.9)
+
+- P5v2-M1: Home Assistant no longer takes the 401 of the area template for a rejected token.
+  Every token without administrator rights gets it; such a token now only loses the area names
+  (documented), search, actions and status keep working, and the template is not sent with that
+  token again until the token or the configuration changes. Only a 401 on the states, an entity
+  or a service call counts as a rejection.
+- P5v2-M2: OPNsense, UniFi, authentik, Traefik, Gitea and GitHub no longer send a rejected key
+  on every search: `common::SignInGuard` (now with the kind of credential and the module's test
+  of what rejects it, `SignInGuard::note`) waits a minute, then twice as long up to 30 minutes,
+  for search, actions and polls alike; a changed secret or entry is tried at once. Rejected
+  means 401, and the 403 authentik ("Token invalid/expired") and GitHub (failed-login limit)
+  answer a bad token with; a rejection is no gap of one list or owner, and no further owner or
+  repository is asked with it. Traefik without a password waits the same way.
+- P5v2-N1: the *stale* badge marks only the lists that show an old answer (OPNsense gateways,
+  interfaces and services, UniFi devices and clients each on their own); the guard's message
+  names the credential ("as soon as the token changes"); requests under way together count as
+  one attempt and double the wait once; one rule for how long an old answer is kept,
+  `common::stale_limit` (ten times the cache time, at most 15 minutes), also for workflow
+  verdicts, the OPNsense firmware check and the health of authentik's outposts (documented in
+  `docs/integrations.md`, "Status overview").
+- P4v4-N1: unit tests in `kubernetes.rs`, `komodo.rs` and `pbs.rs` for the time limit of carried
+  parts and their *stale* badge, and for the owners resolved after the carry-over; the parts are
+  named by constants (Kubernetes resources, Komodo's requests, the lists of OPNsense, authentik
+  and Traefik).
+- P4v3-N2: tests against local servers connect patiently (30 s) instead of within 4 s
+  (`scry-net` unit tests, `tls_e2e`, the phase 1 reviewer tests, the integrations' unit tests);
+  an integration entry with its own `timeout` may also take that long to connect (otherwise
+  4 s), so the reviewer tests with `timeout = "60s"` are patient as well.
+- P4v3-N3 rest: "Check connection" in the settings no longer shows a result that arrives after
+  a save; it asked the configuration from before (component test).
+- P3v6-N1: an Everything query has one deadline: sending it and waiting for the answer share the
+  time limit (no fresh wait after a slow send), and the caller waits only a moment longer for the
+  hand-over. The limit is the engine's search time limit (`search.timeout`, 1.5 s by default,
+  `EverythingIndex::set_timeout`) instead of a fixed 2 s, so Everything is not kept busy with an
+  answer nobody sees. Test `crates/win/tests/everything_deadline.rs`; the late-answer test in
+  `app/tests/review_phase3_v1.rs` uses a stand-in under an instance of its own and runs even
+  while the real Everything runs.
+- Everything (`fd6d123`, before this round): queries are sent without `SMTO_ABORTIFHUNG`, so an
+  Everything that is busy indexing (Windows takes it for hung) still answers within the time
+  limit instead of failing at once; a really hung one costs that limit per query, without a
+  queue building up. The two tests against the real Everything run only on request
+  (`cargo test -p scry-win live_query -- --ignored`, `cargo test -p scry-local live_search --
+  --ignored`; see the README).
+- Reviewer tests adopted: `crates/integrations/tests/review_phase5_v2.rs`,
+  `review_phase4_v4.rs` and `crates/win/tests/review_phase3_v6.rs`; `review_phase5_v1.rs`
+  adapted to the narrower *stale* badge.
+
+### Phase 5 – review round 1 (8.2) fixed
+
+- P5-H1: a password DSM rejects is no longer sent on every search and poll
+  (`common::SignInGuard`): the remembered error is returned at once for a minute, then twice as
+  long after each further rejection (up to 30 minutes), or until the password changes; a failed
+  sign-in no longer asks the storage with the same password. The same for a token Home Assistant
+  rejects (401). "Check connection" tries once.
+- P5-M1: Home Assistant, OPNsense, UniFi, Synology and Vault ask once per poll, without retries
+  (`common::clients`, `Cache::get_fresh`); the search keeps the last answer after a failed poll,
+  marked *stale*.
+- P5-M2: a part that fails once keeps its last answer (for up to ten times the cache time,
+  `common::AnsweredParts`) and is a check of its own: OPNsense interfaces, services, gateways
+  and the firmware check, UniFi clients, Synology shares and storage, authentik applications and
+  outposts (and an outpost's health), Uptime Kuma pages, Traefik routers and services, Gitea and
+  GitHub owners (and a repository's runs). Results from such a part are *stale* in the search.
+  Tests through the hub: `tests/partial_failures.rs`.
+- P5-N1: Home Assistant binary sensors map by device class (closed doors and quiet motion
+  sensors are fine; open openings and unlocked locks degraded; `off` is down only for
+  connectivity, power, plug, running and presence).
+- P5-N2: a Traefik rule with any negation gives no address.
+- P5-N3: GitHub's secondary rate limit as a plain 403 pauses like a used-up limit.
+- P5-N4: no "repairs" promise in the configuration docs and schema, UniFi wording, one
+  "Homelab integrations" section in `SECURITY.md` with the true origin of the check links.
+- P5-N5: OPNsense polls only gateways and firmware, UniFi only the devices; GitHub keeps at
+  most 128 answers and 4 MiB for conditional requests; failed Home Assistant area fetches are
+  not repeated for five minutes.
+- P5-N6: Traefik routers with the host of a `services` bookmark are not listed again; routers
+  get no HTTP/TLS check of their own (documented).
+- Risky API assumptions made safer: the DSM sign-in falls back to `webapi/auth.cgi` (DSM 6);
+  OPNsense services are read with `rowCount=-1`.
+- Reviewer tests adopted: `crates/integrations/tests/review_phase5_v1.rs`.
 
 ### Phase 4 – Infrastructure
 
@@ -78,6 +188,20 @@
   reference local files for icons or previews.
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
+
+### Phase 4 – follow-up review (8.7) fixed
+
+- P4v3-M1: a list taken over from an earlier answer keeps the time of its last real answer
+  (`common::AnsweredParts`), so carrying it again does not make it younger; after ten times the
+  cache time only its gap is reported. Results from such a list carry the badge *stale*
+  (Kubernetes, Komodo, PBS). PBS does not judge the groups of a datastore in a chosen state
+  (unmounted, maintenance, no right): an old list does not turn into overdue backups.
+- P4v3-N1: PBS recognises a chosen state by the kind of error (HTTP 403) and PBS's own message
+  ("is not mounted", maintenance), no longer by words anywhere in the error text (a port with
+  "403", "Permission denied" of an unreadable chunk store are outages again).
+- P4v3-N3: Kubernetes resolves the deployment of a pod after the carry-over, so new pods of a
+  namespace whose deployment list failed once still show their deployment.
+- Reviewer tests adopted: `crates/integrations/tests/review_phase4_v3.rs`.
 
 ### Phase 4 – review round 2 (8.6) fixed
 

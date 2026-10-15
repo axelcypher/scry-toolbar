@@ -19,6 +19,16 @@ or a pinned fingerprint for self-signed certificates, see [TLS](configuration.md
 | `glances` | `gl` | the host | open, copy host name | CPU, memory, file systems |
 | `kubernetes` | `k8s` | nodes, workloads, ingresses, pods with problems | open ingress hosts, copy name or `kubectl logs` command, rollout restart, scale, delete pod | node readiness, ready replicas, pods with problems |
 | `argocd` | `argo` | applications | open, open repository, copy name, sync, refresh | health, sync state, last operation |
+| `homeassistant` | `ha` | entities, scripts, scenes, automations | toggle, turn on/off, brightness, run, trigger, temperature, cover and lock actions, open, copy ID | the API, selected entities, pending updates |
+| `opnsense` | `fw` | interfaces, gateways, services | open, copy IP, restart or start a service | gateways, firmware updates |
+| `unifi` | `unifi` | devices, clients | open, copy IP or MAC, restart a device | adopted devices |
+| `synology` | `nas` | shares, volumes | open in File Station or Storage Manager, open DSM, copy network path | volumes, drives |
+| `vault` | `vault` | the server | open, copy address | seal state |
+| `authentik` | `auth` | applications, outposts | open the launch address or the admin interface, copy address or name | outpost health |
+| `uptime_kuma` | `kuma` | monitors of public status pages | open the status page or the address, copy | one check per monitor |
+| `traefik` | `traefik` | HTTP routers as a service catalogue | open the address or the dashboard, copy address or rule | router errors, failing servers |
+| `gitea` | `git` | repositories | open repository, Actions, issues, pull requests; copy clone URL | failed workflow runs |
+| `github` | `ghub` | repositories | open repository, Actions, issues, pull requests; copy clone URL | failed workflow runs, rate limit |
 
 Results of these systems come from other machines: they can only open web addresses (no
 programs, no local files, no file icons), and actions that change something follow
@@ -29,24 +39,55 @@ audit log before they run.
 
 The status of every system is polled in the background, each on its own interval
 (`poll_interval`, at least 10 s), and again when the launcher opens. A poll asks the system
-once, without retries, and always fetches anew. A change to worse counts only when two polls in
-a row see it, so a single slow answer is no outage; that holds as well for a check that only
-appears with a problem (a restarting container, a pod in `CrashLoopBackOff`, an overdue backup
-group) once the system has answered before. A recovery counts at once. The launcher shows a
-status line under the search box (`appearance.status_line`): everything fine, or the number of
-problems with the worst one; a click lists the problems (`!`). `!` alone lists what needs
-attention (problems, and checks or systems whose state is unknown), `! *` every check with the
-problems first, `! text` searches every check. The tray tooltip names the number of problems.
-When one part of a system fails to answer once, what it held last time stays in place (marked as
-not readable), so its confirmed problems do not vanish with a single failed request.
+once, without retries, and always fetches anew what the status needs (OPNsense and UniFi leave
+the lists only the search needs, such as services or clients, to the search). A change to worse
+counts only when two polls in a row see it, so a single slow answer is no outage; that holds as
+well for a check that only appears with a problem (a restarting container, a pod in
+`CrashLoopBackOff`, an overdue backup group) once the system has answered before. A recovery
+counts at once. The launcher shows a status line under the search box
+(`appearance.status_line`): everything fine, or the number of problems with the worst one; a
+click lists the problems (`!`). `!` alone lists what needs attention (problems, and checks or
+systems whose state is unknown), `! *` every check with the problems first, `! text` searches
+every check. The tray tooltip names the number of problems. When one part of a system fails to
+answer once, what it held last time stays in place (marked as not readable), so its confirmed
+problems do not vanish with a single failed request. A part is taken over only for a limited
+time after its last real answer (taking it over again does not make it younger); after that
+only the gap is reported. Search results from such a part carry the badge *stale*; parts that
+answered this time do not.
+
+**How long an old answer is kept.** One rule holds for everything a system takes over from an
+earlier answer: ten times the system's cache time, at most 15 minutes. It applies to the whole
+list the search shows while the system does not answer, to the parts of a list (a namespace's
+pods, one of Komodo's lists, an owner's repositories, a datastore's backup groups) and to what
+only the status polls read (workflow verdicts of Gitea and GitHub, the firmware check of
+OPNsense, the health of authentik's outposts). The cache times: 10 s (Docker, Glances, Home
+Assistant), 15 s (Proxmox VE, Kubernetes, Komodo, Argo CD, Vault), 30 s (PBS, OPNsense, UniFi,
+Uptime Kuma, Traefik), 60 s (Synology, authentik, Gitea) and 120 s (GitHub, so 15 minutes
+there).
 
 When one part of a system cannot be read (a datastore that is not mounted, a Kubernetes
 namespace the account may not see, one of Komodo's lists), that part is reported as a check of
 its own and everything else stays searchable and checked; only when nothing answers is the whole
 system unreachable.
 
-The search keeps the last answer of a system for up to ten times its cache time while the
-system does not answer, also after a failed status poll; such results carry the badge *stale*.
+The search keeps the last answer of a system for that time while the system does not answer,
+also after a failed status poll; such results carry the badge *stale*. Only the lists that show
+an old answer are marked: when a poll cannot read OPNsense's gateways or UniFi's devices, those
+are stale, not the services or clients the search read just before.
+
+**Rejected credentials.** A password, token or API key the system rejects is not sent again on
+every search, action and poll (Synology DSM, Home Assistant, OPNsense, UniFi, authentik,
+Traefik, Gitea and GitHub): the error is shown at once, without asking the system, for a minute
+and then twice as long after each further rejection, up to 30 minutes. Requests that were
+already under way together (a search and a poll, two lists fetched at once) count as one
+attempt. A changed credential in the Credential Manager, or a changed entry in the
+configuration, is tried at once. Rejected means HTTP 401, the DSM sign-in codes for a wrong
+password, and the 403 that authentik answers an invalid or expired token with ("Token
+invalid/expired") and GitHub its failed-login limit with ("Maximum number of login attempts
+exceeded"); any other 403 only means the credential lacks a permission for that request.
+Systems and the tools in front of them (DSM's Auto Block, Home Assistant's `ip_ban_enabled`,
+GitHub, CrowdSec or fail2ban before Traefik or a web interface) block an address after a series
+of failed sign-ins, and would otherwise lock the computer out, the browser included.
 
 An entry that cannot be set up (for example a `tls.ca_file` that holds no valid certificate) is
 left out; the reason is shown on its card in the settings (*Integrations*), under *Diagnostics*
@@ -114,9 +155,12 @@ Finds datastores (with their use and number of backup groups) and backup groups 
 the PBS web interface; further actions copy the name or the group ID. PBS has no actions that
 change something. The status reports datastores from 90 % use or with an error, backup groups
 whose newest snapshot is older than `max_backup_age`, and the tasks that failed in the last
-24 hours. The backup groups are read per datastore: one that cannot be read (a removable
-datastore that is not mounted, maintenance mode, no rights on it) is down with the server's
-reason, and the other datastores and their groups stay as they are.
+24 hours. The backup groups are read per datastore: one that cannot be read is down with the
+server's reason, and the other datastores and their groups stay as they are. A state chosen on
+purpose is unknown instead of down: no right on this datastore (HTTP 403), or PBS's own message
+for a removable datastore that is not mounted or for maintenance mode (only the server's
+message counts, not the rest of the error). The groups such a datastore had last time stay
+searchable (marked *stale*) but are not judged: an old list does not turn into overdue backups.
 
 **Token.** Create an API token (Configuration → Access Control → API Token) and give it the role
 `Audit` on `/` (or `DatastoreAudit` on the datastores plus `Audit` on `/system/tasks`).
@@ -273,3 +317,404 @@ degraded, so they count only when they last two polls; healthy (or suspended) an
 `argocd-cm`), allow it to read applications in `argocd-rbac-cm`
 (`p, scry, applications, get, */*, allow`; for sync also `p, scry, applications, sync, */*,
 allow`) and create the token with `argocd account generate-token --account scry`.
+
+## Home Assistant (`homeassistant`)
+
+```toml
+[[integrations.homeassistant]]
+name = "home"
+url = "https://ha.example.internal:8123"
+token = "credman:scry/homeassistant"
+domains = ["light", "switch", "climate", "script", "scene"]   # the common ones when empty
+status_entities = ["binary_sensor.nas_online", "switch.rack_power"]
+```
+
+Finds the entities of the configured domains (by friendly name, entity ID, domain and area);
+without `domains`: lights, switches, fans, covers, thermostats, media players, scenes, scripts,
+automations, toggle helpers, locks and vacuums. Results show the state (brightness of lights,
+current and target temperature of thermostats) and, with an administrator's token, the area.
+
+Actions call Home Assistant's services for the entity:
+
+| Domain | Actions | Risk |
+|---|---|---|
+| light | toggle (Enter), turn on, turn off, brighter / dimmer (±10 %) | change |
+| switch, fan, input_boolean, media_player | toggle (Enter), turn on, turn off | change |
+| script / scene | run / activate (Enter) | change |
+| automation | trigger (Enter), enable, disable | change |
+| climate | warmer / cooler by the entity's step (0.5 °C without one), within its limits | change |
+| cover | close, stop | change |
+| cover | **open** | dangerous |
+| lock | lock | change |
+| lock | **unlock** | dangerous |
+| vacuum | start, return to dock | change |
+
+A cover may be a garage door or a gate and a lock the front door, so opening and unlocking
+always ask. A switch may cut the power of a machine; set `mode = "read-only"` or
+`actions.confirm = "changes"` if that is a concern. Unavailable entities offer no actions. Every
+result opens the entity in Home Assistant (the editor of an automation, script or scene, else
+its history) and copies its entity ID.
+
+The status has one check for the API (the number of entities), one per entry of
+`status_entities` and one for updates:
+
+| Entity | Down | Degraded | Ok |
+|---|---|---|---|
+| any | `unavailable` | | |
+| `binary_sensor` (smoke, gas, moisture, CO, heat, safety) | `on` | | `off` |
+| `binary_sensor` (problem, battery, tamper, update, cold) | | `on` | `off` |
+| `binary_sensor` (door, garage door, window, opening: `on` is open; lock: `on` is unlocked) | | `on` | `off` |
+| `binary_sensor` (connectivity, power, plug, running, presence) | `off` | | `on` |
+| other `binary_sensor` (motion, occupancy, vibration, sound, no class, …) | | | `on` and `off` |
+| `sensor`, `input_number`, `select`, … | | | any reading |
+| `lock` / `vacuum` / `alarm_control_panel` | `jammed` / `error` / `triggered` | | otherwise |
+| switches, automations and the rest | `error`, `problem` | `off` | otherwise |
+
+The device class decides what `on` means: a closed door or a quiet motion sensor is fine; pick
+the entity's class in Home Assistant (*Show as*) for the right mapping. `unknown` is unknown,
+and an entity that does not exist is reported as unknown too. **Updates**:
+`update.*` entities that are `on` (an update is available and not skipped) make one degraded
+check naming them. Home Assistant lists **repairs** only through its WebSocket API, which Scry
+does not use; they are not part of the status.
+
+A poll asks Home Assistant once, without retries; the search keeps the last list (marked
+*stale*) when a poll fails. A token Home Assistant rejects (HTTP 401) is not sent again on every
+search: Scry returns the error at once for a minute, then for twice as long after each further
+rejection (up to 30 minutes), or until the token in the Credential Manager changes. With
+`ip_ban_enabled` Home Assistant would otherwise block the computer's address. Only a 401 on the
+states, an entity or a service call counts as a rejected token, not the 401 of the area
+template (see below). Areas that cannot be read for another reason are not asked again for five
+minutes.
+
+**Token.** Create a long-lived access token (your profile → Security → Long-lived access
+tokens), best for a dedicated user. Every Home Assistant user may read and control every entity;
+there are no finer rights. The area names come from a template (`POST /api/template`), which only
+administrators may render. **A non-administrator's token loses the area names and nothing
+else:** results have no area (no area line, no search by area name), while search, actions and
+status work. Home Assistant refuses the template for such a token with 401 as well; Scry takes
+that as "no areas", not as a rejected token, and does not send the template with that token
+again until the token or the configuration changes (Home Assistant may log each refusal as a
+failed login).
+
+## OPNsense (`opnsense`)
+
+```toml
+[[integrations.opnsense]]
+name = "fw"
+url = "https://fw.example.internal"
+api_key = "credman:scry/opnsense-key"
+api_secret = "credman:scry/opnsense-secret"
+tls = { fingerprint_sha256 = "…" }   # for the self-signed certificate
+```
+
+Finds interfaces (by description, identifier, device, address and MAC; OPNsense 23.1 or later),
+gateways (by name, address and monitor IP, with latency and loss) and services (by description
+and name). Enter opens the interface's settings, the gateways or the services page; interfaces
+also copy their IPv4 address. A running service can be **restarted** (dangerous: it interrupts
+the service, and for Unbound, DHCP, the firewall or the web interface the whole network, or
+Scry's own access, depends on it), a stopped one **started** (change).
+
+The status has one check per gateway (online is ok, packet loss or high latency degraded,
+offline down; a gateway marked down on purpose is left out) and one for the firmware: the
+result of the last firmware check, degraded while updates are available. Scry does not start a
+firmware check itself, that would change the firewall's state; OPNsense runs one when the
+dashboard or the firmware page is opened, or on a schedule (System → Settings → Cron). A poll
+asks for the gateways and the firmware status only; interfaces and services are read for the
+search. When the firmware status cannot be read once, the last firmware check stays and the gap
+is a check of its own (`list/firmware`); the same holds for the gateways while the firmware
+answers. In the search, a list that fails once (interfaces or services) keeps its last answer,
+marked *stale*; only that list is marked. Services are read with `rowCount=-1`, so versions that
+answer page by page return all of them. A rejected key (HTTP 401) is not sent again on every
+search (see [rejected credentials](#status-overview)).
+
+**Key.** Create a user for Scry (System → Access → Users) with the privileges for what it reads:
+the interface overview, the gateways, the services and the firmware status (the API endpoints
+`api/interfaces/overview/*`, `api/routes/gateway/*`, `api/core/service/*` and
+`api/core/firmware/*`). Then add an API key in its row (the key icon); the downloaded file holds
+key and secret. Without the firmware privilege the firmware check reports "no permission" and
+everything else works; with `mode = "read-only"` no service is restarted.
+
+## UniFi Network (`unifi`)
+
+```toml
+[[integrations.unifi]]
+name = "net"
+url = "https://unifi.example.internal"
+api_key = "credman:scry/unifi"
+site = "default"       # internal reference, name or ID of the site
+```
+
+Scry uses the official local Integration API of the Network application
+(`/proxy/network/integration/v1`, as on UniFi OS consoles). The site is looked up by its
+internal reference (`default` for the first site), name or ID. Finds the adopted devices (by
+name, model, IP and MAC: access points, switches, gateways) and the connected clients (by name,
+IP, MAC and the device they are connected to). Enter opens the devices or clients page of the
+site; further actions copy the IP or MAC address. An online device can be **restarted**
+(dangerous: everything behind a switch or access point drops off for a minute).
+
+The status has one check per adopted device: online is ok; updating, getting ready, adopting or
+isolated is degraded; offline or with an interrupted connection is down (an access point that
+is gone shows as "access point · offline"). Devices pending adoption are left out. A poll asks
+for the site and its devices only; the clients are read for the search (and cached like the
+devices), so a large network is not read in full every minute, and a client list that cannot
+be read leaves the devices and their checks alone.
+
+**Key.** Create an API key in the Network application (Settings → Control Plane →
+Integrations → Create API key). The key may read everything and restart devices; with
+`mode = "read-only"` Scry offers no restart.
+
+## Synology DSM (`synology`)
+
+```toml
+[[integrations.synology]]
+name = "nas"
+url = "https://nas.example.internal:5001"
+username = "scry"
+password = "credman:scry/nas"
+```
+
+Scry signs in to the DSM Web API (`/webapi/entry.cgi`, `SYNO.API.Auth`; `/webapi/auth.cgi` where
+`entry.cgi` does not offer the sign-in, as on DSM 6) with the account and password and reuses the
+session until DSM ends it, then signs in again. Every request is a
+`POST` with a form body: neither the password nor the session ID is ever part of an address, and
+both are removed from every error message. Finds shared folders (by name and location, with the
+free space of their volume) and volumes (with file system and use). Shares open File Station at
+the folder or DSM itself, or copy the network path (`\\nas.example.internal\photo`); volumes open
+the Storage Manager. Nothing on the NAS is changed.
+
+**A rejected password is not sent again on every search.** When DSM refuses the sign-in (wrong
+password, disabled or blocked account, expired password, two-factor sign-in), Scry remembers it
+and returns that error at once, without asking DSM, for a minute; every further refusal doubles
+the wait, up to 30 minutes. A new password in the Credential Manager is tried at once, and a
+successful sign-in ends the wait. DSM's *Auto Block* (Control Panel → Security → Account) would
+otherwise block the computer's address after a few failed sign-ins, for the browser and the
+shares as well. **Check connection** in the settings tries once, whatever the wait. Network
+failures (no answer, HTTP 5xx) are no refusals and do not start a wait.
+
+The status has one check per volume (crashed is down; degraded, repairing or from 90 % use
+degraded) and one per drive (crashed or failing, also by S.M.A.R.T., is down; a warning is
+degraded). When the shares or the storage cannot be read once (any DSM error other than a
+missing right), that part keeps what it held last time (in the search marked *stale*) and is
+reported as a check of its own (`list/shares`, `list/storage`); the other part stays current.
+
+**Account.** Create a user for Scry (Control Panel → User & Group) without two-factor sign-in
+(Scry cannot answer a code), allow it File Station (Applications) and give it read access to the
+shares it may list. DSM shows volumes and drives only to members of the `administrators` group:
+without it the shares are listed and the status reports "readable by administrators only". Use
+HTTPS: the password is sent at every sign-in.
+
+## HashiCorp Vault (`vault`)
+
+```toml
+[[integrations.vault]]
+name = "main"
+url = "https://vault.example.internal:8200"
+```
+
+The seal state of a Vault server, from `GET /v1/sys/health`, which needs no token. Vault names
+its state by the status code (200 active, 429 standby, 472 disaster-recovery secondary, 473
+performance standby, 501 not initialised, 503 sealed); Scry asks it to answer 200 in every state
+(`standbyok`, `sealedcode`, … in the query) and reads the state from the answer, falling back to
+the code. The server is one result, with its state and version, that opens the web interface
+(`/ui/`) or copies its address. The status has one check: sealed is down, not initialised
+degraded, active and every kind of standby ok. Search and status ask without retries; after a
+failed poll the search shows the last state, marked *stale* (or "unreachable" when there is
+none).
+
+This is independent of `[vault]`, Scry's own secret store; list the same server here to see
+when it is sealed.
+
+## authentik (`authentik`)
+
+```toml
+[[integrations.authentik]]
+name = "sso"
+url = "https://auth.example.internal"
+token = "credman:scry/authentik"
+```
+
+Finds the applications (by name, slug, group and publisher; with their launch address, group
+and description) and the outposts (by name, type and the providers they serve). An application
+opens its launch address (only an http(s) one; authentik marks applications without one as
+`blank://blank`) or the application in the admin interface (`/if/admin/`), and copies the
+address; an outpost opens the outpost list or copies its name. Nothing in authentik is changed.
+The applications are asked for with `superuser_full_list=true`: an administrator's token sees
+all of them, any other token those its user may open.
+
+The status has one check per outpost that serves at least one provider, from the outpost's
+health (`/api/v3/outposts/instances/<uuid>/health/`, one entry per running instance): no
+instance connected is down, an instance with another version than the server (outdated) is
+degraded, otherwise ok. Outposts without providers serve nothing and are left out; at most 25
+outposts are asked per poll. Search results of outposts show what the last poll found. A list
+that cannot be read (for example the outposts without permission) is a check of its own and
+keeps what it held last time (marked *stale* in the search), so a confirmed outpost problem
+does not vanish; the rest stays searchable. An outpost whose health cannot be read once keeps
+its last health ("not readable now"). A token authentik rejects (401, or 403 "Token
+invalid/expired") is not sent again on every search; a 403 "You do not have permission" only
+leaves out that list.
+
+**Token.** Create a user for Scry (Directory → Users; a service account works too) and give it,
+through a role (Directory → Roles), the permissions to view applications and outposts
+(`authentik_core.view_application`, `authentik_outposts.view_outpost`); then create a token for
+it (Directory → Tokens and App passwords → Create, intent **API**). A token of an administrator
+works as well, but may change everything.
+
+## Uptime Kuma (`uptime_kuma`)
+
+```toml
+[[integrations.uptime_kuma]]
+name = "kuma"
+url = "https://status.example.internal"
+status_pages = ["homelab", "public"]   # slugs: the last part of /status/<slug>
+```
+
+Scry reads the public status pages exactly as their web page does (`/api/status-page/<slug>`
+for the monitors, `/api/status-page/heartbeat/<slug>` for the latest heartbeats and the
+24-hour uptime). No account or API key is needed and none is used: only what the page shows
+publicly is read. Finds the monitors of the pages (by name, group, type and tags; a monitor on
+several pages once), with state, uptime and response time. Enter opens the status page; when
+the page shows a monitor's address ("Show Clickable Link" in the page's settings; http(s) only),
+it can be opened and copied too. Nothing is changed.
+
+The status has one check per monitor, from its newest heartbeat:
+
+| Heartbeat | Check |
+|---|---|
+| up | ok |
+| maintenance (a planned maintenance window) | ok |
+| pending (failed, retried before it counts as down) | degraded |
+| down | down |
+| none yet | unknown |
+
+A page that cannot be read (wrong slug, not published) is an unknown check of its own, and its
+monitors keep their last state (marked *stale* in the search) so their confirmed problems do
+not vanish; only when no page answers is the instance unreachable. Uptime Kuma caches the
+heartbeats of a page for about a minute, so the status is polled every 60 s.
+
+**Page.** Create a status page (Status Pages → New Status Page) with the monitors that should
+appear in Scry; Scry sees nothing that is not on one of the configured pages.
+
+## Traefik (`traefik`)
+
+```toml
+[[integrations.traefik]]
+name = "edge"
+url = "https://traefik.example.internal"   # where the API and the dashboard are served
+entry_points = ["websecure"]               # all when empty
+username = "scry"                          # only if the API is behind basic authentication
+password = "credman:scry/traefik"
+```
+
+Lists the HTTP routers (`/api/http/routers`, page by page) as a catalogue of services, by name,
+host, service and provider. The web address of a router comes from its rule: every plain
+`Host(…)` with a literal host name counts (Traefik v2 allows several), `https://` when the router
+has TLS, else `http://`. Rules with only `HostRegexp`, wildcards or placeholders, and every rule
+with a negation (`!Host(…)`, `!(Host(…) || …)`, `… && !PathPrefix(…)`), give no address; such
+routers open the dashboard only. Enter opens the address; further
+actions open the router in the dashboard (`/dashboard/#/http/routers/<name>`) and copy the
+address and the rule. Traefik's own routers (`@internal`) are left out, and a plain HTTP router
+for the same host as a TLS router (the usual redirect) is not listed twice. With
+`entry_points` only routers of those entry points are listed (and only their services are
+checked). TCP and UDP routers are not listed, and the port of an entry point is not added to
+the address. Nothing in Traefik is changed.
+
+**Routers and bookmarks.** The routers complement the bookmarks of `[[integrations.services]]`:
+a router whose address has the host of a bookmark is not listed, so an application is found
+once (as its bookmark, with its health check). Routers have no HTTP or TLS check of their own:
+Traefik reports only whether it could set a router up and whether the servers behind it pass
+their health checks. To check an application's reachability and certificate, add it as a
+service.
+
+The status has one check for the routers ("12 of 13 enabled"), one per router Traefik could not
+set up (`warning`: degraded, `disabled`: down, with Traefik's error, e.g. a missing middleware)
+and one per service whose health check fails (`/api/http/services`: some servers down is
+degraded, all down is down). Services report server health only when a health check is
+configured for them. Routers or services that cannot be read are a check of their own
+(`list/routers`, `list/services`) and keep what they held last time (routers marked *stale* in
+the search), so a confirmed problem does not vanish with one failed request. A password Traefik
+rejects (HTTP 401; also without one configured) is not sent again on every search: CrowdSec or
+fail2ban in front of Traefik would block the computer's address.
+
+**Access.** The API must be enabled (`api: {}` in the static configuration) and reachable
+through a router to `api@internal`, best over HTTPS with a `basicAuth` middleware (create the
+entry with `htpasswd -nB scry`). `api.insecure: true` (port 8080 without any authentication)
+works too, but only in a trusted network. The API only reads.
+
+## Gitea and Forgejo (`gitea`)
+
+```toml
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:scry/gitea"
+owners = ["homelab", "tobias"]   # users or organisations; all the token sees when empty
+```
+
+Finds the repositories (by name, owner, description, topics and language), with description,
+language, stars and badges for private, archived, forks and mirrors. Without `owners` they are
+those the token sees (`/api/v1/repos/search`); with them, each owner's (as a user, else as an
+organisation). Enter opens the repository; further actions open its Actions, issues and pull
+requests (where enabled) and copy the clone address over HTTPS or SSH and the name. Addresses
+are taken from the server's answer only when they are http(s) (SSH clone addresses only when
+they look like one), without user name and password. Nothing on the server is changed. At most
+1000 repositories (20 pages of 50) per list.
+
+The status checks the workflow runs of the ten most recently changed repositories that may have
+some (not archived, no mirror, no fork, Actions not switched off): the newest 20 runs of each
+(`/actions/runs` on Gitea 1.24+ and Forgejo, else `/actions/tasks` on Gitea 1.22 and 1.23). For
+each workflow the newest run on the default branch that succeeded or failed counts (cancelled,
+skipped and running ones are passed over); one failed workflow makes the repository's check
+degraded ("ci failed (#42)", linked to the run where the server names it), otherwise it is ok.
+A repository without any run is left alone for an hour. An owner that does not exist or cannot
+be read is an unknown check of its own; its repositories from the last answer stay (marked
+*stale* in the search) together with their checks. A repository whose runs cannot be read keeps
+its last check ("not readable now") and is unknown only when there is none or it is older than
+the [time an old answer is kept](#status-overview); a token that may not read the runs (403) is
+one check "Actions". A token the server rejects (401) is not sent again on every search, and no
+further owner or repository is asked with it. Search results show what the last poll found
+("workflow failed").
+
+**Token.** Create an access token (Settings → Applications → Generate New Token) with the scope
+**repository: Read** (older versions without scopes: any token of the user). The token sees
+what its user sees; a dedicated user with read access to the relevant organisations is the
+safest choice.
+
+## GitHub (`github`)
+
+```toml
+[[integrations.github]]
+name = "github"
+token = "credman:scry/github"
+owners = ["example-org"]   # all the token may access when empty
+# url = "https://ghe.example.internal/api/v3"   # GitHub Enterprise Server only
+```
+
+The keyword is **`ghub`**: `gh` is the built-in GitHub web search (`[web]`). To use `gh` here,
+set `keyword = "gh"` on the entry and rename or remove that engine (otherwise both answer).
+Finds the repositories like Gitea above. Without `owners` they are all the token may access
+(`/user/repos`: own, collaborations, organisations); with them, each organisation's
+(`/orgs/<owner>/repos`, private ones included when the token may read them), the token's own
+account (`/user/repos?affiliation=owner`, with its private repositories) or another user's
+public ones (`/users/<owner>/repos`). At most 1000 per list (10 pages of 100).
+
+The status checks the runs on the default branch of the ten most recently pushed repositories
+(not archived, no fork), the newest 20 each, one request after the other, judged as with Gitea.
+Requests are conditional (`If-None-Match` with the answer's `ETag`): an unchanged answer does
+not count against the rate limit, and the default poll interval is 5 minutes. When the rate
+limit is used up (`x-ratelimit-remaining: 0`, a 403 or 429 that says so, or a 403 whose message
+names a rate limit, as GitHub's secondary limit may come without headers), Scry sends no
+request until it is renewed (`x-ratelimit-reset`, `Retry-After`, else one minute): the search
+shows the last list (marked *stale*), the status keeps the last checks and adds a degraded
+check "rate limit" that says when requests resume. The answers kept for conditional requests
+are bounded (128, 4 MiB in all). Owners and runs that cannot be read once are handled as with
+Gitea. A token GitHub rejects (401 "Bad credentials", for example an expired fine-grained token,
+or 403 "Maximum number of login attempts exceeded") is not sent again on every search: after a
+series of failed sign-ins GitHub refuses even valid ones for a while.
+
+**Token.** Create a fine-grained personal access token (Settings → Developer settings →
+Personal access tokens → Fine-grained tokens) for the owner (your account or an organisation),
+with access to the repositories Scry should list and the repository permissions **Metadata:
+Read** and **Actions: Read**; nothing else is needed. A classic token needs `repo` for private
+repositories (`public_repo` for public ones only). Without **Actions: Read** the status reports
+one check "Actions" instead of the runs. For GitHub Enterprise Server set `url` to its API
+address (`https://<host>/api/v3`).

@@ -299,7 +299,7 @@ describe('AI texts', () => {
     const source = readFileSync(resolve(repo, 'crates/ai/src/error.rs'), 'utf8');
     const body = source.slice(source.indexOf('pub fn as_str'), source.indexOf('/// A failed question'));
     const codes = [...body.matchAll(/=> "([a-z-]+)"/g)].map((m) => m[1]!);
-    expect(codes.length).toBe(16);
+    expect(codes.length).toBe(17);
     const platform = ['not-found', 'clipboard-busy', 'timeout', 'unavailable', 'failed'].map((k) => `platform.${k}`);
     for (const code of [...codes, ...platform]) {
       const text = aiErrorText({ code, message: 'ENGLISH' }, 'codex');

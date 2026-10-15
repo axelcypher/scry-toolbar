@@ -145,8 +145,8 @@ const texts = {
     'Every question uses your subscription or account with the provider; whether its terms allow this use is for you to check. Only your question and follow-ups are sent (and, if you allow Codex to read files, the files it reads); the programs may not change anything (see the docs).',
   ],
   'ai.codex.files': [
-    'Achtung: Erlaubt, kann Codex jede Datei lesen, die dein Konto lesen kann, auch Schlüssel und die Anmeldedateien anderer Programme, und schickt, was es liest, an den Anbieter. Aus (Standard) hat Codex wie Claude Code keine Shell und keinen Dateizugriff.',
-    'Warning: allowed, Codex can read any file your account can read, including keys and other programs\' credential files, and sends what it reads to the provider. Off (the default), Codex has no shell and no file access, like Claude Code.',
+    'Achtung: Erlaubt, kann Codex jede Datei lesen, die dein Konto lesen kann, auch Schlüssel und die Anmeldedateien anderer Programme, und schickt, was es liest, an den Anbieter. Aus (Standard) schaltet Scry die Befehls- und Dateiwerkzeuge von Codex ab und beendet Codex sofort, falls es trotzdem einen Befehl startet.',
+    'Warning: allowed, Codex can read any file your account can read, including keys and other programs\' credential files, and sends what it reads to the provider. Off (the default), Scry switches the command and file tools of Codex off and ends Codex at once if it still starts a command.',
   ],
   'ai.check': ['Erneut prüfen', 'Check again'],
   'ai.checking': ['Wird geprüft …', 'Checking …'],
