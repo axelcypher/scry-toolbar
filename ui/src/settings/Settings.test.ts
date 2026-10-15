@@ -219,3 +219,31 @@ describe('Settings: language and notices', () => {
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['general', 'hotkey'], value: 'Ctrl+Shift+K' }]);
   });
 });
+
+describe('Settings: local sources', () => {
+  it('edits lists of tables such as web search engines', async () => {
+    current = () => ({
+      ...snapshot(),
+      config: { ...snapshot().config, web: { engines: [{ keyword: 'g', name: 'Google', url: 'https://www.google.com/search?q={query}' }] } },
+    });
+    render(Settings);
+    await fireEvent.click(await screen.findByRole('button', { name: /Local sources/ }));
+    expect(await screen.findByText('Google')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /Search engines: add entry/ }));
+    await fireEvent.change(screen.getAllByLabelText(/^Keyword/).at(-1)!, { target: { value: 'ddg' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('settings_save').length).toBe(1));
+    const ops = cmds('settings_save')[0]!.args.ops as { path: (string | number)[]; value?: unknown }[];
+    // A new entry is written as a whole.
+    expect(ops).toHaveLength(1);
+    expect(ops[0]!.path).toEqual(['web', 'engines', 1]);
+    expect(ops[0]!.value).toMatchObject({ keyword: 'ddg' });
+    // After saving (and reloading), the list shows the file again; removing an entry is one operation.
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Remove: Google' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('settings_save').length).toBe(2));
+    // The only entry is gone: an empty list, so the built-in engines do not come back.
+    expect(cmds('settings_save')[1]!.args.ops).toEqual([{ path: ['web', 'engines'], value: [] }]);
+  });
+});

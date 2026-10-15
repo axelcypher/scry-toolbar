@@ -3732,6 +3732,7 @@ dependencies = [
  "scry-common",
  "scry-config",
  "scry-core",
+ "scry-local",
  "scry-net",
  "scry-secrets",
  "scry-win",

@@ -10,11 +10,17 @@
 //! | System commands | `system` | `sys` |
 //! | Open windows | `windows` | `w` |
 
+pub mod apps;
+#[cfg(windows)]
+pub mod apps_win;
 pub mod calc;
 pub mod calc_provider;
 pub mod obsidian;
 pub mod web;
 
+pub use apps::{AppCatalog, AppsProvider};
+#[cfg(windows)]
+pub use apps_win::WinApps;
 pub use calc_provider::CalcProvider;
 pub use obsidian::ObsidianProvider;
 pub use web::{WebSearchProvider, web_providers};

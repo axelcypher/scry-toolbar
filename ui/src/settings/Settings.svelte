@@ -3,6 +3,7 @@
   import {
     Activity,
     CircleCheck,
+    HardDrive,
     Info,
     KeyRound,
     LayoutGrid,
@@ -37,6 +38,7 @@
     | 'search'
     | 'actions'
     | 'providers'
+    | 'local'
     | 'integrations'
     | 'secrets'
     | 'vault'
@@ -50,12 +52,21 @@
     { id: 'search', icon: Search },
     { id: 'actions', icon: ShieldCheck },
     { id: 'providers', icon: LayoutGrid },
+    { id: 'local', icon: HardDrive },
     { id: 'integrations', icon: Plug },
     { id: 'secrets', icon: KeyRound },
     { id: 'vault', icon: VaultIcon },
     { id: 'diagnostics', icon: Activity },
     { id: 'audit', icon: ListChecks },
     { id: 'about', icon: Info },
+  ];
+
+  /** The parts of the "local sources" page: config key, schema type, heading. */
+  const localSections: { key: string; type: string; title: TextKey }[] = [
+    { key: 'web', type: 'Web', title: 'local.web' },
+    { key: 'files', type: 'Files', title: 'local.files' },
+    { key: 'apps', type: 'Apps', title: 'local.apps' },
+    { key: 'obsidian', type: 'Obsidian', title: 'local.obsidian' },
   ];
 
   const schemaSections: Partial<Record<Section, string>> = {
@@ -295,6 +306,19 @@
         schema={snapshot.schema}
         bind:value={() => (draft.providers ?? {}) as Record<string, Record<string, unknown>>, (v) => (draft = { ...draft, providers: v })}
       />
+    {:else if section === 'local'}
+      <p class="muted">{tx('local.hint')}</p>
+      {#each localSections as l (l.key)}
+        <section class="group">
+          <h2>{tx(l.title)}</h2>
+          <SchemaForm
+            schema={snapshot.schema.$defs![l.type]!}
+            type={l.type}
+            root={snapshot.schema}
+            bind:value={() => (draft[l.key] ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, [l.key]: v })}
+          />
+        </section>
+      {/each}
     {:else if section === 'integrations'}
       <Integrations
         schema={snapshot.schema}

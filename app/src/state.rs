@@ -53,6 +53,10 @@ pub struct AppState {
     pub effects_failed: AtomicBool,
     /// Windows build number, for the backdrops it supports.
     pub windows_build: Option<u32>,
+    /// Local sources with a background index, kept across reloads.
+    pub local_sources: Mutex<crate::sources::LocalSources>,
+    /// Renders shell icons for the `scry-icon` protocol (absent if its thread did not start).
+    pub icons: Option<Arc<scry_win::icons::IconService>>,
     /// The language the tray menu is labelled in.
     pub tray_language: Mutex<&'static str>,
     /// The user chose "Quit"; window events must not keep the process alive.

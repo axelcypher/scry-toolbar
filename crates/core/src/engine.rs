@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::history::{AuditEntry, AuditOutcome, History, now_unix};
-use crate::model::{Action, ActionKind, Item, Risk};
+use crate::model::{Action, ActionKind, Icon, Item, Preview, Risk};
 use crate::platform::{Platform, PlatformError};
 use crate::provider::{ActionOutcome, Provider, ProviderError, ProviderErrorKind, ProviderInfo};
 use crate::query::{Query, split_keyword};
@@ -1057,6 +1057,28 @@ impl<'a> Collector<'a> {
     }
 }
 
+/// Whether an icon or preview points into the local file system (or a network share).
+fn is_local_reference(icon: &Icon) -> bool {
+    matches!(icon, Icon::File(_))
+}
+
+/// Results of remote systems must not make Scry read local files or network shares for icons
+/// or previews: a path like `\\host\share\x.exe` from another machine would make Windows
+/// connect to that host with the user's credentials.
+fn strip_local_references(item: &mut Item) {
+    if item.icon.as_ref().is_some_and(is_local_reference) {
+        item.icon = None;
+    }
+    for a in &mut item.actions {
+        if a.icon.as_ref().is_some_and(is_local_reference) {
+            a.icon = None;
+        }
+    }
+    if matches!(item.preview, Some(Preview::Image(_))) {
+        item.preview = None;
+    }
+}
+
 /// Ranks one provider's results: filter, score, apply the access mode, prefix ids.
 fn rank_batch(
     inner: &Inner,
@@ -1090,6 +1112,9 @@ fn rank_batch(
         });
         if item.actions.is_empty() {
             continue;
+        }
+        if registered.info.remote {
+            strip_local_references(&mut item);
         }
         item.id = format!("{}:{}", registered.info.id, item.id);
         let f = history.map_or(0.0, |h| h.frecency(&item.id, &query.text));

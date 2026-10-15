@@ -57,6 +57,26 @@ export const fields: Record<string, Entry> = {
   'ProviderSettings.max_results': { label: L('Max. Ergebnisse', 'Max. results'), help: L('Ergebnisse dieser Quelle pro Suche.', 'Results of this source per search.') },
   'ProviderSettings.mode': { label: L('Modus', 'Mode'), help: L('„Nur lesen“ blendet alle ändernden Aktionen aus und verweigert sie.', '"Read-only" hides and refuses every action that changes something.') },
 
+  'Web.engines': { label: L('Suchmaschinen', 'Search engines'), help: L('Jede bekommt ein Keyword („g wetter“); diese Liste ersetzt die eingebaute (Google, DuckDuckGo, GitHub, YouTube, Wikipedia, Google Maps).', 'Each gets a keyword ("g weather"); this list replaces the built-in one (Google, DuckDuckGo, GitHub, YouTube, Wikipedia, Google Maps).') },
+  'WebEngine.keyword': { label: L('Keyword', 'Keyword'), help: L('Kürzel vor dem Suchtext, z. B. „g“.', 'Shortcut before the search text, e.g. "g".') },
+  'WebEngine.name': { label: L('Name', 'Name'), help: L('Anzeigename, z. B. „Google“.', 'Display name, e.g. "Google".') },
+  'WebEngine.url': { label: L('Adresse', 'Address'), help: L('Mit {query} an der Stelle des Suchtexts, z. B. https://duckduckgo.com/?q={query}', 'With {query} where the search text goes, e.g. https://duckduckgo.com/?q={query}') },
+  'WebEngine.global': { label: L('Auch ohne Keyword', 'Also without keyword'), help: L('Als letztes Ergebnis jeder Suche anbieten.', 'Offer it as the last result of every search.') },
+
+  'Files.everything': { label: L('Everything.exe', 'Everything.exe'), help: L('Pfad zum Programm, um es zu starten, wenn es nicht läuft; leer: automatisch suchen.', 'Path of the program, to start it when it is not running; empty: found automatically.') },
+  'Files.exclude': { label: L('Ausgeschlossene Ordner', 'Excluded folders'), help: L('Dateien unter diesen Ordnern erscheinen nicht, z. B. „C:\\Windows“.', 'Files below these folders do not appear, e.g. "C:\\Windows".') },
+  'Files.preview_text': { label: L('Textvorschau', 'Text preview'), help: L('Den Anfang kleiner Textdateien in der Vorschau zeigen.', 'Show the beginning of small text files in the preview.') },
+
+  'Apps.extra_folders': { label: L('Weitere Ordner', 'Additional folders'), help: L('Ordner mit Verknüpfungen oder Programmen, die als Anwendungen erscheinen sollen.', 'Folders with shortcuts or programs to offer as applications.') },
+  'Apps.exclude': { label: L('Ausblenden', 'Hide'), help: L('Anwendungen, deren Name einen dieser Texte enthält, erscheinen nicht; Deinstallationsprogramme sind immer ausgeblendet.', 'Applications whose name contains one of these texts do not appear; uninstallers are always hidden.') },
+
+  'Obsidian.auto_detect': { label: L('Vaults automatisch finden', 'Find vaults automatically'), help: L('Die Vaults, die Obsidian kennt (aus den Obsidian-Einstellungen).', 'The vaults Obsidian knows (from Obsidian\'s settings).') },
+  'Obsidian.vaults': { label: L('Weitere Vaults', 'Additional vaults'), help: L('Vaults, die Obsidian nicht kennt oder die anders heißen sollen.', 'Vaults Obsidian does not know or that should have another name.') },
+  'Obsidian.full_text': { label: L('Volltextsuche', 'Full-text search'), help: L('Auch im Text der Notizen suchen, nicht nur in Titeln, Aliassen und Tags.', 'Also search the text of notes, not only titles, aliases and tags.') },
+  'Obsidian.exclude_folders': { label: L('Ausgeschlossene Ordner', 'Excluded folders'), help: L('Ordner im Vault, die nicht durchsucht werden („.trash“ und „.obsidian“ nie).', 'Folders in the vault that are not searched (".trash" and ".obsidian" never are).') },
+  'ObsidianVault.path': { label: L('Ordner', 'Folder'), help: L('Ordner des Vaults.', 'Folder of the vault.') },
+  'ObsidianVault.name': { label: L('Name', 'Name'), help: L('Name des Vaults in Obsidian; leer: der Ordnername.', 'Name of the vault in Obsidian; empty: the folder name.') },
+
   'Integrations.services': { label: L('Webanwendungen', 'Web applications'), help: L('Lesezeichen mit Erreichbarkeitsprüfung.', 'Bookmarks with a health check.') },
 
   'ServiceConfig.name': { label: L('Name', 'Name'), help: L('Eindeutig innerhalb der Liste (Buchstaben, Ziffern, - _ .).', 'Unique within the list (letters, digits, - _ .).') },

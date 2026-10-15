@@ -3,6 +3,7 @@
   import { settingsApi, type JsonSchema } from '../lib/ipc';
   import { recordHotkey } from './hotkey';
   import { fieldHelp, fieldLabel, optionLabel } from './labels';
+  import ObjectList from './ObjectList.svelte';
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
   import { tx } from './texts';
@@ -93,7 +94,13 @@
   const urlOk = $derived(text(value) === '' || /^https?:\/\/[^\s/]+/.test(text(value)));
 </script>
 
-{#if info.field.kind === 'object'}
+{#if info.field.kind === 'objects'}
+  <fieldset class="nested">
+    <legend>{label}</legend>
+    {#if help}<p class="help">{help}</p>{/if}
+    <ObjectList schema={info.field.schema} type={info.field.type} {root} {label} bind:value />
+  </fieldset>
+{:else if info.field.kind === 'object'}
   <fieldset class="nested">
     <legend>{label}</legend>
     {#if help}<p class="help">{help}</p>{/if}

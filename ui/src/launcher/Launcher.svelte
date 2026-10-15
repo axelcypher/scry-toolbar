@@ -126,7 +126,11 @@
           itemId: ranked.item.id,
           actionId: action.id,
           token: e.token,
-          prompt: t('confirm.prompt', { action: actionLabel(action), item: ranked.item.title }),
+          // "Restart: Restart?" says nothing twice: when the action is the item, ask about the item.
+          prompt:
+            actionLabel(action) === ranked.item.title
+              ? t('confirm.prompt.self', { item: ranked.item.title })
+              : t('confirm.prompt', { action: actionLabel(action), item: ranked.item.title }),
           dangerous: e.risk === 'dangerous',
           armedAt: Date.now(),
           needsRelease: enterDown,

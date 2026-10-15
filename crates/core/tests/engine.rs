@@ -909,3 +909,34 @@ async fn transient_results_are_not_remembered() {
     let (recent, _) = last(s.engine.search("")).await;
     assert_eq!(ids(&recent), ["apps:editor-app"]);
 }
+
+#[tokio::test]
+async fn remote_results_cannot_point_at_local_files() {
+    let item = Item::new("x", "share")
+        .icon(Icon::File(
+            r"\\attacker.example.internal\share\x.exe".into(),
+        ))
+        .preview(Preview::Image(
+            r"\\attacker.example.internal\share\x.png".into(),
+        ))
+        .action(
+            Action::open("https://x.example.internal").with_icon(Icon::File(r"C:\x.exe".into())),
+        );
+    let remote = Arc::new(
+        Mock::new("ha", &[])
+            .items(vec![item.clone()])
+            .info(|i| ProviderInfo { remote: true, ..i }),
+    );
+    let local = Arc::new(Mock::new("files", &[]).items(vec![item]));
+    let s = setup(vec![remote, local], config(), IndexMap::new());
+    let (u, _) = last(s.engine.search("share")).await;
+    let remote = u.items.iter().find(|r| r.provider == "ha").unwrap();
+    assert_eq!(remote.item.icon, None);
+    assert_eq!(remote.item.preview, None);
+    assert_eq!(remote.item.actions[0].icon, None);
+    let local = u.items.iter().find(|r| r.provider == "files").unwrap();
+    assert!(
+        matches!(local.item.icon, Some(Icon::File(_))),
+        "local providers keep file icons"
+    );
+}

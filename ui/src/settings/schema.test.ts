@@ -50,3 +50,13 @@ describe('schema interpretation', () => {
     expect(kindOf({}, root).field.kind).toBe('unknown');
   });
 });
+
+describe('lists of tables', () => {
+  it('get their own editor', () => {
+    const root = JSON.parse(readFileSync(resolvePath(import.meta.dirname, '../../../schema/scry.schema.json'), 'utf8'));
+    const web = fieldsOf(root.$defs.Web, root);
+    expect(web.find((f) => f.key === 'engines')?.field).toMatchObject({ kind: 'objects', type: 'WebEngine' });
+    const files = fieldsOf(root.$defs.Files, root);
+    expect(files.find((f) => f.key === 'exclude')?.field.kind).toBe('list');
+  });
+});

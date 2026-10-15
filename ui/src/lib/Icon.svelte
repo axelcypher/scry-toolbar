@@ -2,27 +2,46 @@
   import {
     Activity,
     AppWindow,
+    BatteryCharging,
+    Bell,
+    Bluetooth,
     Box,
     Calculator,
+    Clipboard,
+    Clock,
     Cloud,
     Container,
     Copy,
     Database,
+    Download,
     ExternalLink,
     File,
     FileText,
     Folder,
     GitBranch,
     Globe,
+    HardDrive,
     House,
+    Image,
+    Info,
     KeyRound,
+    Keyboard,
+    Languages,
+    LayoutGrid,
     Lightbulb,
     Link,
     List,
+    Lock,
+    LogOut,
     Monitor,
+    Moon,
+    Mouse,
+    Network,
     NotebookText,
+    Palette,
     Play,
     Power,
+    Printer,
     RefreshCw,
     RotateCw,
     Search,
@@ -34,9 +53,13 @@
     Terminal,
     Trash2,
     TriangleAlert,
+    User,
+    Volume2,
     Wifi,
+    Wrench,
   } from '@lucide/svelte';
   import type { Component } from 'svelte';
+  import { fileIconUrl } from './fileicon';
   import type { Icon } from './types';
 
   let { icon = undefined, size = 20 }: { icon?: Icon | null; size?: number } = $props();
@@ -45,25 +68,45 @@
     activity: Activity,
     alert: TriangleAlert,
     app: AppWindow,
+    apps: LayoutGrid,
+    battery: BatteryCharging,
+    bell: Bell,
+    bluetooth: Bluetooth,
     box: Box,
     calculator: Calculator,
+    clipboard: Clipboard,
+    clock: Clock,
     cloud: Cloud,
     container: Container,
     copy: Copy,
     database: Database,
+    download: Download,
+    drive: HardDrive,
     external: ExternalLink,
     file: FileText,
     folder: Folder,
     git: GitBranch,
     globe: Globe,
     home: House,
+    image: Image,
+    info: Info,
     key: KeyRound,
+    keyboard: Keyboard,
+    language: Languages,
     light: Lightbulb,
     link: Link,
     list: List,
+    lock: Lock,
+    logout: LogOut,
+    monitor: Monitor,
+    moon: Moon,
+    mouse: Mouse,
+    network: Network,
     note: NotebookText,
+    palette: Palette,
     play: Play,
     power: Power,
+    printer: Printer,
     refresh: RefreshCw,
     restart: RotateCw,
     scry: Sparkles,
@@ -73,9 +116,13 @@
     shield: Shield,
     stop: Square,
     terminal: Terminal,
+    tools: Wrench,
     trash: Trash2,
+    user: User,
     vm: Monitor,
+    volume: Volume2,
     wifi: Wifi,
+    window: AppWindow,
   };
 
   /** Only https and inline images are shown; anything else falls back to a generic icon. */
@@ -84,9 +131,14 @@
   }
 
   const Builtin = $derived(icon?.type === 'builtin' ? (builtin[icon.value] ?? Search) : File);
+  /** The file icon that could not be loaded (then the generic one is shown). */
+  let failed = $state<string | null>(null);
 </script>
 
-{#if icon?.type === 'url' && safeUrl(icon.value)}
+{#if icon?.type === 'file' && failed !== icon.value}
+  {@const target = icon.value}
+  <img class="icon-img" src={fileIconUrl(target, size)} alt="" width={size} height={size} onerror={() => (failed = target)} />
+{:else if icon?.type === 'url' && safeUrl(icon.value)}
   <img class="icon-img" src={icon.value} alt="" width={size} height={size} referrerpolicy="no-referrer" />
 {:else if icon?.type === 'glyph'}
   <span class="glyph" style:font-size="{size * 0.9}px" aria-hidden="true">{icon.value}</span>

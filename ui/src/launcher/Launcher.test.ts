@@ -243,3 +243,30 @@ describe('Launcher platform errors', () => {
     expect(await screen.findByText('Windows could not run the action: Zugriff verweigert (C:/y.exe)')).toBeTruthy();
   });
 });
+
+describe('Launcher confirmation wording', () => {
+  it('does not repeat the action when it is the item', async () => {
+    executeImpl = () => {
+      throw { error: 'confirmation-required', message: 'Restart?', risk: 'dangerous', prompt: 'x', token: 't' };
+    };
+    await setup();
+    await emit(
+      'search-update',
+      update(1, [
+        {
+          ...row('system:cmd/restart', 'Restart'),
+          item: {
+            id: 'system:cmd/restart',
+            title: 'Restart',
+            actions: [{ id: 'restart', title: 'Restart', risk: 'dangerous', kind: { type: 'invoke', command: 'restart', args: null } }],
+          },
+        },
+      ]),
+    );
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Dangerous action: Restart?');
+    expect(dialog).not.toHaveTextContent('Restart "Restart"');
+  });
+});

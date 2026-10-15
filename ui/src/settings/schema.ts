@@ -19,6 +19,7 @@ export type FieldKind =
   | { kind: 'secret' }
   | { kind: 'url' }
   | { kind: 'list' }
+  | { kind: 'objects'; schema: JsonSchema; type: string }
   | { kind: 'object'; schema: JsonSchema; type?: string }
   | { kind: 'unknown' };
 
@@ -109,8 +110,15 @@ export function kindOf(schema: JsonSchema, root: JsonSchema): { field: FieldKind
       return { field: { kind: 'number', ...(s.minimum !== undefined ? { min: s.minimum } : {}), ...(s.maximum !== undefined ? { max: s.maximum } : {}) }, nullable };
     case 'string':
       return { field: { kind: 'string' }, nullable };
-    case 'array':
+    case 'array': {
+      // A list of tables (web engines, vaults) gets its own editor; anything else is a list of
+      // texts.
+      const item = s.items ? resolve(unwrapOptional(s.items).inner, root) : undefined;
+      if (item && (item.type === 'object' || item.properties) && item.title) {
+        return { field: { kind: 'objects', schema: item, type: item.title }, nullable };
+      }
       return { field: { kind: 'list' }, nullable };
+    }
     case 'object':
       return { field: { kind: 'object', schema: s, ...(s.title ? { type: s.title } : {}) }, nullable };
     default:

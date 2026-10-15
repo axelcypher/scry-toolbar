@@ -41,9 +41,9 @@ describe('diffOps', () => {
     expect(diffOps({ integrations: { services: [a] } }, { integrations: { services: [a, b] } })).toEqual([
       { path: ['integrations', 'services', 1], value: b },
     ]);
-    // Remove all: the key goes.
+    // Remove all: an empty list (a missing key would bring back the defaults of some lists).
     expect(diffOps({ integrations: { services: [a] } }, { integrations: { services: [] } })).toEqual([
-      { path: ['integrations', 'services'] },
+      { path: ['integrations', 'services'], value: [] },
     ]);
   });
 

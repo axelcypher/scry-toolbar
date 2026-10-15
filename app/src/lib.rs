@@ -5,8 +5,10 @@ mod autostart;
 mod builtin;
 mod commands;
 mod commands_app;
+mod icons;
 mod launcher;
 mod reload;
+mod sources;
 mod state;
 mod tray;
 
@@ -156,6 +158,14 @@ pub fn run() -> Result<(), StartError> {
         settings_dirty: AtomicBool::new(false),
         effects_failed: AtomicBool::new(false),
         windows_build: scry_win::window::windows_build(),
+        local_sources: Mutex::new(sources::LocalSources::default()),
+        icons: match scry_win::icons::IconService::start() {
+            Ok(s) => Some(Arc::new(s)),
+            Err(e) => {
+                tracing::warn!(error = %e, "icons are not available");
+                None
+            }
+        },
         tray_language: Mutex::new(""),
         quitting: AtomicBool::new(false),
     });
@@ -175,6 +185,7 @@ pub fn run() -> Result<(), StartError> {
             }
         }))
         .manage(state.clone())
+        .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .invoke_handler(tauri::generate_handler![
             commands::ui_state_get,
             commands::search,

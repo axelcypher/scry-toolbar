@@ -128,7 +128,7 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
     let config = state.config();
     let ui = appearance::ui_state(state);
     let handle = app.clone();
-    let providers: Vec<Arc<dyn Provider>> = vec![
+    let mut providers: Vec<Arc<dyn Provider>> = vec![
         Arc::new(CommandsProvider::new(
             Box::new(move |cmd| crate::commands_app::run_app_command(&handle, cmd)),
             ui.language,
@@ -136,6 +136,11 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
         )),
         Arc::new(HelpProvider::new(state.providers.clone(), ui.language)),
     ];
+    providers.extend(crate::sources::local_providers(
+        &state.local_sources,
+        &config,
+        ui.language,
+    ));
     state.engine.set_providers(providers, &config.providers);
     *state.providers.write() = state.engine.providers();
 }

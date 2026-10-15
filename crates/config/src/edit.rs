@@ -270,7 +270,17 @@ fn set(
             let child = table
                 .get_mut(key)
                 .ok_or_else(|| format!("cannot create `{key}`"))?;
-            set(child, rest, value, depth + 1)
+            let was_value = child.is_value();
+            set(child, rest, value, depth + 1)?;
+            // A table that became a value (`[[web.engines]]` emptied to `engines = []`) has no
+            // spacing around `=` yet.
+            if !was_value
+                && table.get(key).is_some_and(Item::is_value)
+                && let Some(mut k) = table.key_mut(key)
+            {
+                k.leaf_decor_mut().set_suffix(" ");
+            }
+            Ok(())
         }
         PathSegment::Index(i) => match item {
             Item::ArrayOfTables(array) => {
@@ -354,8 +364,10 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
         return;
     }
     match (&mut *item, value) {
+        // An empty list becomes `key = []` below: an empty `[[key]]` block would vanish from the
+        // file, and the key's default (e.g. the built-in web engines) would apply again.
         (Item::ArrayOfTables(array), serde_json::Value::Array(values))
-            if values.iter().all(serde_json::Value::is_object) =>
+            if !values.is_empty() && values.iter().all(serde_json::Value::is_object) =>
         {
             while array.len() > values.len() {
                 array.remove(array.len() - 1);
@@ -408,7 +420,15 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
             *fresh.decor_mut() = decor;
             *existing = fresh;
         }
-        _ => *item = new_item(value, depth),
+        _ => {
+            *item = new_item(value, depth);
+            // A value replacing a table has no spacing of its own: `key = value`.
+            if let Item::Value(v) = item
+                && v.decor().prefix().is_none()
+            {
+                v.decor_mut().set_prefix(" ");
+            }
+        }
     }
 }
 
@@ -757,6 +777,23 @@ mod tests {
         save_if_unchanged(&path, &op, Some(&fresh)).unwrap();
         // A missing file has the revision of the empty text.
         assert_eq!(read(&dir.path().join("none.toml")).unwrap(), "");
+    }
+
+    #[test]
+    fn emptied_lists_stay_empty() {
+        let text = "[[web.engines]]\nkeyword = \"g\"\nname = \"Google\"\nurl = \"https://www.google.com/search?q={query}\"\n";
+        assert_eq!(load_str(text).config.web.engines.len(), 1);
+        let out = apply(
+            text,
+            &ops(json!([{"path": ["web", "engines"], "value": []}])),
+        )
+        .unwrap();
+        let l = load_str(&out);
+        assert!(
+            l.config.web.engines.is_empty(),
+            "no engines, not the defaults: {out}"
+        );
+        assert!(out.contains("engines = []"), "{out}");
     }
 
     #[test]

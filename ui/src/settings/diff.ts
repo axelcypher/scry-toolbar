@@ -76,9 +76,7 @@ export function diffOps(before: unknown, after: unknown, path: PathSegment[] = [
     for (let i = before.length - 1; i >= after.length; i--) ops.push({ path: [...path, i] });
     return ops;
   }
-  // The last entry of a list of tables was removed: drop the key instead of writing `x = []`.
-  if (Array.isArray(before) && before.length > 0 && before.every(isObject) && Array.isArray(after) && after.length === 0) {
-    return [{ path }];
-  }
+  // The last entry of a list was removed: write an empty list. Dropping the key would bring back
+  // the defaults of lists that have some (the built-in web search engines).
   return [{ path, value: prune(after) as Json }];
 }
