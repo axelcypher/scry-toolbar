@@ -1805,6 +1805,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "scry-win"
+version = "0.1.0"
+dependencies = [
+ "scry-config",
+ "scry-core",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

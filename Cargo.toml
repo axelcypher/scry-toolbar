@@ -6,6 +6,7 @@ members = [
     "crates/net",
     "crates/secrets",
     "crates/core",
+    "crates/win",
 ]
 
 [workspace.package]
@@ -24,6 +25,7 @@ scry-config = { path = "crates/config" }
 scry-secrets = { path = "crates/secrets" }
 scry-net = { path = "crates/net" }
 scry-core = { path = "crates/core" }
+scry-win = { path = "crates/win" }
 
 anyhow = "1.0"
 async-trait = "0.1"

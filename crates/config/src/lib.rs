@@ -8,6 +8,7 @@
 //! ```
 
 pub mod duration;
+pub mod edit;
 pub mod hotkey;
 pub mod integrations;
 pub mod load;
@@ -18,6 +19,7 @@ pub mod validate;
 pub mod watch;
 
 pub use duration::Dur;
+pub use edit::{EditError, EditOp, PathSegment};
 pub use hotkey::{Hotkey, Key, Modifiers};
 pub use integrations::{AccessMode, CommonFields, EntryCheck, Integration, Integrations, Validate};
 pub use load::{Diagnostic, Loaded, ReadError, Severity, load_file, load_str};

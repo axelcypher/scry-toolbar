@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The launcher and settings windows: events and Scry's own commands only.",
+  "windows": ["launcher", "settings"],
+  "permissions": ["core:event:default", "core:app:default"]
+}
