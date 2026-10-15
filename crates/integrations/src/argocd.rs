@@ -1,8 +1,10 @@
 //! Argo CD: the applications of an instance with their sync and health state.
 //!
 //! One request (`/api/v1/applications`) lists every application the account may see; it is
-//! cached briefly, so typing does not ask the server on every key. Actions: sync
-//! (`POST …/applications/<name>/sync`) and refresh (`GET …/applications/<name>?refresh=normal`).
+//! cached briefly, so typing does not ask the server on every key. Results open the application
+//! in the web interface and its repository; actions sync (`POST …/applications/<name>/sync`,
+//! without pruning) and refresh (`GET …/applications/<name>?refresh=normal`, which compares with
+//! Git again). Both change the server's state and are refused in read-only mode.
 //! Status: one check per application from its health, its sync state and its last operation.
 
 use std::sync::Arc;
@@ -369,13 +371,14 @@ impl ArgoCd {
             ))
             .action(
                 Action::invoke(SYNC, "Sync", Risk::Change, args.clone())
-                    .with_icon(Icon::Builtin("refresh".to_owned())),
+                    .with_icon(Icon::Builtin("git".to_owned())),
             )
+            // A refresh annotates the application on the server: a change, if a harmless one.
             .action(
                 Action::invoke(
                     REFRESH,
-                    ctx.tr("Aktualisieren", "Refresh"),
-                    Risk::Safe,
+                    ctx.tr("Mit Git vergleichen (Refresh)", "Refresh from Git"),
+                    Risk::Change,
                     args,
                 )
                 .with_icon(Icon::Builtin("refresh".to_owned())),
@@ -400,6 +403,11 @@ impl ArgoCd {
                 ActionKind::Open { target: repo },
             ));
         }
+        item = item.action(Action::copy(
+            "copy-name",
+            ctx.tr("Namen kopieren", "Copy name"),
+            app.name.clone(),
+        ));
         for k in [&app.project, &app.dest_namespace, &app.path]
             .into_iter()
             .flatten()
@@ -596,18 +604,27 @@ mod tests {
         {"metadata":{"namespace":"argocd"}}
     ]}"#;
 
-    async fn setup(german: bool) -> (MockServer, ArgoCdProvider) {
+    /// An instance at `<server><base>` with the token `abc-123` (unless `token` is false) and
+    /// the further keys `extra`.
+    async fn instance(
+        german: bool,
+        base: &str,
+        token: bool,
+        extra: &str,
+    ) -> (MockServer, ArgoCdProvider) {
         let server = MockServer::start().await;
         let store = Arc::new(MemoryStore::default());
-        store
-            .write("scry/argo", &SecretString::new("abc-123"), None)
-            .unwrap();
+        if token {
+            store
+                .write("scry/argo", &SecretString::new("abc-123"), None)
+                .unwrap();
+        }
         let ctx = Ctx {
             secrets: Secrets::new(store, None),
             german,
         };
         let toml = format!(
-            "[[integrations.argocd]]\nname = \"gitops\"\nurl = \"{}\"\ntoken = \"credman:scry/argo\"\n",
+            "[[integrations.argocd]]\nname = \"gitops\"\nurl = \"{}{base}\"\ntoken = \"credman:scry/argo\"\n{extra}",
             server.uri()
         );
         let cfg = scry_config::load_str(&toml)
@@ -616,6 +633,10 @@ mod tests {
             .argocd
             .remove(0);
         (server, ArgoCdProvider(ArgoCd::new(cfg, ctx).unwrap()))
+    }
+
+    async fn setup(german: bool) -> (MockServer, ArgoCdProvider) {
+        instance(german, "", true, "").await
     }
 
     fn q(text: &str) -> Query {
@@ -673,9 +694,13 @@ mod tests {
                 Badge::new("Healthy", Tone::Ok)
             ]
         );
-        assert_eq!(action_ids(immich), ["open", "sync", "refresh", "open-repo"]);
+        assert_eq!(
+            action_ids(immich),
+            ["open", "sync", "refresh", "open-repo", "copy-name"]
+        );
+        assert_eq!(immich.actions[0].risk, Risk::Safe);
         assert_eq!(immich.actions[1].risk, Risk::Change);
-        assert_eq!(immich.actions[2].risk, Risk::Safe);
+        assert_eq!(immich.actions[2].risk, Risk::Change, "a refresh writes too");
         let base = server.uri();
         assert!(matches!(
             &immich.actions[0].kind,
@@ -690,7 +715,7 @@ mod tests {
         assert_eq!(paperless.badges[0], Badge::new("OutOfSync", Tone::Warning));
         assert_eq!(
             action_ids(paperless),
-            ["open", "sync", "refresh"],
+            ["open", "sync", "refresh", "copy-name"],
             "an ssh repository has no web address"
         );
         assert!(matches!(
@@ -933,5 +958,66 @@ mod tests {
         assert!(!e.message.contains("abc-123"), "{}", e.message);
         let e = p.0.poll().await.unwrap_err();
         assert!(!e.message.contains("abc-123"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn links_and_requests_keep_a_base_path() {
+        let (server, p) = instance(false, "/argo/", true, "").await;
+        Mock::given(method("GET"))
+            .and(path("/argo/api/v1/applications"))
+            .and(header("Authorization", "Bearer abc-123"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(APPS, "application/json"))
+            .mount(&server)
+            .await;
+        let items = p.search(&q("")).await.unwrap();
+        let expected = format!("{}/argo/applications/argocd/immich", server.uri());
+        assert!(matches!(
+            &items[0].actions[0].kind,
+            ActionKind::Open { target } if *target == expected
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_missing_token_asks_nothing() {
+        let (server, p) = instance(false, "", false, "").await;
+        let e = p.search(&q("")).await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        assert!(p.0.poll().await.is_err());
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_slow_server_is_reported_as_unavailable() {
+        let (server, p) = instance(false, "", true, "timeout = \"1s\"\n").await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(APPS, "application/json")
+                    .set_delay(Duration::from_secs(5)),
+            )
+            .mount(&server)
+            .await;
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "{e}");
+    }
+
+    #[tokio::test]
+    async fn search_keeps_the_last_list_while_the_server_fails_but_the_status_does_not() {
+        let (server, p) = setup(false).await;
+        mock_apps(&server).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 8);
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        // Past the time to live: the list is fetched again, which fails.
+        tokio::time::pause();
+        tokio::time::advance(KIND.inventory_ttl * 2).await;
+        tokio::time::resume();
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 8, "the last list");
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable);
     }
 }

@@ -3,9 +3,11 @@
 //! Six lists (nodes, deployments, statefulsets, daemonsets, pods, ingresses) are asked in
 //! parallel and cached together, so typing does not ask the API server on every key. With
 //! `namespaces` set, the namespaced lists are asked per namespace (`…/namespaces/<ns>/…`); nodes
-//! are always the cluster's. Actions patch a workload (rollout restart, scale) or delete a pod for
-//! its controller to replace. Status: node readiness, workloads with fewer ready replicas than
-//! wanted, and pods with problems.
+//! are always the cluster's. Ingresses open their hosts; workloads and pods copy their name or a
+//! `kubectl logs` command. Actions patch a workload (rollout restart, scale) or delete a pod for
+//! its controller to replace; they are refused in read-only mode, and the account needs no more
+//! than `get`/`list` without them. Status: node readiness, workloads with fewer ready replicas
+//! than wanted, and pods with problems.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -940,6 +942,20 @@ impl Kubernetes {
         )
     }
 
+    /// Copies `kubectl -n <namespace> logs <target> --all-containers` (Kubernetes names need
+    /// no quoting in a shell).
+    fn copy_logs_command(&self, namespace: &str, target: &str) -> Action {
+        Action::copy(
+            "copy-logs-command",
+            self.ctx.tr(
+                "kubectl-Befehl für Logs kopieren",
+                "Copy kubectl logs command",
+            ),
+            format!("kubectl -n {namespace} logs {target} --all-containers"),
+        )
+        .with_icon(Icon::Builtin("terminal".to_owned()))
+    }
+
     fn node_item(&self, n: &Node) -> Item {
         let ctx = &self.ctx;
         let mut parts = vec![ctx.tr("Knoten", "Node").to_owned()];
@@ -1021,6 +1037,7 @@ impl Kubernetes {
             .keyword(w.namespace.clone())
             .keyword(w.kind.key())
             .action(self.copy_name(&w.name))
+            .action(self.copy_logs_command(&w.namespace, &format!("{}/{}", w.kind.key(), w.name)))
             .action(
                 Action::invoke(
                     RESTART,
@@ -1049,7 +1066,8 @@ impl Kubernetes {
             _ => {}
         }
         if w.kind.scalable() {
-            let mut scale = |id: &str, target: u32| {
+            // Scaling down stops a running pod.
+            let mut scale = |id: &str, target: u32, risk: Risk| {
                 let title = if de {
                     format!("Skalieren auf {target}")
                 } else {
@@ -1057,14 +1075,13 @@ impl Kubernetes {
                 };
                 let mut a = args.clone();
                 a["replicas"] = json!(target);
-                item.actions
-                    .push(Action::invoke(id, title, Risk::Change, a));
+                item.actions.push(Action::invoke(id, title, risk, a));
             };
             if let Some(up) = w.desired.checked_add(1) {
-                scale(SCALE_UP, up);
+                scale(SCALE_UP, up, Risk::Change);
             }
             if let Some(down) = w.desired.checked_sub(1) {
-                scale(SCALE_DOWN, down);
+                scale(SCALE_DOWN, down, Risk::Dangerous);
             }
         }
         let mut rows = vec![
@@ -1107,7 +1124,8 @@ impl Kubernetes {
             .badge(Badge::new(text.clone(), problem.tone()))
             .keyword(p.namespace.clone())
             .keyword("pod")
-            .action(self.copy_name(&p.name));
+            .action(self.copy_name(&p.name))
+            .action(self.copy_logs_command(&p.namespace, &p.name));
         if let Some(o) = &p.controller {
             item = item.keyword(o.name.clone());
             item = item.action(
@@ -1550,18 +1568,27 @@ mod tests {
             .with_timezone(&Utc)
     }
 
-    async fn setup_with(german: bool, extra: &str) -> (MockServer, KubernetesProvider) {
+    /// A cluster at `<server><base>` with the token `abc-123` (unless `token` is false) and the
+    /// further keys `extra`.
+    async fn instance(
+        german: bool,
+        base: &str,
+        token: bool,
+        extra: &str,
+    ) -> (MockServer, KubernetesProvider) {
         let server = MockServer::start().await;
         let store = Arc::new(MemoryStore::default());
-        store
-            .write("scry/k8s", &SecretString::new("abc-123"), None)
-            .unwrap();
+        if token {
+            store
+                .write("scry/k8s", &SecretString::new("abc-123"), None)
+                .unwrap();
+        }
         let ctx = Ctx {
             secrets: Secrets::new(store, None),
             german,
         };
         let toml = format!(
-            "[[integrations.kubernetes]]\nname = \"k3s\"\nurl = \"{}\"\ntoken = \"credman:scry/k8s\"\n{extra}",
+            "[[integrations.kubernetes]]\nname = \"k3s\"\nurl = \"{}{base}\"\ntoken = \"credman:scry/k8s\"\n{extra}",
             server.uri()
         );
         let loaded = scry_config::load_str(&toml);
@@ -1574,6 +1601,10 @@ mod tests {
             .unwrap();
         let k = Kubernetes::with_clock(cfg, ctx, now).unwrap();
         (server, KubernetesProvider(k))
+    }
+
+    async fn setup_with(german: bool, extra: &str) -> (MockServer, KubernetesProvider) {
+        instance(german, "", true, extra).await
     }
 
     async fn setup(german: bool) -> (MockServer, KubernetesProvider) {
@@ -1665,26 +1696,43 @@ mod tests {
         assert_eq!(web.badges[0].tone, Tone::Warning);
         assert_eq!(
             action_ids(web),
-            ["copy-name", "rollout.restart", "scale.up", "scale.down"]
+            [
+                "copy-name",
+                "copy-logs-command",
+                "rollout.restart",
+                "scale.up",
+                "scale.down"
+            ]
         );
-        assert_eq!(web.actions[1].risk, Risk::Dangerous);
-        assert_eq!(web.actions[2].risk, Risk::Change);
         assert!(matches!(
-            &web.actions[2].kind,
+            &web.actions[1].kind,
+            ActionKind::Copy { text } if text == "kubectl -n apps logs deployment/web --all-containers"
+        ));
+        assert_eq!(web.actions[1].risk, Risk::Safe);
+        assert_eq!(web.actions[2].risk, Risk::Dangerous);
+        assert_eq!(web.actions[3].risk, Risk::Change);
+        assert_eq!(web.actions[4].risk, Risk::Dangerous, "stops a pod");
+        assert!(matches!(
+            &web.actions[3].kind,
             ActionKind::Invoke { args, .. } if args["replicas"] == 4
         ));
         assert!(matches!(
-            &web.actions[3].kind,
+            &web.actions[4].kind,
             ActionKind::Invoke { args, .. } if args["replicas"] == 2
         ));
         assert_eq!(
             action_ids(by_id("deployment/apps/idle")),
-            ["copy-name", "rollout.restart", "scale.up"],
+            [
+                "copy-name",
+                "copy-logs-command",
+                "rollout.restart",
+                "scale.up"
+            ],
             "never below 0"
         );
         assert_eq!(
             action_ids(by_id("daemonset/kube-system/agent")),
-            ["copy-name", "rollout.restart"],
+            ["copy-name", "copy-logs-command", "rollout.restart"],
             "a DaemonSet has no replica count"
         );
         assert_eq!(
@@ -1748,13 +1796,20 @@ mod tests {
             Some("Pod · apps · CrashLoopBackOff · Deployment web")
         );
         assert_eq!(crash.badges[0].tone, Tone::Error);
-        assert_eq!(action_ids(crash), ["copy-name", "pod.delete"]);
-        assert_eq!(crash.actions[1].risk, Risk::Dangerous);
+        assert_eq!(
+            action_ids(crash),
+            ["copy-name", "copy-logs-command", "pod.delete"]
+        );
+        assert!(matches!(
+            &crash.actions[1].kind,
+            ActionKind::Copy { text } if text == "kubectl -n apps logs web-5d4f8c7b9-abcde --all-containers"
+        ));
+        assert_eq!(crash.actions[2].risk, Risk::Dangerous);
         assert_eq!(pods[1].badges[0].text, "pending for 10 min");
         assert_eq!(pods[3].badges[0].text, "Failed (Evicted)");
         assert_eq!(
             action_ids(pods[3]),
-            ["copy-name"],
+            ["copy-name", "copy-logs-command"],
             "nothing would replace a pod without controller"
         );
     }
@@ -2296,5 +2351,71 @@ mod tests {
         assert!(!e.message.contains("abc-123"), "{}", e.message);
         let e = p.0.poll().await.unwrap_err();
         assert!(!e.message.contains("abc-123"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn requests_keep_a_base_path() {
+        // An API server behind a proxy, e.g. `https://rancher.example.internal/k8s/clusters/c-1`.
+        let (server, p) = instance(false, "/k8s/clusters/c-1", true, "").await;
+        // The first mock that matches answers.
+        mock_list(&server, "/k8s/clusters/c-1/api/v1/nodes", NODES).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/k8s/clusters/c-1/apis?/"))
+            .and(header("Authorization", "Bearer abc-123"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(r#"{"items":[]}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 3);
+        assert_eq!(server.received_requests().await.unwrap().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn a_missing_token_asks_nothing() {
+        let (server, p) = instance(false, "", false, "").await;
+        let e = p.search(&q("")).await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        assert!(p.0.poll().await.is_err());
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_slow_api_server_is_reported_as_unavailable() {
+        let (server, p) = setup_with(false, "timeout = \"1s\"\n").await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(r#"{"items":[]}"#, "application/json")
+                    .set_delay(Duration::from_secs(5)),
+            )
+            .mount(&server)
+            .await;
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "{e}");
+    }
+
+    #[tokio::test]
+    async fn search_keeps_the_last_inventory_while_the_cluster_fails_but_the_status_does_not() {
+        let (server, p) = setup(false).await;
+        mock_cluster(&server).await;
+        let before = p.search(&q("")).await.unwrap().len();
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        // Past the time to live: the inventory is fetched again, which fails.
+        tokio::time::pause();
+        tokio::time::advance(KIND.inventory_ttl * 2).await;
+        tokio::time::resume();
+        assert_eq!(
+            p.search(&q("")).await.unwrap().len(),
+            before,
+            "the last one"
+        );
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        let e = p.0.poll().await.unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable);
     }
 }
