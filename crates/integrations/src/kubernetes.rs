@@ -766,6 +766,37 @@ pub struct Inventory {
     pub gaps: Vec<Gap>,
 }
 
+impl Inventory {
+    /// Takes what the lists that did not answer held last time from `previous`: a list that
+    /// fails once does not make its objects (and their confirmed problems) vanish. The gaps
+    /// stay, so the status still says that this part is not current.
+    fn carry_over(&mut self, previous: &Inventory) {
+        for g in &self.gaps {
+            let here = |namespace: &str| g.namespace.as_deref().is_none_or(|n| n == namespace);
+            match g.resource {
+                "nodes" => self.nodes = previous.nodes.clone(),
+                "pods" => self
+                    .pods
+                    .extend(previous.pods.iter().filter(|p| here(&p.namespace)).cloned()),
+                "ingresses" => self.ingresses.extend(
+                    previous
+                        .ingresses
+                        .iter()
+                        .filter(|i| here(&i.namespace))
+                        .cloned(),
+                ),
+                resource => self.workloads.extend(
+                    previous
+                        .workloads
+                        .iter()
+                        .filter(|w| w.kind.resource() == resource && here(&w.namespace))
+                        .cloned(),
+                ),
+            }
+        }
+    }
+}
+
 /// The answers of one list, each with the namespace it was asked in (`None`: the cluster).
 type Answers<T> = Vec<(Option<String>, Result<Vec<T>, NetError>)>;
 
@@ -1014,15 +1045,19 @@ impl Kubernetes {
             return Err(e.into());
         }
         for g in &parts.gaps {
-            tracing::debug!(namespace = ?g.namespace, resource = g.resource, error = %g.error, "list not readable; left out");
+            tracing::debug!(namespace = ?g.namespace, resource = g.resource, error = %g.error, "list not readable; the last answer is kept");
         }
-        Ok(Inventory {
+        let mut inventory = Inventory {
             nodes: nodes.into_iter().filter_map(Node::from_raw).collect(),
             workloads,
             pods,
             ingresses,
             gaps: parts.gaps,
-        })
+        };
+        if let Some(previous) = self.cache.last() {
+            inventory.carry_over(&previous);
+        }
+        Ok(inventory)
     }
 
     /// Everything in the cluster (cached).

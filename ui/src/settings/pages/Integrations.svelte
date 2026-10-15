@@ -49,6 +49,11 @@
   let certs = $state<Record<string, CertificateInfo | string>>({});
   // Connection checks by type and name; a renamed entry shows no result of another one.
   let checks = $state<Record<string, ConnectionReport | string | 'checking'>>({});
+  // A save changes what a check asks: results from before it no longer apply.
+  $effect(() => {
+    void saved;
+    checks = {};
+  });
 
   function entries(type: string): Record<string, unknown>[] {
     return (value[type] ?? []) as Record<string, unknown>[];

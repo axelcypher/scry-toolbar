@@ -39,6 +39,21 @@
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
 
+### Phase 4 – review round 2 (8.6) fixed
+
+- A list that fails once (Kubernetes pods of a namespace, a Komodo list, the backup groups of a
+  PBS datastore) keeps what it held last time, so its confirmed problems do not vanish and come
+  back two polls later; the part is still reported as not readable.
+- `!` alone lists unknown checks too; errors and "no answer yet" follow the search text; the
+  status line says "unknown" for both.
+- "Check connection" forgets its results when the entry is saved again.
+- A datastore that is not mounted on purpose, in maintenance mode or not readable for the
+  account is "unknown", not "down".
+- Komodo: an action offered for a state that has changed since (a stopped stack that runs by now)
+  is refused until searched and confirmed again.
+- The hub skips "refresh now" while a poll runs; `! *` is in the docs; unit and integration tests
+  allow generous timeouts against the local mock servers.
+
 ### Phase 4 – review round 1 (8.0) fixed
 
 - Status hub: opening the launcher while the configuration reloads can no longer deadlock; a

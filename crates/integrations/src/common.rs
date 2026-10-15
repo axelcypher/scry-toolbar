@@ -121,12 +121,28 @@ fn client(
     retry: RetryPolicy,
 ) -> Result<Http, ProviderError> {
     let options = HttpOptions {
-        timeout: common.timeout.map_or(kind.timeout, |d| d.get()),
+        timeout: common
+            .timeout
+            .map_or_else(|| default_timeout(kind), |d| d.get()),
         tls: common.tls.clone(),
         retry,
         ..HttpOptions::default()
     };
     Http::new(display_name(kind, common.name), url.clone(), &options).map_err(ProviderError::from)
+}
+
+/// The request timeout of a type when the instance sets none.
+#[cfg(not(test))]
+fn default_timeout(kind: &Kind) -> Duration {
+    kind.timeout
+}
+
+/// In the unit tests (a local mock server) far more than the type's default, so a busy machine
+/// does not turn a slow answer into a timeout and a retried request; tests about timeouts set
+/// their own.
+#[cfg(test)]
+fn default_timeout(_kind: &Kind) -> Duration {
+    Duration::from_secs(60)
 }
 
 /// The poll interval of an instance.
@@ -232,6 +248,16 @@ impl<T: Send + Sync> Cache<T> {
                 Err(e)
             }
         }
+    }
+
+    /// The value of the last successful fetch (at most ten times the time to live old): what a
+    /// fetch takes over for the parts it could not read this time.
+    pub fn last(&self) -> Option<Arc<T>> {
+        self.value
+            .lock()
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < self.ttl * STALE_FACTOR)
+            .map(|(_, v)| v.clone())
     }
 
     /// Whether the value is left over from before a failed fetch.
