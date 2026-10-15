@@ -41,6 +41,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 | 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
+| 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 
 ## Offene Punkte
 
@@ -133,26 +134,23 @@ Nachtrags-Review):
   `crates/integrations/tests/review_phase4_v3.rs`). Die vier `befund_`-Tests belegen M1 (drei)
   und N1.
 
-**Phase 6 (Stand nach Versuch 1, Note 8.1):** nicht bestanden. Geprüft wurde `7f46027`. Offen:
+**Phase 6 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `4448dc4`. Die Befunde aus
+Versuch 1 sind mit `7188215` und `4448dc4` behoben: H1, M2, M3 und N1 bis N6 vollständig, M1
+teilweise. Die Reviewer-Tests aus Versuch 1 laufen als `crates/ai/tests/review_phase6_v1.rs` und
+`ui/src/review/phase-6-attempt-1.test.ts`. Offen (für einen Nachtrags-Review):
 
-- Hoch: Antworten können Bilder nachladen und das Launcher-Fenster navigieren (P6-H1).
-  `renderMarkdown` lässt SVG durch (`<image>`, `<feImage>`, SVG-`<a href>`) und dazu
-  `background`-Attribute. Die CSP erlaubt `img-src https:`, eine Navigationssperre gibt es
-  nicht. Die Doku verspricht „no images; links … open nothing“.
-- Mittel:
-  - Codex kann im Sandbox-Modus `read-only` alle Dateien des Nutzers lesen, auch Schlüssel und
-    Anmeldedateien anderer Programme. Das Gelesene geht an den Anbieter; die Doku nennt die
-    Folge nicht (M1).
-  - Eine abgelehnte Rückfrage verschiebt die Zuordnung der Züge in der Oberfläche: Die Antwort
-    erscheint unter der falschen Frage, der Spinner läuft ohne Ende (M2).
-  - Codex lädt die Ausführungsregeln des Nutzers, `--ignore-rules` fehlt (M3).
-- Niedrig:
-  - Claude Code ohne `--no-chrome`; Hooks und Plugins des Nutzers laufen mit (N1).
-  - Der Arbeitsordner der Sitzung wird nicht festgehalten (N2).
-  - Fehler werden an Teilwörtern erkannt (N3).
-  - Die vorige Antwort blitzt unter einer neuen Rückfrage auf (N4).
-  - Wettlauf zwischen Start und Job-Zuordnung (N5).
-  - Kleinigkeiten in Ablauf und Doku (N6).
-- Reviewer-Tests: `review-tests/phase-6-attempt-1.rs` (nach `crates/ai/tests/review_phase6_v1.rs`)
-  und `review-tests/phase-6-attempt-1.test.ts` (nach `ui/src/review/phase-6-attempt-1.test.ts`).
-  Die zehn `befund_`-Tests belegen H1 (drei), M2 (zwei), M3, N1, N2, N3 und N4.
+- Mittel: „Codex liest ab Werk keine Dateien“ ist nicht belegt (P6v2-M1).
+  - `unified_exec` bleibt in codex-cli 0.160.1 trotz Abschaltung an, alle mitgelieferten
+    Modelle nutzen es als Shell-Typ. Ob `shell_tool=false` das Befehlswerkzeug entfernt, zeigt
+    nur ein echter Lauf.
+  - Scry übersieht `command_execution`-Ereignisse; eine Sicherung, die den Lauf beendet, fehlt.
+  - `SECURITY.md`, `configuration.md`, Schema, Feldhilfe, Warnung der Einstellungsseite und
+    `CHANGELOG.md` nennen `unified_exec` „off“ bzw. versprechen „no shell and no file access“.
+- Niedrig: Web-Icons (P6v2-N1).
+  - Der Abruf liest bis 16 MiB, bevor die Grenze von 1 MiB greift.
+  - Gleichzeitige Abrufe desselben Icons laufen doppelt.
+  - Umleitungen auf andere Hosts folgt der Abruf nicht; das ist nicht dokumentiert.
+  - Der Abrufweg hat keine Tests.
+- Reviewer-Tests: `review-tests/phase-6-attempt-2.rs` (nach `crates/ai/tests/review_phase6_v2.rs`)
+  und `review-tests/phase-6-attempt-2.test.ts` (nach `ui/src/review/phase-6-attempt-2.test.ts`).
+  Der `befund_`-Test belegt M1.
