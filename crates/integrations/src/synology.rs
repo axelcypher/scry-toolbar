@@ -3,16 +3,22 @@
 //!
 //! Scry signs in with `SYNO.API.Auth` (account and password, `format=sid`) and keeps the session
 //! id for further requests; when DSM reports it expired (codes 106, 107, 119), Scry signs in
-//! again once. Every request is a `POST` with a form body, so neither the password nor the
-//! session id ever appears in an address; both are removed from every error. The session is not
-//! closed explicitly: DSM ends it after its idle time.
+//! again once. The sign-in goes to `entry.cgi` and, where that path does not offer it (DSM 6),
+//! to `auth.cgi`. A password DSM rejects (wrong, disabled account, blocked address, expired) is
+//! not sent again on every search and poll: Scry waits a minute, then longer each time up to 30
+//! minutes, or until the password changes (see [`SignInGuard`]); DSM's "Auto Block" would
+//! otherwise lock the computer out. Every request is a `POST` with a form body, so neither the
+//! password nor the session id ever appears in an address; both are removed from every error.
+//! The session is not closed explicitly: DSM ends it after its idle time.
 //! Shares come from File Station (`SYNO.FileStation.List`, `list_share`), volumes and disks from
 //! the Storage Manager (`SYNO.Storage.CGI.Storage`, `load_info`, administrators only). Results
 //! open File Station at a share or the Storage Manager; nothing on the NAS is changed.
 //! Status: every volume (crashed is down; degraded, repairing or nearly full is degraded) and
-//! every disk (failing or crashed is down, a warning is degraded).
+//! every disk (failing or crashed is down, a warning is degraded). A part that cannot be read
+//! once (shares or storage) keeps what it held last time and is a check of its own.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -30,7 +36,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::form_urlencoded;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, SignInGuard, present};
 
 pub const KIND: Kind = Kind {
     key: "synology",
@@ -42,8 +48,13 @@ pub const KIND: Kind = Kind {
     inventory_ttl: Duration::from_secs(60),
 };
 
-/// The one entry point of the Web API (DSM 6.2 and 7).
+/// The entry point of the Web API (DSM 6.2 and 7).
 const ENTRY: &str = "webapi/entry.cgi";
+/// Where DSM 6 offers the sign-in (`SYNO.API.Auth`).
+const AUTH_LEGACY: &str = "webapi/auth.cgi";
+/// DSM error codes 102–104: the API, method or version does not exist at this path.
+const API_MISSING_FIRST: i64 = 102;
+const API_MISSING_LAST: i64 = 104;
 /// Volume use from which a volume counts as degraded.
 const VOLUME_WARN: f64 = 0.9;
 
@@ -85,11 +96,6 @@ fn number(v: Option<&Value>) -> Option<u64> {
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
-}
-
-/// A text that is set and not blank.
-fn present(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -234,11 +240,38 @@ impl Disk {
     }
 }
 
-/// Shares, volumes and disks. Volumes and disks are `None` when the account may not read them.
+/// Shares, volumes and disks. Volumes and disks are `None` when the account may not read them
+/// (or they could not be read and nothing recent is known from before).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inventory {
     pub shares: Vec<Share>,
     pub storage: Option<(Vec<Volume>, Vec<Disk>)>,
+    /// Parts that could not be read this time (`shares`, `storage`), with the reason.
+    pub failed: Vec<(&'static str, String)>,
+    /// When each part last answered, and which ones are taken over.
+    pub parts: AnsweredParts,
+}
+
+impl Inventory {
+    /// Takes the parts that could not be read from `previous` while their last real answer is
+    /// younger than `limit`: a part that fails once does not make its volumes, disks and their
+    /// problems vanish.
+    fn carry_over(&mut self, previous: &Inventory, limit: Duration) {
+        for (part, _) in &self.failed {
+            if !self.parts.carry(&previous.parts, part, limit) {
+                continue;
+            }
+            match *part {
+                "shares" => self.shares = previous.shares.clone(),
+                "storage" => self.storage = previous.storage.clone(),
+                _ => {}
+            }
+        }
+    }
+
+    fn storage_failed(&self) -> bool {
+        self.failed.iter().any(|(p, _)| *p == "storage")
+    }
 }
 
 /// Whether DSM refused an API to the account (error 105), as opposed to any other failure.
@@ -250,10 +283,16 @@ fn denied(e: &ProviderError) -> bool {
 pub struct Synology {
     cfg: SynologyConfig,
     http: Http,
+    /// The same connection without retries, for the status.
+    check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
     /// The session id of the current sign-in.
     session: tokio::sync::Mutex<Option<SecretString>>,
+    /// A password DSM rejected: not sent again on every search and poll.
+    guard: SignInGuard,
+    /// Sign in through `auth.cgi` (DSM 6, whose `entry.cgi` may not offer `SYNO.API.Auth`).
+    legacy_auth: AtomicBool,
 }
 
 impl std::fmt::Debug for Synology {
@@ -282,15 +321,27 @@ impl From<scry_net::NetError> for CallError {
     }
 }
 
+/// How a sign-in at one path ended.
+enum SignIn {
+    Ok(SecretString),
+    /// DSM answered with this error code.
+    Refused(i64),
+    /// This path does not offer `SYNO.API.Auth` (HTTP 404).
+    Missing,
+}
+
 impl Synology {
     pub fn new(cfg: SynologyConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let http = common::http(&KIND, &cfg.common(), &cfg.url)?;
+        let (http, check) = common::clients(&KIND, &cfg.common(), &cfg.url)?;
         Ok(Arc::new(Self {
             cfg,
             http,
+            check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             session: tokio::sync::Mutex::new(None),
+            guard: SignInGuard::default(),
+            legacy_auth: AtomicBool::new(false),
         }))
     }
 
@@ -298,46 +349,107 @@ impl Synology {
         self.cfg.common()
     }
 
-    /// `POST webapi/entry.cgi` with the form `params` and decodes the envelope.
+    /// `POST <path>` with the form `params` and decodes the envelope.
     async fn post<T: DeserializeOwned>(
         &self,
+        http: &Http,
+        path: &str,
         params: &[(&str, &str)],
     ) -> Result<Envelope<T>, scry_net::NetError> {
-        let req = self
-            .http
-            .post(ENTRY)?
+        let req = http
+            .post(path)?
             .header(header::ACCEPT, "application/json")
             .form(params);
-        self.http.json(req).await
+        http.json(req).await
     }
 
-    /// Signs in and returns the new session id.
-    async fn login(&self) -> Result<SecretString, ProviderError> {
+    /// One sign-in at `path`.
+    async fn sign_in_at(
+        &self,
+        http: &Http,
+        path: &str,
+        password: &SecretString,
+    ) -> Result<SignIn, ProviderError> {
+        let answer = self
+            .post::<Login>(
+                http,
+                path,
+                &[
+                    ("api", "SYNO.API.Auth"),
+                    ("version", "6"),
+                    ("method", "login"),
+                    ("account", &self.cfg.username),
+                    ("passwd", password.expose()),
+                    ("session", "Scry"),
+                    ("format", "sid"),
+                ],
+            )
+            .await;
+        let env = match answer {
+            Ok(env) => env,
+            Err(e) if e.http_status() == Some(404) => return Ok(SignIn::Missing),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(match (env.success, env.data) {
+            (true, Some(Login { sid })) if !sid.is_empty() => SignIn::Ok(SecretString::new(sid)),
+            _ => SignIn::Refused(env.error.map_or(0, |e| e.code)),
+        })
+    }
+
+    /// Signs in and returns the new session id. A password DSM rejected is not sent again
+    /// before the wait of [`SignInGuard`] is over (DSM's "Auto Block" would lock out the
+    /// computer); until then the remembered error is returned without asking DSM.
+    async fn login(&self, http: &Http) -> Result<SecretString, ProviderError> {
         let password = self.ctx.secret(&self.cfg.password).await?;
         self.http.set_secret("synology-password", password.expose());
-        let env: Envelope<Login> = self
-            .post(&[
-                ("api", "SYNO.API.Auth"),
-                ("version", "6"),
-                ("method", "login"),
-                ("account", &self.cfg.username),
-                ("passwd", password.expose()),
-                ("session", "Scry"),
-                ("format", "sid"),
-            ])
-            .await?;
-        match (env.success, env.data) {
-            (true, Some(Login { sid })) if !sid.is_empty() => {
-                self.http.set_secret("synology-sid", &sid);
-                Ok(SecretString::new(sid))
+        self.guard.check(&password, &self.ctx)?;
+        let legacy = self.legacy_auth.load(Ordering::Relaxed);
+        let paths = if legacy {
+            [AUTH_LEGACY, ENTRY]
+        } else {
+            [ENTRY, AUTH_LEGACY]
+        };
+        let mut outcome = SignIn::Missing;
+        for (i, path) in paths.into_iter().enumerate() {
+            outcome = self.sign_in_at(http, path, &password).await?;
+            match outcome {
+                // This path has no sign-in (DSM 6 at `entry.cgi`, or DSM 7 without
+                // `auth.cgi`): the other one is tried.
+                SignIn::Missing | SignIn::Refused(API_MISSING_FIRST..=API_MISSING_LAST) => {}
+                _ => {
+                    if i == 1 {
+                        self.legacy_auth
+                            .store(path == AUTH_LEGACY, Ordering::Relaxed);
+                    }
+                    break;
+                }
             }
-            _ => Err(login_error(env.error.map_or(0, |e| e.code))),
+        }
+        match outcome {
+            SignIn::Ok(sid) => {
+                self.http.set_secret("synology-sid", sid.expose());
+                self.guard.accepted();
+                Ok(sid)
+            }
+            SignIn::Refused(code) => {
+                let e = login_error(code);
+                if !(API_MISSING_FIRST..=API_MISSING_LAST).contains(&code) {
+                    // DSM counted it as a failed sign-in.
+                    self.guard.rejected(&password, &e);
+                }
+                Err(e)
+            }
+            SignIn::Missing => Err(ProviderError::failed(format!(
+                "{}: DSM offers no sign-in (SYNO.API.Auth) at webapi/entry.cgi or webapi/auth.cgi",
+                self.http.service()
+            ))),
         }
     }
 
     /// One API call with the current session; `Session` when DSM no longer knows it.
     async fn call_once<T: DeserializeOwned>(
         &self,
+        http: &Http,
         sid: &SecretString,
         api: &str,
         version: &str,
@@ -351,7 +463,7 @@ impl Synology {
             ("_sid", sid.expose()),
         ];
         params.extend_from_slice(extra);
-        let env: Envelope<T> = self.post(&params).await?;
+        let env: Envelope<T> = self.post(http, ENTRY, &params).await?;
         match (env.success, env.data, env.error) {
             (true, Some(data), _) => Ok(data),
             (_, _, Some(e)) if SESSION_GONE.contains(&e.code) => Err(CallError::Session),
@@ -376,6 +488,7 @@ impl Synology {
     /// An API call; signs in first if needed, and once more if the session expired.
     async fn call<T: DeserializeOwned>(
         &self,
+        http: &Http,
         api: &str,
         version: &str,
         method: &str,
@@ -386,12 +499,15 @@ impl Synology {
             let sid = match session.as_ref() {
                 Some(sid) => sid.clone(),
                 None => {
-                    let sid = self.login().await?;
+                    let sid = self.login(http).await?;
                     *session = Some(sid.clone());
                     sid
                 }
             };
-            match self.call_once(&sid, api, version, method, extra).await {
+            match self
+                .call_once(http, &sid, api, version, method, extra)
+                .await
+            {
                 Ok(v) => return Ok(v),
                 Err(CallError::Session) if attempt == 0 => {
                     tracing::debug!(service = %self.http.service(), "DSM session expired; signing in again");
@@ -413,9 +529,10 @@ impl Synology {
         ))
     }
 
-    async fn shares(&self) -> Result<Vec<Share>, ProviderError> {
+    async fn shares(&self, http: &Http) -> Result<Vec<Share>, ProviderError> {
         let list: ShareList = self
             .call(
+                http,
                 "SYNO.FileStation.List",
                 "2",
                 "list_share",
@@ -445,9 +562,9 @@ impl Synology {
             .collect())
     }
 
-    async fn storage(&self) -> Result<(Vec<Volume>, Vec<Disk>), ProviderError> {
+    async fn storage(&self, http: &Http) -> Result<(Vec<Volume>, Vec<Disk>), ProviderError> {
         let info: StorageInfo = self
-            .call("SYNO.Storage.CGI.Storage", "1", "load_info", &[])
+            .call(http, "SYNO.Storage.CGI.Storage", "1", "load_info", &[])
             .await?;
         let volumes = info
             .volumes
@@ -504,34 +621,69 @@ impl Synology {
     /// Shares, volumes and disks (cached). The storage needs an administrator; without one the
     /// shares are still listed.
     pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
-        self.cache
-            .get(|| async {
-                // One after the other: they share the session, and the first one signs in.
-                let shares = match self.shares().await {
-                    Ok(s) => Some(s),
-                    Err(e) if denied(&e) => None,
-                    Err(e) => return Err(e),
-                };
-                let storage = match self.storage().await {
-                    Ok(s) => Some(s),
-                    Err(e) if denied(&e) => None,
-                    Err(e) => return Err(e),
-                };
-                if shares.is_none() && storage.is_none() {
-                    return Err(ProviderError::new(
-                        ProviderErrorKind::Unauthorized,
-                        format!(
-                            "{}: the account may use neither File Station nor the Storage Manager",
-                            self.http.service()
-                        ),
-                    ));
+        self.cache.get(|| self.fetch(&self.http)).await
+    }
+
+    /// Shares and storage, one after the other (they share the session, and the first one
+    /// signs in). A part DSM refuses to the account (error 105) is left out for good; a part
+    /// that fails otherwise keeps what it held last time and is noted in
+    /// [`Inventory::failed`]. Only when no part can be read is the fetch an error.
+    async fn fetch(&self, http: &Http) -> Result<Inventory, ProviderError> {
+        let mut failed: Vec<(&'static str, ProviderError)> = Vec::new();
+        let mut parts = AnsweredParts::default();
+        let shares = match self.shares(http).await {
+            Ok(s) => {
+                parts.answered("shares");
+                Some(s)
+            }
+            Err(e) if denied(&e) => None,
+            Err(e) => {
+                // Without a session the sign-in itself failed: the storage would only fail
+                // the same way (and the password must not be sent twice).
+                if self.session.lock().await.is_none() {
+                    return Err(e);
                 }
-                Ok(Inventory {
-                    shares: shares.unwrap_or_default(),
-                    storage,
-                })
-            })
-            .await
+                failed.push(("shares", e));
+                None
+            }
+        };
+        let storage = match self.storage(http).await {
+            Ok(s) => {
+                parts.answered("storage");
+                Some(s)
+            }
+            Err(e) if denied(&e) => None,
+            Err(e) => {
+                failed.push(("storage", e));
+                None
+            }
+        };
+        let readable = shares.is_some() || storage.is_some();
+        if !readable {
+            if let Some((_, e)) = failed.into_iter().next() {
+                return Err(e);
+            }
+            return Err(ProviderError::new(
+                ProviderErrorKind::Unauthorized,
+                format!(
+                    "{}: the account may use neither File Station nor the Storage Manager",
+                    self.http.service()
+                ),
+            ));
+        }
+        for (part, e) in &failed {
+            tracing::debug!(part, error = %e, "DSM part not readable; the last answer is kept");
+        }
+        let mut inv = Inventory {
+            shares: shares.unwrap_or_default(),
+            storage,
+            failed: failed.into_iter().map(|(p, e)| (p, e.message)).collect(),
+            parts,
+        };
+        if let Some(previous) = self.cache.last() {
+            inv.carry_over(&previous, self.cache.max_age());
+        }
+        Ok(inv)
     }
 
     /// DSM with an application open (`?launchApp=…&launchParam=…`).
@@ -731,9 +883,21 @@ impl Provider for SynologyProvider {
         }
         let s = &self.0;
         let inv = s.inventory().await?;
-        let mut out: Vec<Item> = inv.shares.iter().map(|sh| s.share_item(sh)).collect();
+        // Results of a part taken over from an earlier answer are stale as well.
+        let stale = s.cache.stale();
+        let shares_stale = stale || inv.parts.is_carried("shares");
+        let storage_stale = stale || inv.parts.is_carried("storage");
+        let mut out: Vec<Item> = inv
+            .shares
+            .iter()
+            .map(|sh| common::mark_stale_one(s.share_item(sh), shares_stale, &s.ctx))
+            .collect();
         if let Some((volumes, _)) = &inv.storage {
-            out.extend(volumes.iter().map(|v| s.volume_item(v)));
+            out.extend(
+                volumes
+                    .iter()
+                    .map(|v| common::mark_stale_one(s.volume_item(v), storage_stale, &s.ctx)),
+            );
         }
         Ok(out)
     }
@@ -754,22 +918,36 @@ impl StatusSource for Synology {
     }
 
     async fn poll(&self) -> Result<Vec<Check>, ProviderError> {
-        // The status is always fresh, not the search cache.
-        self.cache.invalidate();
-        let inv = self.inventory().await?;
+        // The status asks now (once, without retries); the search keeps the last answer.
+        let inv = self.cache.get_fresh(|| self.fetch(&self.check)).await?;
         let ctx = &self.ctx;
         let url = self.app_url(app::STORAGE_MANAGER, None);
+        let mut out: Vec<Check> = inv
+            .failed
+            .iter()
+            .map(|(part, e)| {
+                let (de, en) = match *part {
+                    "shares" => ("Freigaben", "Shares"),
+                    _ => ("Speicher", "Storage"),
+                };
+                Check::new(format!("list/{part}"), ctx.tr(de, en), Health::Unknown)
+                    .detail(format!("{}: {e}", ctx.tr("nicht lesbar", "not readable")))
+                    .url(url.clone())
+            })
+            .collect();
         let Some((volumes, disks)) = &inv.storage else {
-            return Ok(vec![
-                Check::new("storage", ctx.tr("Speicher", "Storage"), Health::Unknown)
-                    .detail(ctx.tr(
-                        "nur für Administratoren lesbar",
-                        "readable by administrators only",
-                    ))
-                    .url(url),
-            ]);
+            if !inv.storage_failed() {
+                out.push(
+                    Check::new("storage", ctx.tr("Speicher", "Storage"), Health::Unknown)
+                        .detail(ctx.tr(
+                            "nur für Administratoren lesbar",
+                            "readable by administrators only",
+                        ))
+                        .url(url),
+                );
+            }
+            return Ok(out);
         };
-        let mut out = Vec::with_capacity(volumes.len() + disks.len());
         for v in volumes {
             let mut detail = vec![self.volume_state(v)];
             if let Some(share) = v.share() {
@@ -1040,7 +1218,6 @@ mod tests {
 
     #[tokio::test]
     async fn sign_in_errors_name_the_reason_without_the_password() {
-        let (server, p) = setup(false).await;
         for (code, kind, text) in [
             (
                 400,
@@ -1050,7 +1227,8 @@ mod tests {
             (403, ProviderErrorKind::Config, "two-factor"),
             (407, ProviderErrorKind::Unauthorized, "blocked"),
         ] {
-            server.reset().await;
+            // A new instance each: a rejected password is not sent again at once.
+            let (server, p) = setup(false).await;
             Mock::given(method("POST"))
                 .respond_with(ResponseTemplate::new(200).set_body_raw(
                     format!(r#"{{"error":{{"code":{code}}},"success":false}}"#),
@@ -1063,7 +1241,7 @@ mod tests {
             assert!(e.message.contains(text), "{e}");
             assert!(!e.message.contains(PASSWORD));
         }
-        server.reset().await;
+        let (server, p) = setup(false).await;
         Mock::given(method("POST"))
             .respond_with(
                 ResponseTemplate::new(500)
@@ -1074,6 +1252,221 @@ mod tests {
         let e = p.0.poll().await.unwrap_err();
         assert_eq!(e.kind, ProviderErrorKind::Unavailable);
         assert!(!format!("{e:?}").contains(PASSWORD), "{e:?}");
+    }
+
+    /// A context whose password can be changed during the test.
+    async fn instance_with_store() -> (MockServer, SynologyProvider, Arc<MemoryStore>) {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        store
+            .write("scry/nas", &SecretString::new(PASSWORD), None)
+            .unwrap();
+        let ctx = Ctx {
+            secrets: Secrets::new(store.clone(), None),
+            german: false,
+        };
+        let toml = format!(
+            "[[integrations.synology]]\nname = \"nas\"\nurl = \"{}\"\nusername = \"scry\"\npassword = \"credman:scry/nas\"\n",
+            server.uri()
+        );
+        let cfg = scry_config::load_str(&toml)
+            .config
+            .integrations
+            .synology
+            .remove(0);
+        (
+            server,
+            SynologyProvider(Synology::new(cfg, ctx).unwrap()),
+            store,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_rejected_password_is_not_sent_again_before_its_wait_or_a_new_password() {
+        let (server, p, store) = instance_with_store().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("method=login"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"error":{"code":400},"success":false}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        // Typing in the launcher and the status poll: one sign-in in all.
+        for _ in 0..10 {
+            let e = p.search(&q("")).await.unwrap_err();
+            assert_eq!(e.kind, ProviderErrorKind::Unauthorized);
+            assert!(!e.message.contains(PASSWORD));
+            let e = p.0.poll().await.unwrap_err();
+            assert!(e.message.contains("wrong account or password"), "{e}");
+        }
+        let e = p.0.poll().await.unwrap_err();
+        assert!(e.message.contains("tries again in 1 min"), "{e}");
+        assert_eq!(logins(&server.received_requests().await.unwrap()), 1);
+        // After the wait: one more try, then twice as long.
+        tokio::time::pause();
+        tokio::time::advance(common::SIGN_IN_BACKOFF).await;
+        tokio::time::resume();
+        for _ in 0..5 {
+            assert!(p.search(&q("")).await.is_err());
+        }
+        assert_eq!(logins(&server.received_requests().await.unwrap()), 2);
+        assert!(
+            p.0.poll()
+                .await
+                .unwrap_err()
+                .message
+                .contains("tries again in 2 min")
+        );
+        // A new password in the Credential Manager is tried at once and accepted.
+        let new = "nas-password-0002";
+        store
+            .write("scry/nas", &SecretString::new(new), None)
+            .unwrap();
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("method=login"))
+            .and(body_string_contains(format!("passwd={new}")))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                format!(r#"{{"data":{{"sid":"{SID}"}},"success":true}}"#),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        mock_api(&server, "SYNO.FileStation.List", SHARES).await;
+        mock_api(&server, "SYNO.Storage.CGI.Storage", STORAGE).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 5);
+        assert_eq!(logins(&server.received_requests().await.unwrap()), 1);
+    }
+
+    #[tokio::test]
+    async fn network_failures_of_the_sign_in_do_not_count_as_rejections() {
+        let (server, p) = setup(false).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        for _ in 0..3 {
+            assert!(p.0.poll().await.is_err());
+        }
+        // Each poll signs in once (no retries, storage not asked after a failed sign-in).
+        assert_eq!(logins(&server.received_requests().await.unwrap()), 3);
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn dsm_6_signs_in_through_auth_cgi() {
+        let (server, p) = setup(false).await;
+        // `entry.cgi` does not know the sign-in (DSM error 102), `auth.cgi` does.
+        Mock::given(method("POST"))
+            .and(path("/webapi/entry.cgi"))
+            .and(body_string_contains("method=login"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"error":{"code":102},"success":false}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/webapi/auth.cgi"))
+            .and(body_string_contains("method=login"))
+            .and(body_string_contains(format!("passwd={PASSWORD}")))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                format!(r#"{{"data":{{"sid":"{SID}"}},"success":true}}"#),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        mock_api(&server, "SYNO.FileStation.List", SHARES).await;
+        mock_api(&server, "SYNO.Storage.CGI.Storage", STORAGE).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 5);
+        // The next sign-in goes to `auth.cgi` straight away.
+        *p.0.session.lock().await = None;
+        p.0.poll().await.unwrap();
+        let reqs = server.received_requests().await.unwrap();
+        let at = |p: &str| {
+            reqs.iter()
+                .filter(|r| {
+                    r.url.path() == p && String::from_utf8_lossy(&r.body).contains("method=login")
+                })
+                .count()
+        };
+        assert_eq!((at("/webapi/entry.cgi"), at("/webapi/auth.cgi")), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn a_part_that_fails_once_keeps_its_volumes_and_is_reported() {
+        let (server, p) = setup(false).await;
+        mock_all(&server).await;
+        assert_eq!(p.0.poll().await.unwrap().len(), 6);
+        // The Storage Manager answers with an error of another DSM version.
+        server.reset().await;
+        mock_login(&server).await;
+        mock_api(&server, "SYNO.FileStation.List", SHARES).await;
+        mock_api(
+            &server,
+            "SYNO.Storage.CGI.Storage",
+            r#"{"error":{"code":103},"success":false}"#,
+        )
+        .await;
+        let checks = p.0.poll().await.unwrap();
+        let gap = checks.iter().find(|c| c.id == "list/storage").unwrap();
+        assert_eq!(gap.health, Health::Unknown);
+        assert!(gap.detail.as_deref().unwrap().contains("DSM error 103"));
+        assert_eq!(
+            checks
+                .iter()
+                .find(|c| c.id == "volume/volume_3")
+                .map(|c| c.health),
+            Some(Health::Down),
+            "the crashed volume stays: {checks:#?}"
+        );
+        // The search shows the taken-over volumes as stale, the shares as current.
+        let items = p.search(&q("")).await.unwrap();
+        let stale = |id: &str| {
+            items
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap()
+                .badges
+                .iter()
+                .any(|b| b.text == "stale")
+        };
+        assert!(stale("volume/volume_1"));
+        assert!(!stale("share/photo"));
+        // Shares failing too: the shares of before, the storage gap; nothing is lost.
+        server.reset().await;
+        mock_login(&server).await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("_sid="))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"error":{"code":103},"success":false}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        assert!(p.0.poll().await.is_err(), "nothing could be read");
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 5, "the last lists");
+    }
+
+    #[tokio::test]
+    async fn search_keeps_the_last_lists_after_a_failed_poll() {
+        let (server, p) = setup(false).await;
+        mock_all(&server).await;
+        assert_eq!(p.search(&q("")).await.unwrap().len(), 5);
+        server.reset().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        assert!(p.0.poll().await.is_err());
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(items.len(), 5);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.badges.iter().any(|b| b.text == "stale"))
+        );
     }
 
     #[tokio::test]

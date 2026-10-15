@@ -292,6 +292,100 @@ impl<T: Send + Sync> Cache<T> {
     }
 }
 
+/// The first wait after a rejected sign-in.
+pub const SIGN_IN_BACKOFF: Duration = Duration::from_secs(60);
+/// The longest wait between two sign-ins with a rejected credential.
+pub const SIGN_IN_BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
+
+/// Remembers a credential the system rejected, so it is not sent again on every search and
+/// every poll: DSM's "Auto Block" and Home Assistant's `ip_ban_enabled` block the address of
+/// the computer after a few failed sign-ins, and the block then hits the user's browser too.
+///
+/// After a rejection the same credential is tried again only after a wait that starts at
+/// [`SIGN_IN_BACKOFF`] and doubles with every further rejection up to [`SIGN_IN_BACKOFF_MAX`];
+/// until then [`SignInGuard::check`] returns the remembered error without asking the system.
+/// A changed credential (a new password in the Credential Manager) is tried at once, and an
+/// accepted one forgets the rejection. A new instance (a reloaded configuration, the "check
+/// connection" button) starts without a rejection, so it may try once.
+#[derive(Default)]
+pub struct SignInGuard {
+    state: Mutex<Option<Rejected>>,
+}
+
+struct Rejected {
+    /// The rejected value, compared with the next one (kept in memory only, zeroed on drop).
+    credential: SecretString,
+    error: ProviderError,
+    at: Instant,
+    wait: Duration,
+}
+
+impl std::fmt::Debug for SignInGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInGuard")
+            .field("rejected", &self.state.lock().is_some())
+            .finish()
+    }
+}
+
+impl SignInGuard {
+    /// Whether `credential` may be sent now: `Err` with the remembered rejection while its wait
+    /// lasts.
+    pub fn check(&self, credential: &SecretString, ctx: &Ctx) -> Result<(), ProviderError> {
+        let mut state = self.state.lock();
+        let Some(r) = state.as_ref() else {
+            return Ok(());
+        };
+        if r.credential != *credential {
+            // A new credential: tried at once.
+            *state = None;
+            return Ok(());
+        }
+        let left = (r.at + r.wait).saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        let minutes = left.as_secs().div_ceil(60).max(1);
+        let mut error = r.error.clone();
+        error.message = if ctx.german {
+            format!(
+                "{}; Scry versucht es in {minutes} Min. wieder oder sobald sich das Passwort ändert",
+                r.error.message
+            )
+        } else {
+            format!(
+                "{}; Scry tries again in {minutes} min or as soon as the password changes",
+                r.error.message
+            )
+        };
+        Err(error)
+    }
+
+    /// The system rejected `credential`: wait before it is sent again (longer each time).
+    pub fn rejected(&self, credential: &SecretString, error: &ProviderError) {
+        let mut state = self.state.lock();
+        let wait = match state.as_ref() {
+            Some(r) if r.credential == *credential => (r.wait * 2).min(SIGN_IN_BACKOFF_MAX),
+            _ => SIGN_IN_BACKOFF,
+        };
+        tracing::debug!(
+            seconds = wait.as_secs(),
+            "sign-in rejected; not sent again before the wait is over"
+        );
+        *state = Some(Rejected {
+            credential: credential.clone(),
+            error: error.clone(),
+            at: Instant::now(),
+            wait,
+        });
+    }
+
+    /// The system accepted the credential: the rejection is forgotten.
+    pub fn accepted(&self) {
+        *self.state.lock() = None;
+    }
+}
+
 /// When the system last answered for each part of an inventory (one list of several: a
 /// namespace's pods, one of Komodo's lists, a datastore's backup groups, an owner's
 /// repositories), and which parts a fetch took over from the previous inventory because it
@@ -489,6 +583,53 @@ mod tests {
         assert_eq!(*cache.get_fresh(|| async { Ok(2) }).await.unwrap(), 2);
         assert!(!cache.stale());
         assert_eq!(*cache.get(|| async { Ok(9) }).await.unwrap(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rejected_credential_waits_longer_each_time_and_a_new_one_goes_at_once() {
+        let ctx = Ctx {
+            secrets: Secrets::new(Arc::new(scry_secrets::MemoryStore::default()), None),
+            german: false,
+        };
+        let guard = SignInGuard::default();
+        let old = SecretString::new("old-password");
+        let rejection =
+            ProviderError::new(scry_core::ProviderErrorKind::Unauthorized, "wrong password");
+        assert!(guard.check(&old, &ctx).is_ok(), "nothing rejected yet");
+        guard.rejected(&old, &rejection);
+        let e = guard.check(&old, &ctx).unwrap_err();
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unauthorized);
+        assert!(e.message.starts_with("wrong password; "), "{}", e.message);
+        assert!(e.message.contains("1 min"), "{}", e.message);
+        assert!(!e.message.contains("old-password"));
+        tokio::time::advance(SIGN_IN_BACKOFF).await;
+        assert!(
+            guard.check(&old, &ctx).is_ok(),
+            "one more try after the wait"
+        );
+        guard.rejected(&old, &rejection);
+        tokio::time::advance(SIGN_IN_BACKOFF).await;
+        assert!(guard.check(&old, &ctx).is_err(), "twice as long now");
+        tokio::time::advance(SIGN_IN_BACKOFF).await;
+        assert!(guard.check(&old, &ctx).is_ok());
+        // The wait stops growing.
+        for _ in 0..10 {
+            guard.rejected(&old, &rejection);
+        }
+        tokio::time::advance(SIGN_IN_BACKOFF_MAX - Duration::from_secs(1)).await;
+        assert!(guard.check(&old, &ctx).is_err());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(guard.check(&old, &ctx).is_ok());
+        // A changed password is tried at once; an accepted one forgets the rejection.
+        guard.rejected(&old, &rejection);
+        assert!(
+            guard
+                .check(&SecretString::new("new-password"), &ctx)
+                .is_ok()
+        );
+        guard.rejected(&old, &rejection);
+        guard.accepted();
+        assert!(guard.check(&old, &ctx).is_ok());
     }
 
     #[tokio::test(start_paused = true)]

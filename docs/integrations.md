@@ -418,17 +418,29 @@ username = "scry"
 password = "credman:scry/nas"
 ```
 
-Scry signs in to the DSM Web API (`/webapi/entry.cgi`, `SYNO.API.Auth`) with the account and
-password and reuses the session until DSM ends it, then signs in again. Every request is a
+Scry signs in to the DSM Web API (`/webapi/entry.cgi`, `SYNO.API.Auth`; `/webapi/auth.cgi` where
+`entry.cgi` does not offer the sign-in, as on DSM 6) with the account and password and reuses the
+session until DSM ends it, then signs in again. Every request is a
 `POST` with a form body: neither the password nor the session ID is ever part of an address, and
 both are removed from every error message. Finds shared folders (by name and location, with the
 free space of their volume) and volumes (with file system and use). Shares open File Station at
 the folder or DSM itself, or copy the network path (`\\nas.example.internal\photo`); volumes open
 the Storage Manager. Nothing on the NAS is changed.
 
+**A rejected password is not sent again on every search.** When DSM refuses the sign-in (wrong
+password, disabled or blocked account, expired password, two-factor sign-in), Scry remembers it
+and returns that error at once, without asking DSM, for a minute; every further refusal doubles
+the wait, up to 30 minutes. A new password in the Credential Manager is tried at once, and a
+successful sign-in ends the wait. DSM's *Auto Block* (Control Panel → Security → Account) would
+otherwise block the computer's address after a few failed sign-ins, for the browser and the
+shares as well. **Check connection** in the settings tries once, whatever the wait. Network
+failures (no answer, HTTP 5xx) are no refusals and do not start a wait.
+
 The status has one check per volume (crashed is down; degraded, repairing or from 90 % use
 degraded) and one per drive (crashed or failing, also by S.M.A.R.T., is down; a warning is
-degraded).
+degraded). When the shares or the storage cannot be read once (any DSM error other than a
+missing right), that part keeps what it held last time (in the search marked *stale*) and is
+reported as a check of its own (`list/shares`, `list/storage`); the other part stays current.
 
 **Account.** Create a user for Scry (Control Panel → User & Group) without two-factor sign-in
 (Scry cannot answer a code), allow it File Station (Applications) and give it read access to the
