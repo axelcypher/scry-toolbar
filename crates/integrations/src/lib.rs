@@ -9,8 +9,12 @@
 //! |---|---|---|
 //! | `services` | [`services`] | `web` |
 //! | `proxmox` | [`proxmox`] | `px` |
+//! | `komodo` | [`komodo`] | `ko` |
+//! | `docker` | [`docker`] | `dk` |
 
 pub mod common;
+pub mod docker;
+pub mod komodo;
 pub mod proxmox;
 pub mod services;
 
@@ -68,6 +72,28 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
                 out.providers
                     .push(Arc::new(proxmox::ProxmoxProvider(p.clone())));
                 out.sources.push(p);
+            }
+            Err(e) => out.failed.push((id, e.message)),
+        }
+    }
+    for cfg in config.komodo.iter().filter(|c| c.enabled) {
+        let id = common::provider_id(&komodo::KIND, &cfg.name);
+        match komodo::Komodo::new(cfg.clone(), ctx.clone()) {
+            Ok(k) => {
+                out.providers
+                    .push(Arc::new(komodo::KomodoProvider(k.clone())));
+                out.sources.push(k);
+            }
+            Err(e) => out.failed.push((id, e.message)),
+        }
+    }
+    for cfg in config.docker.iter().filter(|c| c.enabled) {
+        let id = common::provider_id(&docker::KIND, &cfg.name);
+        match docker::Docker::new(cfg.clone(), ctx.clone()) {
+            Ok(d) => {
+                out.providers
+                    .push(Arc::new(docker::DockerProvider(d.clone())));
+                out.sources.push(d);
             }
             Err(e) => out.failed.push((id, e.message)),
         }
