@@ -246,6 +246,10 @@
           onchange={(e) => setText(e.currentTarget.value)}
         />
         {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
+        {#if info.emptyDisables && typeof info.default === 'string' && value !== info.default}
+          <!-- Empty switches it off, so the default needs its own way back. -->
+          <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.default', { value: info.default })}</button>
+        {/if}
       {/if}
     </div>
     {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}

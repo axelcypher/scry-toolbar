@@ -305,6 +305,8 @@ pub struct FilesProvider {
     exclude_lower: Vec<String>,
     preview_text: bool,
     everything: Option<PathBuf>,
+    /// The Everything instance (`files.instance`), passed on when Scry starts Everything.
+    instance: Option<String>,
     german: bool,
 }
 
@@ -343,6 +345,12 @@ impl FilesProvider {
             exclude_lower,
             preview_text: settings.preview_text,
             everything,
+            instance: settings
+                .instance
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned),
             german,
         }
     }
@@ -456,7 +464,14 @@ impl FilesProvider {
                     Risk::Safe,
                     ActionKind::Launch {
                         program: exe.clone(),
-                        args: vec!["-startup".to_owned()],
+                        args: match &self.instance {
+                            Some(name) => vec![
+                                "-startup".to_owned(),
+                                "-instance".to_owned(),
+                                name.clone(),
+                            ],
+                            None => vec!["-startup".to_owned()],
+                        },
                         cwd: None,
                         elevated: false,
                     },
@@ -635,6 +650,7 @@ mod tests {
     fn settings(exclude: &[&str], preview_text: bool) -> Files {
         Files {
             everything: None,
+            instance: None,
             exclude: exclude.iter().map(|&s| s.to_owned()).collect(),
             preview_text,
         }
@@ -811,8 +827,30 @@ mod tests {
         assert_eq!(
             items[0].actions[0].kind,
             ActionKind::Launch {
-                program: exe,
+                program: exe.clone(),
                 args: vec!["-startup".into()],
+                cwd: None,
+                elevated: false
+            }
+        );
+        // A named instance is started as that instance.
+        let files = Files {
+            instance: Some(" 1.5a ".into()),
+            ..files
+        };
+        let index = Arc::new(FakeIndex {
+            error: Some(FileIndexError::NotRunning),
+            ..FakeIndex::default()
+        });
+        let items = FilesProvider::new(index, &files, false)
+            .search(&scoped("report"))
+            .await
+            .unwrap();
+        assert_eq!(
+            items[0].actions[0].kind,
+            ActionKind::Launch {
+                program: exe,
+                args: vec!["-startup".into(), "-instance".into(), "1.5a".into()],
                 cwd: None,
                 elevated: false
             }

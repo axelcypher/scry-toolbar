@@ -267,43 +267,37 @@ fn vault(config: &mut Config, ctx: &mut LoadContext<'_>) {
 
 /// Web search engines and Obsidian vaults.
 fn local(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    const ENGINES: &str = "web.engines";
     let mut seen: Vec<String> = Vec::new();
-    let mut keep = Vec::with_capacity(config.web.engines.len());
-    for (i, e) in std::mem::take(&mut config.web.engines)
-        .into_iter()
-        .enumerate()
-    {
+    let loaded = config.web.engines.len();
+    let mut keep = Vec::with_capacity(loaded);
+    for e in std::mem::take(&mut config.web.engines) {
+        // The engine's place in the file: entries left out while loading come before it. A
+        // skipped engine is recorded as well, so the settings window keeps editing the right
+        // entry of the file (see `EntryPositions`).
+        let at = ctx.positions.file_index(ENGINES, keep.len());
         let path = |key: &'static str| {
             vec![
                 Seg::Key("web"),
                 Seg::Key("engines"),
-                Seg::Index(i),
+                Seg::Index(at),
                 Seg::Key(key),
             ]
         };
         let keyword = e.keyword.trim().to_lowercase();
-        if let Err(msg) = check_keyword(&keyword) {
-            ctx.push(
-                Severity::Error,
-                &path("keyword"),
-                format!("{msg}; the engine is skipped"),
-            );
-            continue;
-        }
-        if seen.contains(&keyword) {
-            ctx.push(
-                Severity::Error,
-                &path("keyword"),
+        let problem = match check_keyword(&keyword) {
+            Err(msg) => Some(("keyword", format!("{msg}; the engine is skipped"))),
+            Ok(()) if seen.contains(&keyword) => Some((
+                "keyword",
                 format!("another engine already uses \"{keyword}\"; this one is skipped"),
-            );
-            continue;
-        }
-        if let Err(msg) = crate::local::check_engine_url(&e.url) {
-            ctx.push(
-                Severity::Error,
-                &path("url"),
-                format!("{msg}; the engine is skipped"),
-            );
+            )),
+            Ok(()) => crate::local::check_engine_url(&e.url)
+                .err()
+                .map(|msg| ("url", format!("{msg}; the engine is skipped"))),
+        };
+        if let Some((key, message)) = problem {
+            ctx.push(Severity::Error, &path(key), message);
+            ctx.positions.skip(ENGINES, keep.len(), loaded);
             continue;
         }
         seen.push(keyword.clone());

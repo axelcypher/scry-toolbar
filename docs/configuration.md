@@ -175,6 +175,7 @@ File search through Everything.
 | Key | Default | Description |
 |---|---|---|
 | `everything` | found automatically | Path of `Everything.exe`, to start it when it is not running. |
+| `instance` | unset | Name of the Everything instance (its `-instance` option). Unset: the default instance, and Everything 1.5's `"1.5a"`. |
 | `exclude` | `[]` | Folders whose files are left out (prefix match, e.g. `"C:\\Windows"`). |
 | `preview_text` | `true` | Show the beginning of small text files in the preview. |
 

@@ -20,9 +20,46 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, TranslateMessage, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_COPYDATA, WNDCLASSEXW,
 };
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
-const EVERYTHING_CLASS: windows::core::PCWSTR = w!("EVERYTHING_TASKBAR_NOTIFICATION");
+/// Window class of Everything's IPC window; a named instance (`-instance <name>`) appends
+/// `_(<name>)`. Everything 1.5 runs as the instance "1.5a" unless told otherwise.
+const EVERYTHING_CLASS: &str = "EVERYTHING_TASKBAR_NOTIFICATION";
+const EVERYTHING_15_INSTANCE: &str = "1.5a";
+
+/// The instance configured in `files.instance` (`None`: the default instance).
+static INSTANCE: parking_lot::RwLock<Option<String>> = parking_lot::RwLock::new(None);
+
+/// Sets the Everything instance to talk to (`files.instance`); empty means the default one.
+pub fn set_instance(name: Option<&str>) {
+    *INSTANCE.write() = name
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned);
+}
+
+/// The window classes to look for, in order: the configured instance, the default one,
+/// Everything 1.5's.
+fn window_classes() -> Vec<String> {
+    let mut out = Vec::with_capacity(3);
+    if let Some(name) = INSTANCE.read().as_deref() {
+        out.push(format!("{EVERYTHING_CLASS}_({name})"));
+    }
+    out.push(EVERYTHING_CLASS.to_owned());
+    out.push(format!("{EVERYTHING_CLASS}_({EVERYTHING_15_INSTANCE})"));
+    out
+}
+
+/// Everything's IPC window, if one of the known instances runs.
+fn find_window() -> Option<HWND> {
+    window_classes().into_iter().find_map(|class| {
+        let class = HSTRING::from(class);
+        // SAFETY: plain window lookup by a NUL-terminated class name.
+        unsafe { FindWindowW(&class, None) }
+            .ok()
+            .filter(|h| !h.is_invalid())
+    })
+}
 const COPYDATA_QUERY2W: usize = 18;
 /// `dwData` of the replies (Everything echoes the value of the query): this tag in the upper
 /// half, a number per query in the lower half, so a late answer to an earlier query is never
@@ -155,8 +192,7 @@ pub fn parse_reply(buf: &[u8]) -> Result<Vec<Found>, EverythingError> {
 
 /// Whether Everything's IPC window exists.
 pub fn is_running() -> bool {
-    // SAFETY: plain window lookup by class name.
-    unsafe { FindWindowW(EVERYTHING_CLASS, None) }.is_ok_and(|h| !h.is_invalid())
+    find_window().is_some()
 }
 
 /// A query: search, maximum, time limit, when it was asked, where the answer goes.
@@ -195,7 +231,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let id = cds.dwData as u32;
         if id & REPLY_MASK == REPLY_TAG {
             let expected = EXPECTED.with(std::cell::Cell::get);
-            // `wParam` names the sending window; 0 means it did not say.
+            // `wParam` names the sending window; 0 means it did not say (accepted: whether every
+            // Everything version names itself is not known).
             let sender_ok = wparam.0 == 0 || wparam.0 as isize == expected.sender;
             if id == expected.id && sender_ok && !cds.lpData.is_null() {
                 // SAFETY: lpData points to cbData readable bytes for the duration of the message.
@@ -204,6 +241,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 .to_vec();
                 REPLY.with(|r| *r.borrow_mut() = Some(data));
+            } else {
+                tracing::debug!(
+                    id,
+                    expected = expected.id,
+                    sender_ok,
+                    "Everything: an answer that is not for the current query was dropped"
+                );
             }
             // A late answer to an earlier query (or a foreign one) is taken and dropped.
             return LRESULT(1);
@@ -231,7 +275,10 @@ impl Everything {
                         return;
                     }
                 };
-                let mut serial: u32 = 0;
+                // Reply ids are not guessable from the outside: a hash of a counter with a key
+                // chosen at random per process.
+                let key = std::collections::hash_map::RandomState::new();
+                let (mut counter, mut last) = (0u64, 0u32);
                 while let Ok((search, max, timeout, asked, reply)) = rx.recv() {
                     // A query its caller already gave up on (Everything was slow) is not run:
                     // queued, it would only make the following queries late as well.
@@ -239,8 +286,15 @@ impl Everything {
                         let _ = reply.send(Err(EverythingError::Timeout));
                         continue;
                     }
-                    serial = serial % 0xFFFF + 1;
-                    let _ = reply.send(run_query(hwnd, REPLY_TAG | serial, &search, max, timeout));
+                    counter += 1;
+                    #[allow(clippy::cast_possible_truncation)]
+                    let mut low =
+                        (std::hash::BuildHasher::hash_one(&key, counter) as u32 & 0xFFFF).max(1);
+                    if low == last {
+                        low = low % 0xFFFF + 1;
+                    }
+                    last = low;
+                    let _ = reply.send(run_query(hwnd, REPLY_TAG | low, &search, max, timeout));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -306,12 +360,7 @@ fn run_query(
     max: u32,
     timeout: Duration,
 ) -> Result<Vec<Found>, EverythingError> {
-    // SAFETY: lookup only.
-    let target =
-        unsafe { FindWindowW(EVERYTHING_CLASS, None) }.map_err(|_| EverythingError::NotRunning)?;
-    if target.is_invalid() {
-        return Err(EverythingError::NotRunning);
-    }
+    let target = find_window().ok_or(EverythingError::NotRunning)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let reply_hwnd = reply.0 as usize as u32;
     let buf = query_buffer(reply_hwnd, id, search, max);

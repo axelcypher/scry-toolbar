@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -45,8 +44,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const QUEUE: usize = 64;
 /// A thread that works on one icon longer than this is considered stuck and replaced.
 const STUCK_AFTER: Duration = Duration::from_secs(10);
-/// Threads replaced at most (each stuck one stays until its call returns).
+/// Threads replaced at most within [`RESTART_WINDOW`] (each stuck one stays until its call
+/// returns).
 const MAX_RESTARTS: usize = 4;
+const RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// How long a failed icon is not asked for again.
 const FAILURE_TTL: Duration = Duration::from_secs(60);
 /// How often the icon thread looks at its message queue while it waits for requests.
@@ -79,7 +80,8 @@ struct Worker {
 #[derive(Debug)]
 pub struct IconService {
     worker: Mutex<Worker>,
-    restarts: AtomicUsize,
+    /// When threads were replaced lately.
+    restarts: Mutex<Vec<Instant>>,
     cache: Mutex<HashMap<(String, u32), Png>>,
     failures: Mutex<HashMap<(String, u32), Instant>>,
 }
@@ -153,7 +155,7 @@ impl IconService {
     pub fn start() -> Result<Self, String> {
         Ok(Self {
             worker: Mutex::new(spawn_worker()?),
-            restarts: AtomicUsize::new(0),
+            restarts: Mutex::new(Vec::new()),
             cache: Mutex::new(HashMap::new()),
             failures: Mutex::new(HashMap::new()),
         })
@@ -227,8 +229,13 @@ impl IconService {
     }
 
     fn restart(&self, worker: &mut Worker) -> Result<(), String> {
-        if self.restarts.fetch_add(1, Ordering::SeqCst) >= MAX_RESTARTS {
-            return Err("the icon thread does not answer".to_owned());
+        {
+            let mut restarts = self.restarts.lock();
+            restarts.retain(|at| at.elapsed() < RESTART_WINDOW);
+            if restarts.len() >= MAX_RESTARTS {
+                return Err("the icon thread does not answer".to_owned());
+            }
+            restarts.push(Instant::now());
         }
         tracing::warn!("the icon thread is stuck; a new one takes over");
         // The old thread ends when its call returns and it finds its queue closed.
@@ -447,7 +454,7 @@ mod tests {
             Some(Instant::now().checked_sub(STUCK_AFTER * 2).unwrap());
         let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
         service.png(&format!(r"{windir}\explorer.exe"), 32).unwrap();
-        assert_eq!(service.restarts.load(Ordering::SeqCst), 1);
+        assert_eq!(service.restarts.lock().len(), 1);
     }
 
     #[test]

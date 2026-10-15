@@ -84,6 +84,10 @@ pub struct Files {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-path" = "program"))]
     pub everything: Option<PathBuf>,
+    /// Name of the Everything instance (its `-instance` option); unset: the default instance, and
+    /// Everything 1.5's "1.5a".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     /// Folders whose files are left out (prefix match, e.g. "C:\\Windows").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-path" = "folder"))]
@@ -96,6 +100,7 @@ impl Default for Files {
     fn default() -> Self {
         Self {
             everything: None,
+            instance: None,
             exclude: Vec::new(),
             preview_text: true,
         }

@@ -123,13 +123,21 @@
     }
   }
 
-  // The page shows the state of the moment: asked when it opens, then every few seconds (vaults
-  // and applications are read in the background).
+  // The page shows the state of the moment: asked when it opens, then a few seconds after each
+  // answer (vaults and applications are read in the background); calls never overlap.
   $effect(() => {
     if (section !== 'local') return;
-    void refreshLocalStatus();
-    const timer = setInterval(() => void refreshLocalStatus(), 3000);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = async (): Promise<void> => {
+      await refreshLocalStatus();
+      if (!stopped) timer = setTimeout(() => void next(), 3000);
+    };
+    void next();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   });
 
   function sectionFromHash(): Section | null {
@@ -156,8 +164,6 @@
     switch (result.code) {
       case 'io':
         return tx('save.failed.io', { message: result.message });
-      case 'unchanged':
-        return tx('save.unchanged');
       case 'skipped-entries':
         return tx('save.failed.skipped');
       case 'parse':

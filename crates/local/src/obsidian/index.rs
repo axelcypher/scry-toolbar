@@ -12,20 +12,21 @@ const MAX_BODY_CHARS: usize = 32 * 1024;
 /// Notes per vault (protects memory against a misconfigured folder like a whole drive).
 const MAX_NOTES: usize = 50_000;
 
-/// One note. Built with [`Note::new`], which also prepares the lower-case search text.
+/// One note. Built with [`Note::new`], which also prepares the lower-case search text; the
+/// fields can only be read from outside, so they never drift from that text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
     /// Path inside the vault with forward slashes, including `.md`.
-    pub rel: String,
+    pub(crate) rel: String,
     /// Title: frontmatter `title`, else the file name.
-    pub title: String,
-    pub aliases: Vec<String>,
+    pub(crate) title: String,
+    pub(crate) aliases: Vec<String>,
     /// Frontmatter and inline `#tags`, without `#`.
-    pub tags: Vec<String>,
-    pub headings: Vec<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) headings: Vec<String>,
     /// The body (without frontmatter), shortened; empty when full text is off.
-    pub body: String,
-    pub modified: SystemTime,
+    pub(crate) body: String,
+    pub(crate) modified: SystemTime,
     /// Lower-case search text, prepared once instead of on every keystroke.
     lower: Lower,
 }
@@ -69,6 +70,34 @@ impl Note {
             modified,
             lower,
         }
+    }
+
+    pub fn rel(&self) -> &str {
+        &self.rel
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn aliases(&self) -> &[String] {
+        &self.aliases
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    pub fn headings(&self) -> &[String] {
+        &self.headings
+    }
+
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+
+    pub fn modified(&self) -> SystemTime {
+        self.modified
     }
 
     /// The folder part of `rel` ("" for the vault root).

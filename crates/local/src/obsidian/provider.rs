@@ -136,6 +136,10 @@ impl ObsidianProvider {
 
 /// The indexer thread: finds the vaults, reads them, follows their changes and tries unreachable
 /// ones again. It ends when the provider is dropped.
+///
+/// Whether a vault folder can be reached is asked on a short-lived thread per vault, which reports
+/// back through the same channel as the file watchers: a share that is offline (about 20 seconds
+/// until Windows gives up) holds up neither the other vaults nor the following of changes.
 struct Indexer {
     state: Weak<RwLock<State>>,
     configured: Vec<(String, PathBuf)>,
@@ -144,107 +148,145 @@ struct Indexer {
     full_text: bool,
 }
 
-/// A vault root and paths that changed in it.
-type Changed = (PathBuf, Vec<PathBuf>);
+/// What the indexer thread waits for.
+#[derive(Debug)]
+enum Event {
+    /// Paths that changed in the vault with this root.
+    Changed(PathBuf, Vec<PathBuf>),
+    /// The answer whether a vault folder can be reached.
+    Checked {
+        name: String,
+        path: PathBuf,
+        reachable: bool,
+    },
+}
+
+/// Changes are applied at the latest this long after the first one, even if files keep changing.
+const MAX_SETTLE: Duration = Duration::from_secs(10);
+
+/// What the indexer thread keeps between events.
+#[derive(Default)]
+struct Run {
+    /// Vaults that are indexed and watched.
+    active: Vec<(String, PathBuf)>,
+    /// Vaults that could not be reached; tried again every minute.
+    missing: Vec<(String, PathBuf)>,
+    /// Folders whose check is running.
+    checking: Vec<PathBuf>,
+    /// The first round of checks is still running.
+    first_round: bool,
+    /// The watchers live as long as the thread.
+    watchers: Vec<RecommendedWatcher>,
+    /// Changes not read yet, per vault root, and when the first and last of them came.
+    dirty: Vec<(PathBuf, Vec<PathBuf>)>,
+    dirty_since: Option<(Instant, Instant)>,
+}
 
 impl Indexer {
     fn run(self) {
         let started = Instant::now();
-        let mut waiting = self.configured.clone();
+        let mut wanted = self.configured.clone();
         if let Some(appdata) = &self.appdata {
             for detected in detect_vaults(appdata) {
-                if !waiting.iter().any(|(_, p)| *p == detected.1) {
-                    waiting.push(detected);
+                if !wanted.iter().any(|(_, p)| *p == detected.1) {
+                    wanted.push(detected);
                 }
             }
         }
-        let (tx, rx) = mpsc::channel::<Changed>();
-        let mut active: Vec<(String, PathBuf)> = Vec::new();
-        // The watchers live as long as this thread.
-        let mut watchers: Vec<RecommendedWatcher> = Vec::new();
-        self.connect(&mut waiting, &mut active, &mut watchers, &tx);
-        let Some(state) = self.state.upgrade() else {
-            return;
+        let (tx, rx) = mpsc::channel::<Event>();
+        let mut run = Run {
+            first_round: true,
+            ..Run::default()
         };
-        let notes: usize = state.read().vaults.iter().map(|v| v.notes.len()).sum();
-        drop(state);
-        tracing::info!(
-            vaults = active.len(),
-            notes,
-            unreachable = waiting.len(),
-            ms = started.elapsed().as_millis() as u64,
-            "Obsidian indexed"
-        );
+        for (name, path) in wanted {
+            check(name, path, &tx, &mut run.checking);
+        }
+        self.publish(&mut run);
         let mut next_retry = Instant::now() + RETRY;
         loop {
             match rx.recv_timeout(TICK) {
-                Ok(first) => self.follow(first, &rx, &active),
+                Ok(Event::Changed(root, paths)) => {
+                    match run.dirty.iter_mut().find(|(r, _)| *r == root) {
+                        Some((_, all)) => all.extend(paths),
+                        None => run.dirty.push((root, paths)),
+                    }
+                    let now = Instant::now();
+                    let first = run.dirty_since.map_or(now, |(first, _)| first);
+                    run.dirty_since = Some((first, now));
+                }
+                Ok(Event::Checked {
+                    name,
+                    path,
+                    reachable,
+                }) => {
+                    run.checking.retain(|p| *p != path);
+                    run.missing.retain(|(_, p)| *p != path);
+                    if reachable {
+                        if let Some(w) = watch(&path, tx.clone()) {
+                            run.watchers.push(w);
+                        }
+                        let index = index_vault(&name, &path, &self.exclude, self.full_text);
+                        match self.state.upgrade() {
+                            Some(state) => state.write().vaults.push(index),
+                            None => return,
+                        }
+                        run.active.push((name, path));
+                    } else {
+                        run.missing.push((name, path));
+                    }
+                    if run.first_round && run.checking.is_empty() {
+                        run.first_round = false;
+                        tracing::info!(
+                            vaults = run.active.len(),
+                            unreachable = run.missing.len(),
+                            ms = started.elapsed().as_millis() as u64,
+                            "Obsidian indexed"
+                        );
+                    }
+                    self.publish(&mut run);
+                }
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+            }
+            if run.dirty_since.is_some_and(|(first, last)| {
+                last.elapsed() >= SETTLE || first.elapsed() >= MAX_SETTLE
+            }) {
+                run.dirty_since = None;
+                if !self.follow(std::mem::take(&mut run.dirty), &run.active) {
+                    return;
+                }
             }
             if self.state.strong_count() == 0 {
                 return;
             }
-            if !waiting.is_empty() && Instant::now() >= next_retry {
-                self.connect(&mut waiting, &mut active, &mut watchers, &tx);
+            if !run.missing.is_empty() && run.checking.is_empty() && Instant::now() >= next_retry {
+                tracing::debug!(
+                    vaults = run.missing.len(),
+                    "trying unreachable vaults again"
+                );
+                for (name, path) in run.missing.clone() {
+                    check(name, path, &tx, &mut run.checking);
+                }
                 next_retry = Instant::now() + RETRY;
             }
         }
     }
 
-    /// Indexes and watches the vaults of `waiting` that can be reached; the others stay waiting.
-    fn connect(
-        &self,
-        waiting: &mut Vec<(String, PathBuf)>,
-        active: &mut Vec<(String, PathBuf)>,
-        watchers: &mut Vec<RecommendedWatcher>,
-        tx: &Sender<Changed>,
-    ) {
-        // Each folder is checked on its own thread, so one offline share does not hold up the
-        // others.
-        let reachable: Vec<bool> = std::thread::scope(|scope| {
-            let checks: Vec<_> = waiting
-                .iter()
-                .map(|(_, path)| scope.spawn(move || path.is_dir()))
-                .collect();
-            checks
-                .into_iter()
-                .map(|c| c.join().unwrap_or(false))
-                .collect()
-        });
-        let mut still = Vec::new();
-        for ((name, path), ok) in waiting.drain(..).zip(reachable) {
-            if !ok {
-                still.push((name, path));
-                continue;
-            }
-            if let Some(w) = watch(&path, tx.clone()) {
-                watchers.push(w);
-            }
-            let index = index_vault(&name, &path, &self.exclude, self.full_text);
-            match self.state.upgrade() {
-                Some(state) => state.write().vaults.push(index),
-                None => return,
-            }
-            active.push((name, path));
-        }
-        *waiting = still;
+    /// Shows the unreachable vaults and whether the first round is still running.
+    fn publish(&self, run: &mut Run) {
         if let Some(state) = self.state.upgrade() {
             let mut s = state.write();
-            s.missing = waiting.iter().map(|(_, p)| p.clone()).collect();
-            s.loading = false;
+            s.missing = run.missing.iter().map(|(_, p)| p.clone()).collect();
+            s.loading = run.first_round && !run.checking.is_empty();
+            if s.loading {
+                return;
+            }
+            run.first_round = false;
         }
     }
 
-    /// Once the files stop changing, reads the changed notes again (the whole vault only when
-    /// folders appeared or very many files changed).
-    fn follow(&self, first: Changed, rx: &mpsc::Receiver<Changed>, active: &[(String, PathBuf)]) {
-        let mut dirty: Vec<Changed> = vec![first];
-        while let Ok((root, paths)) = rx.recv_timeout(SETTLE) {
-            match dirty.iter_mut().find(|(r, _)| *r == root) {
-                Some((_, all)) => all.extend(paths),
-                None => dirty.push((root, paths)),
-            }
-        }
+    /// Reads the changed notes again (the whole vault only when folders appeared or very many
+    /// files changed). `false` when the provider is gone.
+    fn follow(&self, dirty: Vec<(PathBuf, Vec<PathBuf>)>, active: &[(String, PathBuf)]) -> bool {
         for (root, paths) in dirty {
             let Some((name, path)) = active.iter().find(|(_, p)| *p == root) else {
                 continue;
@@ -255,7 +297,7 @@ impl Indexer {
                 .flatten()
                 .ok_or_else(|| index_vault(name, path, &self.exclude, self.full_text));
             let Some(state) = self.state.upgrade() else {
-                return;
+                return false;
             };
             let mut s = state.write();
             let Some(slot) = s.vaults.iter_mut().find(|v| v.path == root) else {
@@ -266,11 +308,37 @@ impl Indexer {
                 Err(fresh) => *slot = fresh,
             }
         }
+        true
+    }
+}
+
+/// Asks on a thread of its own whether `path` can be reached; the answer comes as
+/// [`Event::Checked`].
+fn check(name: String, path: PathBuf, tx: &Sender<Event>, checking: &mut Vec<PathBuf>) {
+    checking.push(path.clone());
+    let reply = tx.clone();
+    let (n, p) = (name.clone(), path.clone());
+    let spawned = std::thread::Builder::new()
+        .name("scry-obsidian-check".to_owned())
+        .spawn(move || {
+            let reachable = p.is_dir();
+            let _ = reply.send(Event::Checked {
+                name: n,
+                path: p,
+                reachable,
+            });
+        });
+    if spawned.is_err() {
+        let _ = tx.send(Event::Checked {
+            name,
+            path,
+            reachable: false,
+        });
     }
 }
 
 /// Watches a vault; events are sent with the vault's root.
-fn watch(root: &Path, tx: Sender<Changed>) -> Option<RecommendedWatcher> {
+fn watch(root: &Path, tx: Sender<Event>) -> Option<RecommendedWatcher> {
     let vault = root.to_path_buf();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         // Folder events count as well (a deleted or renamed folder takes its notes along);
@@ -289,7 +357,7 @@ fn watch(root: &Path, tx: Sender<Changed>) -> Option<RecommendedWatcher> {
                 })
                 .collect();
             if !paths.is_empty() {
-                let _ = tx.send((vault.clone(), paths));
+                let _ = tx.send(Event::Changed(vault.clone(), paths));
             }
         }
     })

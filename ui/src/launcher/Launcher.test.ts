@@ -263,9 +263,12 @@ describe('Launcher held keys', () => {
     await fireEvent.keyDown(window, { key: 'Delete', shiftKey: true, repeat: true });
     await fireEvent.keyDown(window, { key: 'Delete', shiftKey: true, repeat: true });
     await waitFor(() => expect(cmds('forget').length).toBe(1));
-    // Tab held: the panel opens once instead of flickering open and shut.
+    // Tab held: the panel opens once instead of flickering open and shut (the repetitions arrive
+    // in the panel's filter).
     await fireEvent.keyDown(window, { key: 'Tab' });
     expect(await screen.findByRole('dialog', { name: 'Actions' })).toBeTruthy();
+    await fireEvent.keyDown(screen.getByPlaceholderText('Find action…'), { key: 'Tab', repeat: true });
+    expect(screen.queryByRole('dialog', { name: 'Actions' })).not.toBeNull();
     await fireEvent.keyDown(screen.getByPlaceholderText('Find action…'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await fireEvent.keyDown(window, { key: '2', altKey: true });

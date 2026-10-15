@@ -13,8 +13,10 @@
 //!
 //! Functions of one argument also work without parentheses: `sqrt 2`, `sin pi`.
 //!
-//! Numbers: in English `1.5` and `1,000`; in German `1,5` and `1.000`, and `1.5` as well (a dot
-//! followed by exactly three digits groups thousands, any other dot is a decimal point).
+//! Numbers: in English `1.5` and `1,000`; in German `1,5` and `1.000`, and `1.5` as well. A
+//! separator groups thousands when exactly three digits follow and the digits before it are one
+//! to three without a leading zero (`1.000`, not `0.125`) or a group themselves; any other German
+//! dot is a decimal point.
 
 use super::Locale;
 
@@ -93,16 +95,17 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
             Locale::En => ('.', ','),
             Locale::De => (',', '.'),
         };
-        // German input often uses the dot as well ("1.5"), as long as it does not group thousands.
-        let is_decimal = |d: char, at: usize| {
-            d == decimal || (locale == Locale::De && d == '.' && !groups_thousands(&chars, at))
-        };
+        // German input often uses the dot as well ("1.5"); a dot that groups thousands is taken
+        // as that first.
+        let is_decimal = |d: char| d == decimal || (locale == Locale::De && d == '.');
         if c.is_ascii_digit()
-            || (is_decimal(c, i) && chars.get(i + 1).is_some_and(char::is_ascii_digit))
+            || (is_decimal(c) && chars.get(i + 1).is_some_and(char::is_ascii_digit))
         {
             let mut s = String::new();
             let mut j = i;
             let mut seen_decimal = false;
+            // A thousands separator was seen: later groups need no check of what is before them.
+            let mut grouped = false;
             while j < chars.len() {
                 let d = chars[j];
                 if d.is_ascii_digit() {
@@ -111,12 +114,13 @@ fn tokenize(input: &str, locale: Locale) -> Result<Vec<Tok>, CalcError> {
                     // digit separator
                 } else if d == thousands
                     && !seen_decimal
-                    && !s.is_empty()
                     && (locale == Locale::De || depth == 0)
                     && groups_thousands(&chars, j)
+                    && (grouped || ((1..=3).contains(&s.len()) && !s.starts_with('0')))
                 {
                     // thousands separator
-                } else if is_decimal(d, j)
+                    grouped = true;
+                } else if is_decimal(d)
                     && !seen_decimal
                     && chars.get(j + 1).is_some_and(char::is_ascii_digit)
                 {
@@ -514,6 +518,14 @@ mod tests {
         assert_eq!(num("1.2345", Locale::De), 1.2345);
         assert_eq!(num("1,000", Locale::En), 1000.0);
         assert_eq!(num("12,345.5", Locale::En), 12345.5);
+        // No thousands after a leading zero or more than three digits.
+        assert_eq!(num("0.125", Locale::De), 0.125);
+        assert_eq!(num("1234.567", Locale::De), 1234.567);
+        assert_eq!(evaluate("0.125 * 8", Locale::De), Ok(1.0));
+        assert!(
+            evaluate("0,125 * 8", Locale::En).is_err(),
+            "not 125 in English"
+        );
         // Arguments stay apart inside parentheses.
         assert_eq!(evaluate("max(1,000)", Locale::En), Ok(1.0));
         // Dates and addresses are no numbers.

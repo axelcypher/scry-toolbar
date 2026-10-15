@@ -21,6 +21,26 @@
 - `scry-config`: `[web]`, `[files]`, `[apps]`, `[obsidian]` with validation; emptied lists stay
   empty instead of falling back to defaults.
 
+### Phase 3 – review round 2 (8.7) and phase 2 follow-up (8.9) fixed
+
+- Settings: after a web search engine or a vault the loader skipped, edits land on the shown
+  entry in the file (positions are translated for every list of tables, not only integrations);
+  replacing such a list as a whole is refused while it hides an entry.
+- Obsidian: every vault folder is checked on its own thread and indexed as soon as it answers;
+  retries of unreachable vaults no longer hold up following changes.
+- Calculator: `0.125` is a decimal in German as well (no thousands after a leading zero).
+- Tolerant loading can repair any number of mistakes; it never falls back silently.
+- Applications: only shortcuts, programs and folders in watched folders trigger a new reading,
+  at the latest 10 s after the first change.
+- Everything: reply ids are not guessable; `files.instance` names an Everything instance, and
+  Everything 1.5's "1.5a" is found as well; dropped answers are logged; `SECURITY.md` says what
+  is checked.
+- The local sources status and the folder dialog run off the async workers, status requests do
+  not overlap; the icon thread can be replaced again after ten minutes; `Note` fields are read
+  through getters.
+- The fallback web search has a "Default" button next to it, and its help names the default;
+  inline lists check the form of their entries both ways.
+
 ### Phase 3 – review round 1 (7.5) fixed
 
 - Icon requests with multi-byte characters no longer end the process; mapped network drives

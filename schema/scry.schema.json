@@ -198,6 +198,13 @@
           "type": "array",
           "x-path": "folder"
         },
+        "instance": {
+          "description": "Name of the Everything instance (its `-instance` option); unset: the default instance, and\nEverything 1.5's \"1.5a\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "preview_text": {
           "default": true,
           "description": "Show the beginning of small text files in the preview.",

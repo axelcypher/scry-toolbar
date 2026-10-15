@@ -22,6 +22,7 @@ const texts = {
   'invalid': ['Nicht gespeichert: die Änderung macht die Konfiguration ungültig', 'Not saved: the change makes the configuration invalid'],
   'optional.unset': ['nicht gesetzt', 'not set'],
   'empty.off': ['leer: aus', 'empty: off'],
+  'field.default': ['Voreinstellung „{value}“', 'Default "{value}"'],
   'list.add': ['Hinzufügen', 'Add'],
   'list.add.entry': ['{what}: Eintrag hinzufügen', '{what}: add entry'],
   'local.web': ['Websuche', 'Web search'],

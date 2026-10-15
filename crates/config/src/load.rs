@@ -179,15 +179,17 @@ pub struct Loaded {
     pub diagnostics: Vec<Diagnostic>,
     /// The file could not be parsed at all; `config` holds the defaults.
     pub fatal: bool,
-    /// Where the loaded integration entries are in the file.
+    /// Where the loaded entries of lists of tables are in the file.
     pub positions: EntryPositions,
 }
 
-/// Where the loaded integration entries are in the file. The loader skips broken entries, so
-/// after a skipped one an entry's index in the configuration differs from its index in the file.
+/// Where the loaded entries of lists of tables (integrations, web search engines, Obsidian
+/// vaults) are in the file. The loader skips broken entries, so after a skipped one an entry's
+/// index in the configuration differs from its index in the file. Lists are named by their dotted
+/// path (`integrations.services`, `web.engines`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntryPositions {
-    kinds: BTreeMap<String, Positions>,
+    lists: BTreeMap<String, Positions>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -199,10 +201,10 @@ struct Positions {
 }
 
 impl EntryPositions {
-    /// The file index of entry `index` of the loaded list of `kind`. Indices past the loaded
-    /// entries count on after the last entry of the file (new entries are appended there).
-    pub fn file_index(&self, kind: &str, index: usize) -> usize {
-        match self.kinds.get(kind) {
+    /// The file index of entry `index` of the loaded `list`. Indices past the loaded entries count
+    /// on after the last entry of the file (new entries are appended there).
+    pub fn file_index(&self, list: &str, index: usize) -> usize {
+        match self.lists.get(list) {
             None => index,
             Some(p) => match p.loaded.get(index) {
                 Some(i) => *i,
@@ -211,16 +213,49 @@ impl EntryPositions {
         }
     }
 
-    /// Whether the file has entries of `kind` that the loader skipped.
-    pub fn has_skipped(&self, kind: &str) -> bool {
-        self.kinds
-            .get(kind)
+    /// Whether the file has entries of `list` that the loader skipped.
+    pub fn has_skipped(&self, list: &str) -> bool {
+        self.lists
+            .get(list)
             .is_some_and(|p| p.loaded.len() < p.in_file)
     }
 
-    /// Whether the file has skipped entries of any kind.
-    pub fn any_skipped(&self) -> bool {
-        self.kinds.values().any(|p| p.loaded.len() < p.in_file)
+    /// Whether a list at or below `keys` (`[]`: anywhere) has skipped entries: replacing that
+    /// value as a whole would drop them.
+    pub fn skipped_below(&self, keys: &[&str]) -> bool {
+        let at = keys.join(".");
+        self.lists.iter().any(|(list, p)| {
+            p.loaded.len() < p.in_file
+                && (keys.is_empty()
+                    || *list == at
+                    || list
+                        .strip_prefix(at.as_str())
+                        .is_some_and(|rest| rest.starts_with('.')))
+        })
+    }
+
+    /// Records that the loaded entry `index` of `list` (with `len` entries so far) was left out
+    /// after all.
+    pub(crate) fn skip(&mut self, list: &str, index: usize, len: usize) {
+        let p = self
+            .lists
+            .entry(list.to_owned())
+            .or_insert_with(|| Positions {
+                loaded: (0..len).collect(),
+                in_file: len,
+            });
+        if index < p.loaded.len() {
+            p.loaded.remove(index);
+        }
+    }
+}
+
+/// Counts the keys and list elements of a value (the most mistakes a repair loop can remove).
+fn nodes(value: &toml::Value) -> usize {
+    match value {
+        toml::Value::Table(t) => t.values().map(|v| 1 + nodes(v)).sum(),
+        toml::Value::Array(a) => a.iter().map(|v| 1 + nodes(v)).sum(),
+        _ => 0,
     }
 }
 
@@ -387,6 +422,15 @@ fn unknown_field(message: &str) -> Option<String> {
     rest.split_once('`').map(|(k, _)| k.to_owned())
 }
 
+/// The value at `path` inside a TOML value.
+fn lookup<'a>(value: &'a toml::Value, path: &[Part]) -> Option<&'a toml::Value> {
+    path.iter().try_fold(value, |node, p| match (p, node) {
+        (Part::Key(k), toml::Value::Table(t)) => t.get(k),
+        (Part::Index(i), toml::Value::Array(a)) => a.get(*i),
+        _ => None,
+    })
+}
+
 /// Removes the key or list entry at `path` from a TOML value. Returns whether something was
 /// removed.
 fn remove_part(value: &mut toml::Value, path: &[Part]) -> bool {
@@ -460,7 +504,7 @@ pub struct LoadContext<'a> {
     text: &'a str,
     doc: Option<&'a Document<String>>,
     pub(crate) diagnostics: Vec<Diagnostic>,
-    positions: EntryPositions,
+    pub(crate) positions: EntryPositions,
 }
 
 impl<'a> LoadContext<'a> {
@@ -535,13 +579,18 @@ impl<'a> LoadContext<'a> {
         path: &[&str],
         value: &toml::Value,
     ) -> T {
-        /// Mistakes repaired per section at most.
-        const MAX_REPAIRS: usize = 64;
         let base: Vec<Seg<'_>> = path.iter().map(|s| Seg::Key(s)).collect();
+        // Every repair removes a key or an entry, so there are never more repairs than those.
+        let budget = nodes(value) + 1;
         let mut value = value.clone();
-        for _ in 0..MAX_REPAIRS {
+        // File positions of the entries of lists of tables, as entries are left out.
+        let mut positions = EntryPositions::default();
+        for _ in 0..budget {
             let err = match serde_path_to_error::deserialize::<_, T>(value.clone()) {
-                Ok(v) => return v,
+                Ok(v) => {
+                    self.positions.lists.extend(positions.lists);
+                    return v;
+                }
                 Err(err) => err,
             };
             let mut at: Vec<Part> = err
@@ -563,12 +612,37 @@ impl<'a> LoadContext<'a> {
                 at.push(Part::Key(k.clone()));
             }
             // Leave out the list entry with the mistake, or else the key itself.
-            let cut = match at.iter().position(|p| matches!(p, Part::Index(_))) {
+            let first_index = at.iter().position(|p| matches!(p, Part::Index(_)));
+            let cut = match first_index {
                 Some(i) => at[..=i].to_vec(),
                 None => at.clone(),
             };
+            // The list the entry is in (`web.engines`), if it is a list of tables; the message
+            // names the entry's place in the file, not in what is left of the list.
+            let list = first_index.and_then(|i| {
+                let keys: Vec<&str> = at[..i]
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Key(k) => Some(k.as_str()),
+                        Part::Index(_) => None,
+                    })
+                    .collect();
+                let Some(Part::Index(j)) = at.get(i) else {
+                    return None;
+                };
+                let entries = lookup(&value, &at[..i]).and_then(toml::Value::as_array)?;
+                entries.get(*j)?.is_table().then(|| {
+                    let mut dotted: Vec<&str> = path.to_vec();
+                    dotted.extend(keys);
+                    (dotted.join("."), *j, entries.len())
+                })
+            });
+            let mut reported = at.clone();
+            if let (Some(i), Some((name, j, _))) = (first_index, &list) {
+                reported[i] = Part::Index(positions.file_index(name, *j));
+            }
             let mut segs = base.clone();
-            segs.extend(at.iter().map(|p| match p {
+            segs.extend(reported.iter().map(|p| match p {
                 Part::Key(k) => Seg::Key(k.as_str()),
                 Part::Index(i) => Seg::Index(*i),
             }));
@@ -582,8 +656,21 @@ impl<'a> LoadContext<'a> {
                 self.effect_on_last(Effect::SectionDefaults);
                 return T::default();
             }
+            if let Some((name, j, len)) = list {
+                positions.skip(&name, j, len);
+            }
             self.effect_on_last(Effect::Ignored);
         }
+        // Not reached (each round removes a part); said anyway rather than silently.
+        self.push(
+            Severity::Error,
+            &base,
+            Text::coded(
+                "section-too-broken",
+                "too many mistakes; the section uses its defaults",
+            ),
+        );
+        self.effect_on_last(Effect::SectionDefaults);
         T::default()
     }
 
@@ -642,15 +729,13 @@ impl<'a> LoadContext<'a> {
                 }
             }
         }
-        if let Some(kind) = path.last() {
-            self.positions.kinds.insert(
-                (*kind).to_owned(),
-                Positions {
-                    loaded,
-                    in_file: items.len(),
-                },
-            );
-        }
+        self.positions.lists.insert(
+            path.join("."),
+            Positions {
+                loaded,
+                in_file: items.len(),
+            },
+        );
         out
     }
 

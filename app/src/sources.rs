@@ -194,6 +194,7 @@ pub fn local_providers(
         AppsProvider::start(Arc::new(scry_local::WinApps), &config.apps, german)
     });
     out.push(apps);
+    scry_win::everything::set_instance(config.files.instance.as_deref());
     let everything = cache
         .everything
         .get_or_insert_with(|| Arc::new(EverythingIndex::new()))

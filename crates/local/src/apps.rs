@@ -26,6 +26,28 @@ pub const REFRESH_AFTER: Duration = Duration::from_secs(10 * 60);
 const SETTLE: Duration = Duration::from_secs(2);
 /// How often the folder watcher looks whether its provider is still in use.
 const TICK: Duration = Duration::from_secs(2);
+/// The list is read at the latest this long after the first change, even if files keep changing.
+const MAX_SETTLE: Duration = Duration::from_secs(10);
+/// Files whose changes can change the list (shortcuts and programs).
+const LAUNCHABLE: &[&str] = &["lnk", "url", "exe", "appref-ms"];
+
+/// Whether a file system event can change the application list: a shortcut or program, or a
+/// folder that appeared, vanished or was renamed. Log or settings files of portable programs in
+/// an extra folder do not count.
+fn relevant(event: &notify::Event) -> bool {
+    use notify::EventKind;
+    let launchable = |p: &PathBuf| LAUNCHABLE.contains(&extension(p).as_str());
+    let structural = matches!(
+        event.kind,
+        EventKind::Create(_)
+            | EventKind::Remove(_)
+            | EventKind::Modify(notify::event::ModifyKind::Name(_))
+    );
+    event
+        .paths
+        .iter()
+        .any(|p| launchable(p) || (structural && p.extension().is_none()))
+}
 
 /// Words that make a name the uninstaller of another program when the name starts or ends with
 /// them ("Uninstall Foo", "Foo deinstallieren"); uninstaller tools ("Revo Uninstaller") stay.
@@ -215,6 +237,7 @@ fn watch_folders(shared: Weak<Shared>, folders: Vec<PathBuf>) {
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(e) = res
                 && !matches!(e.kind, notify::EventKind::Access(_))
+                && relevant(&e)
             {
                 let _ = tx.send(());
             }
@@ -234,7 +257,8 @@ fn watch_folders(shared: Weak<Shared>, folders: Vec<PathBuf>) {
     loop {
         match rx.recv_timeout(TICK) {
             Ok(()) => {
-                while rx.recv_timeout(SETTLE).is_ok() {}
+                let first = Instant::now();
+                while first.elapsed() < MAX_SETTLE && rx.recv_timeout(SETTLE).is_ok() {}
                 match shared.upgrade() {
                     Some(s) => s.refresh_in_background(),
                     None => return,
@@ -613,6 +637,20 @@ mod tests {
         ] {
             assert!(!excluded(&shown, &[]), "{}", shown.name);
         }
+    }
+
+    #[test]
+    fn only_shortcuts_programs_and_folders_count() {
+        use notify::event::{CreateKind, DataChange, ModifyKind};
+        let event = |kind, path: &str| notify::Event::new(kind).add_path(PathBuf::from(path));
+        let data = notify::EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        let create = notify::EventKind::Create(CreateKind::Any);
+        assert!(relevant(&event(create, r"C:\SM\New.lnk")));
+        assert!(relevant(&event(data, r"D:\Tools\tool.exe")));
+        assert!(relevant(&event(create, r"C:\SM\New folder")));
+        assert!(!relevant(&event(data, r"D:\Tools\tool.log")));
+        assert!(!relevant(&event(create, r"D:\Tools\settings.ini")));
+        assert!(!relevant(&event(data, r"D:\Tools\cache")));
     }
 
     #[tokio::test]

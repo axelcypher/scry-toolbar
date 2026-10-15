@@ -258,9 +258,9 @@ pub fn save(path: &Path, ops: &[EditOp]) -> Result<Loaded, EditError> {
 
 /// [`save`], but only if the file still has the `expected` [`revision`].
 ///
-/// Indices of integration entries (`["integrations", <kind>, <index>, …]`) are positions in the
-/// loaded configuration, as the settings window shows it; they are translated to positions in the
-/// file (see [`file_positions`]).
+/// Indices of entries of lists of tables (`["integrations", <kind>, <index>, …]`,
+/// `["web", "engines", <index>, …]`) are positions in the loaded configuration, as the settings
+/// window shows it; they are translated to positions in the file (see [`file_positions`]).
 pub fn save_if_unchanged(
     path: &Path,
     ops: &[EditOp],
@@ -288,34 +288,36 @@ pub fn save_if_unchanged(
     Ok(after)
 }
 
-/// Translates indices of integration entries from positions in the loaded configuration to
-/// positions in the file, which also holds the entries the loader skipped. Replacing or removing
-/// a whole list (or all integrations) would drop such hidden entries, so that is refused while
-/// there are any.
+/// Translates indices of entries of lists of tables (integrations, web search engines, vaults)
+/// from positions in the loaded configuration to positions in the file, which also holds the
+/// entries the loader skipped. Replacing or removing a whole list (or the section or table it is
+/// in) would drop such hidden entries, so that is refused while there are any.
 pub fn file_positions(
     ops: &[EditOp],
     positions: &EntryPositions,
 ) -> Result<Vec<EditOp>, EditError> {
-    let integrations =
-        |seg: Option<&PathSegment>| matches!(seg, Some(PathSegment::Key(k)) if k == "integrations");
     ops.iter()
         .map(|op| {
             let mut op = op.clone();
-            if !integrations(op.path.first()) {
+            let keys: Vec<&str> = op
+                .path
+                .iter()
+                .map_while(|s| match s {
+                    PathSegment::Key(k) => Some(k.as_str()),
+                    PathSegment::Index(_) => None,
+                })
+                .collect();
+            let (depth, list) = (keys.len(), keys.join("."));
+            if depth == op.path.len() {
+                if positions.skipped_below(&keys) {
+                    return Err(EditError::SkippedEntries {
+                        path: render(&op.path),
+                    });
+                }
                 return Ok(op);
             }
-            let refused = || EditError::SkippedEntries {
-                path: render(&op.path),
-            };
-            match op.path.get(1..) {
-                Some([]) if positions.any_skipped() => return Err(refused()),
-                Some([PathSegment::Key(kind)]) if positions.has_skipped(kind) => {
-                    return Err(refused());
-                }
-                _ => {}
-            }
-            if let [_, PathSegment::Key(kind), PathSegment::Index(i), ..] = op.path.as_mut_slice() {
-                *i = positions.file_index(kind, *i);
+            if let Some(PathSegment::Index(i)) = op.path.get_mut(depth) {
+                *i = positions.file_index(&list, *i);
             }
             Ok(op)
         })
@@ -457,9 +459,16 @@ fn set(
                     return Err(format!("index {i} is beyond the {} elements", array.len()));
                 }
                 if rest.is_empty() {
-                    // As in `[[…]]` lists: an entry of a list of tables stays a table.
-                    if array.iter().any(Value::is_inline_table) && !value.is_object() {
-                        return Err(format!("entry {i} must be a table"));
+                    // As in `[[…]]` lists: an entry of a list of tables stays a table, and a list of
+                    // plain values takes no table (an empty list takes either).
+                    if !array.is_empty() {
+                        let tables = array.iter().any(Value::is_inline_table);
+                        if tables && !value.is_object() {
+                            return Err(format!("entry {i} must be a table"));
+                        }
+                        if !tables && value.is_object() {
+                            return Err(format!("entry {i} must be a plain value, not a table"));
+                        }
                     }
                     let v = to_value(value);
                     if *i == array.len() {
@@ -1115,6 +1124,15 @@ mod tests {
         )
         .unwrap();
         assert!(out.contains(r#"exclude = ["a", "c"]"#), "{out}");
+        let err = apply(
+            "[files]\nexclude = [\"a\"]\n",
+            &ops(json!([{"path": ["files", "exclude", 0], "value": {"x": 1}}])),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, EditError::Path { message, .. } if message.contains("plain value")),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -1174,13 +1192,13 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(names, ["a", "c"]);
-        assert_eq!(loaded.positions.file_index("services", 1), 2);
+        assert_eq!(loaded.positions.file_index("integrations.services", 1), 2);
         assert_eq!(
-            loaded.positions.file_index("services", 2),
+            loaded.positions.file_index("integrations.services", 2),
             3,
             "appended after the file's last"
         );
-        assert!(loaded.positions.has_skipped("services"));
+        assert!(loaded.positions.has_skipped("integrations.services"));
 
         // Entry 1 of the window is "c", the third entry of the file.
         let (result, out) = saved_with(

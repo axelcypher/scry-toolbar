@@ -33,7 +33,7 @@ export const fields: Record<string, Entry> = {
   'Search.max_results': { label: L('Maximale Ergebnisse', 'Maximum results') , help: L('Ergebnisse, die eine Suche insgesamt behält.', 'Results one search keeps in total.') },
   'Search.frecency': { label: L('Häufig Genutztes bevorzugen', 'Prefer frequently used'), help: L('Oft und kürzlich gewählte Ergebnisse stehen weiter oben.', 'Results chosen often and recently rank higher.') },
   'Search.frecency_half_life': { label: L('Halbwertszeit', 'Half-life'), help: L('Nach dieser Zeit zählt eine Auswahl nur noch halb.', 'A past choice counts half after this time.') },
-  'Search.fallback': { label: L('Ersatzsuche', 'Fallback'), help: L('Keyword der Websuche, wenn nichts gefunden wird; leer schaltet sie ab.', 'Keyword of the web search when nothing matches; empty disables it.') },
+  'Search.fallback': { label: L('Ersatzsuche', 'Fallback'), help: L('Keyword der Websuche, wenn nichts gefunden wird (Voreinstellung „g“); leer schaltet sie ab.', 'Keyword of the web search when nothing matches (default "g"); empty disables it.') },
 
   'Actions.confirm': { label: L('Nachfragen bei', 'Ask before'), help: L('Gefährliche Aktionen (Stoppen, Neustarten) fragen immer nach.', 'Dangerous actions (stop, reboot) always ask.') },
   'Actions.audit_log': { label: L('Audit-Log', 'Audit log'), help: L('Jede Aktion, die ein System ändert, wird vor der Ausführung protokolliert.', 'Every action that changes a system is recorded before it runs.') },
@@ -64,6 +64,7 @@ export const fields: Record<string, Entry> = {
   'WebEngine.global': { label: L('Auch ohne Keyword', 'Also without keyword'), help: L('Als letztes Ergebnis jeder Suche anbieten.', 'Offer it as the last result of every search.') },
 
   'Files.everything': { label: L('Everything.exe', 'Everything.exe'), help: L('Pfad zum Programm, um es zu starten, wenn es nicht läuft; leer: automatisch suchen.', 'Path of the program, to start it when it is not running; empty: found automatically.') },
+  'Files.instance': { label: L('Everything-Instanz', 'Everything instance'), help: L('Name der Instanz (Option -instance); leer: die Standardinstanz und die von Everything 1.5 („1.5a“).', 'Name of the instance (option -instance); empty: the default instance and the one of Everything 1.5 ("1.5a").') },
   'Files.exclude': { label: L('Ausgeschlossene Ordner', 'Excluded folders'), help: L('Dateien unter diesen Ordnern erscheinen nicht, z. B. „C:\\Windows“.', 'Files below these folders do not appear, e.g. "C:\\Windows".') },
   'Files.preview_text': { label: L('Textvorschau', 'Text preview'), help: L('Den Anfang kleiner Textdateien in der Vorschau zeigen.', 'Show the beginning of small text files in the preview.') },
 

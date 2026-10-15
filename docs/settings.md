@@ -16,9 +16,13 @@ and the new errors are listed above the form; mistakes that were in the file bef
 saving. Warnings of the saved configuration are listed as well. The previous file is kept as
 `scry.toml.bak`. A save that would leave the file exactly as it is says so instead of "Saved":
 for example when the only change is a cleared field that the file does not set (it keeps its
-default either way). An integration entry Scry could not load (see Diagnostics) is not shown;
-edits of the other entries land on the right ones in the file, and a change that would replace or
-remove the whole list, and with it the hidden entry, is refused until the entry is fixed.
+default either way). The window then shows the file again, so nothing is left unsaved and closing
+or quitting asks no more. Clearing a field usually brings back its default; the fallback web
+search is the exception: cleared, it is switched off (`fallback = ""`), and "Default "g"" next to
+it brings the default back. An entry of a list of tables that Scry could not load (an
+integration, a web search engine, an Obsidian vault; see Diagnostics) is not shown; edits of the
+other entries land on the right ones in the file, and a change that would replace or remove the
+whole list, and with it the hidden entry, is refused until the entry is fixed.
 
 If `scry.toml` was changed elsewhere (by hand, another program) while you have unsaved changes,
 a bar says so: **Reload** shows the file as it is now and drops your changes. Saving in that

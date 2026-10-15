@@ -49,11 +49,14 @@ Its design rules:
   local file icons or image previews; the engine removes such references, so a compromised
   system cannot make Scry load arbitrary local paths.
 - **Everything's IPC is a trust boundary.** Scry asks Everything over window messages
-  (`WM_COPYDATA`) and accepts answers only on its own message-only window, only with the id of
-  the current query and only from Everything's window. Any process of the same user can send
-  window messages, so answers are parsed defensively (lengths and offsets are checked, nothing
-  is executed), and a late or foreign answer is dropped. Everything runs as its own process;
-  Scry starts it only on request, from the configured path or the default install folder.
+  (`WM_COPYDATA`) and accepts answers only on its own message-only window and only with the id of
+  the current query (not guessable: a hash of a counter with a key chosen per process). When the
+  answer names its sender, it must be Everything's window; an answer that names none is accepted,
+  since not every Everything version may name itself. Any process of the same user can send
+  window messages (and could steer Scry's windows anyway), so answers are parsed defensively
+  (lengths and offsets are checked, nothing is executed), and a late or foreign answer is
+  dropped. Everything runs as its own process; Scry starts it only on request, from the
+  configured path or the default install folder.
 
 ## Reporting a vulnerability
 
