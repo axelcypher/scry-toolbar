@@ -97,10 +97,7 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
     let _ = w.set_size(LogicalSize::new(width, height_logical));
     let _ = w.set_position(PhysicalPosition::new(x, y));
 
-    let reset = state
-        .last_hidden
-        .lock()
-        .is_none_or(|t| t.elapsed() > KEEP_QUERY_FOR);
+    let reset = should_reset(state.last_hidden.lock().map(|t| t.elapsed()));
     tracing::debug!(
         ?reason,
         x,
@@ -125,6 +122,17 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
             query,
         },
     );
+}
+
+/// The launcher opens empty when it was hidden long enough ago (or never shown).
+pub fn should_reset(hidden_for: Option<Duration>) -> bool {
+    hidden_for.is_none_or(|d| d > KEEP_QUERY_FOR)
+}
+
+/// Whether losing the focus hides the launcher: the setting is on, the launcher had the focus,
+/// and the change is not the transient focus loss right after showing.
+pub fn hides_on_blur(hide_on_blur: bool, had_focus: bool, shown_for: Option<Duration>) -> bool {
+    hide_on_blur && had_focus && shown_for.is_none_or(|d| d >= SETTLE_TIME)
 }
 
 /// Hides the launcher and cancels the running search.
@@ -154,8 +162,9 @@ pub fn resize(app: &AppHandle, height: f64) {
     let _ = w.set_size(LogicalSize::new(width, height));
 }
 
-/// Applies backdrop, theme and corner style to a window.
-pub fn style(w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
+/// Applies backdrop, theme and corner style to a window. If Windows refuses the backdrop, the
+/// state remembers it and the user interface switches to an opaque background.
+pub fn style(state: &AppState, w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
     let effect = match backdrop {
         Backdrop::None => None,
         Backdrop::Mica => Some(Effect::Mica),
@@ -170,6 +179,11 @@ pub fn style(w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
     });
     if let Err(e) = w.set_effects(effects) {
         tracing::debug!(error = %e, "window effects not available");
+        if backdrop != Backdrop::None {
+            state
+                .effects_failed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
     let _ = w.set_theme(Some(if dark {
         tauri::Theme::Dark
@@ -178,5 +192,30 @@ pub fn style(w: &WebviewWindow, backdrop: Backdrop, dark: bool) {
     }));
     if let Some(h) = hwnd(w) {
         scry_win::window::round_corners(h);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_query_for_a_minute() {
+        assert!(should_reset(None));
+        assert!(!should_reset(Some(Duration::from_secs(5))));
+        assert!(should_reset(Some(KEEP_QUERY_FOR + Duration::from_secs(1))));
+    }
+
+    #[test]
+    fn blur_rules() {
+        let settled = Some(SETTLE_TIME + Duration::from_millis(10));
+        assert!(hides_on_blur(true, true, settled));
+        assert!(!hides_on_blur(false, true, settled), "setting off");
+        assert!(!hides_on_blur(true, false, settled), "never had the focus");
+        assert!(
+            !hides_on_blur(true, true, Some(Duration::from_millis(50))),
+            "transient focus change right after showing"
+        );
+        assert!(hides_on_blur(true, true, None));
     }
 }

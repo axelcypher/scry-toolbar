@@ -39,8 +39,8 @@
         <code class="muted">{p.info.id}</code>
         <span class="spacer"></span>
         {#if p.keyword}<kbd>{p.keyword}</kbd>{/if}
-        {#if !p.enabled}<span class="badge">off</span>{/if}
-        {#if p.info.mode === 'read-only'}<span class="badge">read-only</span>{/if}
+        {#if !p.enabled}<span class="badge">{tx('provider.off')}</span>{/if}
+        {#if p.info.mode === 'read-only'}<span class="badge">{tx('provider.read-only')}</span>{/if}
       </button>
       {#if open === p.info.id}
         <div class="card-body">

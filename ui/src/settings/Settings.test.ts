@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { SettingsSnapshot } from '../lib/ipc';
+import { setLanguage } from '../lib/i18n';
 import Settings from './Settings.svelte';
 
 const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../schema/scry.schema.json'), 'utf8'));
@@ -19,6 +21,7 @@ const snapshot = (): SettingsSnapshot => ({
   },
   schema,
   diagnostics: [],
+  revision: 'r1',
   config_file: 'C:/x/scry.toml',
   data_dir: 'C:/x',
   log_dir: 'C:/x/logs',
@@ -28,16 +31,20 @@ const snapshot = (): SettingsSnapshot => ({
 type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
 let saveResult: unknown;
+let current: () => SettingsSnapshot;
 
 beforeEach(() => {
+  // A fresh window starts in German until the backend says otherwise.
+  setLanguage('de');
   calls = [];
   saveResult = { result: 'saved', diagnostics: [] };
+  current = snapshot;
   mockIPC(
     (cmd, args) => {
       calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
       switch (cmd) {
         case 'settings_load':
-          return snapshot();
+          return current();
         case 'settings_save':
           return saveResult;
         case 'ui_state_get':
@@ -87,5 +94,128 @@ describe('Settings', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.getByLabelText('Start with Windows')).toBeChecked();
+  });
+});
+
+const cmds = (name: string) => calls.filter((c) => c.cmd === name);
+
+async function editAutostart(): Promise<void> {
+  render(Settings);
+  await fireEvent.click(await screen.findByLabelText('Start with Windows'));
+  await screen.findByRole('button', { name: 'Save' });
+}
+
+describe('Settings: saving', () => {
+  it('sends the revision it loaded and reports a conflict', async () => {
+    saveResult = { result: 'conflict' };
+    await editAutostart();
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('settings_save').length).toBe(1));
+    expect(cmds('settings_save')[0]!.args.revision).toBe('r1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(screen.getByRole('status')).toHaveTextContent('Not saved');
+    // Reloading discards the edit and shows the file as it is now.
+    const loads = cmds('settings_load').length;
+    await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(cmds('settings_load').length).toBe(loads + 1));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('lists the warnings of the saved configuration', async () => {
+    saveResult = {
+      result: 'saved',
+      diagnostics: [{ severity: 'warning', path: 'vault.url', line: 2, message: 'plain http' }],
+    };
+    await editAutostart();
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('plain http')).toBeTruthy();
+    expect(screen.getByRole('status')).toHaveTextContent('Saved, with 1 note(s)');
+  });
+
+  it('words failures by their code', async () => {
+    saveResult = { result: 'failed', code: 'io', message: 'access denied' };
+    await editAutostart();
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('cannot be written (access denied)');
+  });
+
+  it('tells the backend about unsaved changes', async () => {
+    await editAutostart();
+    await waitFor(() => expect(cmds('settings_dirty').at(-1)?.args.dirty).toBe(true));
+    await fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(cmds('settings_dirty').at(-1)?.args.dirty).toBe(false));
+  });
+
+  it('shows a file changed elsewhere instead of dropping the edits', async () => {
+    await editAutostart();
+    current = () => ({ ...snapshot(), revision: 'r2' });
+    await emit('config-changed', { language: 'en', theme: 'dark', accent: '#7c5cff', backdrop: 'mica', font_scale: 1, animations: false, version: '0.1.0', diagnostics: [] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    // The edit is still there.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+});
+
+describe('Settings: closing', () => {
+  it('asks before closing and can save first', async () => {
+    await editAutostart();
+    await emit('settings-close-requested', null);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Unsaved changes');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await waitFor(() => expect(cmds('settings_close').length).toBe(1));
+    expect(cmds('settings_save').length).toBe(1);
+  });
+
+  it('can discard and close, or stay', async () => {
+    await editAutostart();
+    await emit('settings-close-requested', null);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(cmds('settings_close').length).toBe(0);
+    await emit('settings-close-requested', null);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Discard and close' }));
+    await waitFor(() => expect(cmds('settings_close').length).toBe(1));
+    expect(cmds('settings_save').length).toBe(0);
+  });
+
+  it('does not close when saving fails', async () => {
+    saveResult = { result: 'invalid', diagnostics: [{ severity: 'error', path: 'general.hotkey', line: 1, message: 'bad hotkey' }] };
+    await editAutostart();
+    await emit('settings-close-requested', null);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save and close' }));
+    expect(await screen.findByText('bad hotkey')).toBeTruthy();
+    expect(cmds('settings_close').length).toBe(0);
+  });
+});
+
+describe('Settings: language and notices', () => {
+  it('follows the language of the backend, also when it changes', async () => {
+    render(Settings);
+    expect(await screen.findByRole('button', { name: 'General' })).toBeTruthy();
+    expect(screen.getByRole('navigation')).toHaveAttribute('aria-label', 'Sections');
+    await emit('config-changed', { language: 'de', theme: 'dark', accent: '#7c5cff', backdrop: 'mica', font_scale: 1, animations: false, version: '0.1.0', diagnostics: [] });
+    expect(await screen.findByRole('button', { name: 'Allgemein' })).toBeTruthy();
+    expect(screen.getByLabelText('Mit Windows starten')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Allgemein');
+  });
+
+  it('explains an autostart that Windows switched off', async () => {
+    current = () => ({ ...snapshot(), autostart: { state: 'disabled-by-user', error: null } });
+    render(Settings);
+    expect(await screen.findByText(/Task Manager/)).toBeTruthy();
+  });
+
+  it('records a hotkey and saves it', async () => {
+    render(Settings);
+    const button = await screen.findByLabelText('Hotkey');
+    await fireEvent.click(button);
+    expect(button).toHaveTextContent('Press a key combination');
+    await fireEvent.keyDown(button, { key: 'k', code: 'KeyK', ctrlKey: true, shiftKey: true });
+    expect(button).toHaveTextContent('Ctrl+Shift+K');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('settings_save').length).toBe(1));
+    expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['general', 'hotkey'], value: 'Ctrl+Shift+K' }]);
   });
 });

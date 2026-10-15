@@ -24,8 +24,28 @@ pub struct UiState {
     pub status_line: bool,
     pub preview: bool,
     pub hotkey: String,
-    pub hotkey_error: Option<String>,
+    pub hotkey_error: Option<HotkeyProblem>,
     pub diagnostics: Vec<scry_config::Diagnostic>,
+}
+
+/// Why the launcher hotkey is not registered; the user interface words it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HotkeyProblem {
+    /// `in-use`, `failed` or `unavailable`.
+    pub code: &'static str,
+    pub hotkey: String,
+    /// Windows' own message, if any.
+    pub detail: Option<String>,
+}
+
+/// Whether Windows can draw `backdrop` (Mica needs Windows 11, acrylic Windows 10 1809).
+pub fn backdrop_supported(backdrop: Backdrop, build: Option<u32>) -> bool {
+    let build = build.unwrap_or(0);
+    match backdrop {
+        Backdrop::None | Backdrop::Blur => true,
+        Backdrop::Mica => build >= 22000,
+        Backdrop::Acrylic => build >= 17763,
+    }
 }
 
 /// The fallback accent when Windows reports none.
@@ -34,18 +54,27 @@ const DEFAULT_ACCENT: &str = "#7c5cff";
 pub fn ui_state(state: &AppState) -> UiState {
     let config = state.config();
     let system = scry_win::theme::system_appearance();
-    resolve(
+    let mut ui = resolve(
         &config,
         &system,
         state.hotkey_error.read().clone(),
         state.diagnostics.read().clone(),
-    )
+    );
+    // Without the effect the window would be transparent: draw an opaque background instead.
+    if !backdrop_supported(ui.backdrop, state.windows_build)
+        || state
+            .effects_failed
+            .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        ui.backdrop = Backdrop::None;
+    }
+    ui
 }
 
 pub fn resolve(
     config: &Config,
     system: &scry_win::theme::SystemAppearance,
-    hotkey_error: Option<String>,
+    hotkey_error: Option<HotkeyProblem>,
     diagnostics: Vec<scry_config::Diagnostic>,
 ) -> UiState {
     let a = &config.appearance;
@@ -116,7 +145,12 @@ mod tests {
         c.appearance.animations = true;
         let mut s = system(true);
         s.animations = false;
-        let ui = resolve(&c, &s, Some("in use".into()), Vec::new());
+        let problem = HotkeyProblem {
+            code: "in-use",
+            hotkey: "Alt+Space".into(),
+            detail: None,
+        };
+        let ui = resolve(&c, &s, Some(problem.clone()), Vec::new());
         assert_eq!(
             (ui.theme, ui.language, ui.accent.as_str()),
             ("dark", "en", "#ff0000")
@@ -125,6 +159,15 @@ mod tests {
             !ui.animations,
             "the system setting can switch animations off"
         );
-        assert_eq!(ui.hotkey_error.as_deref(), Some("in use"));
+        assert_eq!(ui.hotkey_error, Some(problem));
+    }
+
+    #[test]
+    fn backdrops_need_a_recent_windows() {
+        assert!(backdrop_supported(Backdrop::Mica, Some(22631)));
+        assert!(!backdrop_supported(Backdrop::Mica, Some(19045)));
+        assert!(backdrop_supported(Backdrop::Acrylic, Some(19045)));
+        assert!(!backdrop_supported(Backdrop::Acrylic, None));
+        assert!(backdrop_supported(Backdrop::None, None));
     }
 }

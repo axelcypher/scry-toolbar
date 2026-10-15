@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree,
 };
@@ -18,6 +19,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR};
+
+use scry_core::{PlatformError, PlatformErrorKind};
 
 use crate::cmdline;
 
@@ -34,7 +37,7 @@ enum Job {
     Reveal(PathBuf),
 }
 
-type Reply = mpsc::Sender<Result<(), String>>;
+type Reply = mpsc::Sender<Result<(), PlatformError>>;
 
 /// The thread that performs shell calls.
 #[derive(Debug)]
@@ -72,19 +75,19 @@ impl ShellThread {
         Ok(Self { jobs: tx })
     }
 
-    fn run(&self, job: Job) -> Result<(), String> {
+    fn run(&self, job: Job) -> Result<(), PlatformError> {
         let (tx, rx) = mpsc::channel();
         self.jobs
             .send((job, tx))
-            .map_err(|_| "the shell thread has stopped".to_owned())?;
+            .map_err(|_| PlatformError::new(PlatformErrorKind::Unavailable))?;
         rx.recv_timeout(CALL_TIMEOUT)
-            .unwrap_or_else(|_| Err("Windows did not respond in time".to_owned()))
+            .unwrap_or_else(|_| Err(PlatformError::new(PlatformErrorKind::Timeout)))
     }
 
     /// Opens a URL, file or folder with its default program.
-    pub fn open(&self, target: &str) -> Result<(), String> {
+    pub fn open(&self, target: &str) -> Result<(), PlatformError> {
         if target.trim().is_empty() {
-            return Err("nothing to open".to_owned());
+            return Err(PlatformError::new(PlatformErrorKind::NotFound));
         }
         self.run(Job::Execute {
             verb: None,
@@ -101,7 +104,7 @@ impl ShellThread {
         args: &[String],
         cwd: Option<&Path>,
         elevated: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), PlatformError> {
         let params = (!args.is_empty()).then(|| cmdline::join(args));
         self.run(Job::Execute {
             verb: elevated.then(|| "runas".to_owned()),
@@ -112,9 +115,10 @@ impl ShellThread {
     }
 
     /// Selects a file or folder in Explorer.
-    pub fn reveal(&self, path: &Path) -> Result<(), String> {
+    pub fn reveal(&self, path: &Path) -> Result<(), PlatformError> {
         if !path.exists() {
-            return Err(format!("{} does not exist", path.display()));
+            return Err(PlatformError::new(PlatformErrorKind::NotFound)
+                .with_target(path.display().to_string()));
         }
         self.run(Job::Reveal(path.to_path_buf()))
     }
@@ -125,7 +129,7 @@ fn execute(
     file: &str,
     params: Option<&str>,
     dir: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), PlatformError> {
     let verb = verb.map(HSTRING::from);
     let file_w = HSTRING::from(file);
     let params = params.map(HSTRING::from);
@@ -144,31 +148,33 @@ fn execute(
     // SAFETY: every string pointer in `info` refers to an HSTRING that lives until the call
     // returns; `info` is fully initialised with its size.
     unsafe { ShellExecuteExW(&raw mut info) }.map_err(|e| {
-        let msg = e.message();
-        if msg.is_empty() {
-            format!("cannot open {file}")
+        let not_found = [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+            .iter()
+            .any(|c| e.code() == c.to_hresult());
+        let kind = if not_found {
+            PlatformErrorKind::NotFound
         } else {
-            format!("cannot open {file}: {msg}")
-        }
+            PlatformErrorKind::Failed
+        };
+        PlatformError::new(kind)
+            .with_target(file)
+            .with_detail(e.message())
     })
 }
 
-fn reveal_now(path: &Path) -> Result<(), String> {
+fn reveal_now(path: &Path) -> Result<(), PlatformError> {
     let name = HSTRING::from(path.as_os_str());
     let mut pidl = std::ptr::null_mut();
     // SAFETY: `name` is a valid path string; `pidl` receives an ITEMIDLIST allocated by the
     // shell, freed with CoTaskMemFree below.
-    unsafe { SHParseDisplayName(&name, None, &raw mut pidl, 0, None) }
-        .map_err(|e| format!("cannot find {}: {}", path.display(), e.message()))?;
+    unsafe { SHParseDisplayName(&name, None, &raw mut pidl, 0, None) }.map_err(|e| {
+        PlatformError::new(PlatformErrorKind::NotFound)
+            .with_target(path.display().to_string())
+            .with_detail(e.message())
+    })?;
     // SAFETY: `pidl` is the valid absolute item id list returned above.
     let result = unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) };
     // SAFETY: `pidl` was allocated by SHParseDisplayName with the COM allocator.
     unsafe { CoTaskMemFree(Some(pidl.cast_const().cast())) };
-    result.map_err(|e| {
-        format!(
-            "cannot show {} in Explorer: {}",
-            path.display(),
-            e.message()
-        )
-    })
+    result.map_err(|e| PlatformError::failed(e.message()).with_target(path.display().to_string()))
 }

@@ -1,6 +1,7 @@
 //! The Scry application: Tauri shell around the engine.
 
 mod appearance;
+mod autostart;
 mod builtin;
 mod commands;
 mod commands_app;
@@ -10,7 +11,7 @@ mod state;
 mod tray;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
@@ -39,10 +40,18 @@ pub enum StartError {
     Tauri(#[from] tauri::Error),
 }
 
-/// Reports a start error where the user sees it (a message box in release builds).
+/// Reports a start error where the user sees it: a message box (release builds have no console).
 pub fn fatal(error: &StartError) {
     tracing::error!(%error, "Scry could not start");
     eprintln!("Scry could not start: {error}");
+    if !cfg!(debug_assertions) {
+        let text = if scry_win::theme::system_appearance().language == "de" {
+            format!("Scry konnte nicht starten:\n\n{error}")
+        } else {
+            format!("Scry could not start:\n\n{error}")
+        };
+        scry_win::window::error_box("Scry", &text);
+    }
 }
 
 /// Command line options.
@@ -73,10 +82,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
 pub fn run() -> Result<(), StartError> {
     let paths = Paths::from_env()?;
     paths.create_all()?;
-    let loaded = scry_config::load_file(&paths.config_file()).unwrap_or_else(|e| {
+    let text = scry_config::edit::read(&paths.config_file()).unwrap_or_else(|e| {
         eprintln!("{e}");
-        scry_config::load_str("")
+        String::new()
     });
+    let revision = scry_config::edit::revision(&text);
+    let loaded = scry_config::load_str(&text);
 
     let level = loaded.config.general.log_level.clone();
     match init_logging(&LogOptions {
@@ -119,10 +130,14 @@ pub fn run() -> Result<(), StartError> {
     let secrets = Secrets::new(store.clone(), loaded.config.vault.as_ref());
     let args = parse_args(std::env::args());
 
+    let autostart: Arc<dyn autostart::AutostartBackend> =
+        Arc::new(autostart::WinAutostart::current().map_err(StartError::Platform)?);
     let state = Arc::new(AppState {
         paths,
         config: RwLock::new(Arc::new(loaded.config.clone())),
         diagnostics: RwLock::new(loaded.diagnostics.clone()),
+        revision: RwLock::new(Some(revision)),
+        reload_lock: Mutex::new(()),
         engine,
         platform,
         store,
@@ -130,12 +145,19 @@ pub fn run() -> Result<(), StartError> {
         history,
         hotkeys: Mutex::new(None),
         hotkey_error: RwLock::new(None),
+        autostart_status: RwLock::new(autostart::status(autostart.as_ref())),
+        autostart,
         providers: Arc::new(RwLock::new(Vec::new())),
         last_hidden: Mutex::new(None),
-        launcher_focused: std::sync::atomic::AtomicBool::new(false),
+        launcher_focused: AtomicBool::new(false),
         shown_at: Mutex::new(None),
         watcher: Mutex::new(None),
-        quitting: std::sync::atomic::AtomicBool::new(false),
+        appearance_watcher: Mutex::new(None),
+        settings_dirty: AtomicBool::new(false),
+        effects_failed: AtomicBool::new(false),
+        windows_build: scry_win::window::windows_build(),
+        tray_language: Mutex::new(""),
+        quitting: AtomicBool::new(false),
     });
 
     let app = tauri::Builder::default()
@@ -160,12 +182,12 @@ pub fn run() -> Result<(), StartError> {
             commands::forget,
             commands::launcher_hide,
             commands::launcher_resize,
-            commands::launcher_show,
             commands::settings_open,
             commands::providers,
             commands::settings_load,
             commands::settings_save,
-            commands::autostart_set,
+            commands::settings_dirty,
+            commands::settings_close,
             commands::secrets_list,
             commands::secrets_set,
             commands::secrets_delete,
@@ -197,15 +219,26 @@ pub fn run() -> Result<(), StartError> {
             reload::register_providers(&handle, &state);
             reload::register_hotkey(&state);
             reload::watch(&handle, &state);
-            sync_autostart(&state);
+            reload::sync_autostart(&state, &state.config());
             state.engine.maintain();
             spawn_maintenance(&state);
 
             if let Some(w) = launcher::window(&handle) {
                 let ui = appearance::ui_state(&state);
-                launcher::style(&w, ui.backdrop, ui.theme == "dark");
+                launcher::style(&state, &w, ui.backdrop, ui.theme == "dark");
             }
             tray::create(&handle)?;
+
+            // Follow Windows when theme, accent or display language change.
+            let theme_handle = handle.clone();
+            match scry_win::theme::watch(move |_| {
+                let state = theme_handle.state::<Arc<AppState>>().inner().clone();
+                tracing::debug!("system appearance changed");
+                reload::refresh_appearance(&theme_handle, &state);
+            }) {
+                Ok(w) => *state.appearance_watcher.lock() = Some(w),
+                Err(e) => tracing::warn!(error = %e, "cannot follow the system appearance"),
+            }
 
             if args.settings {
                 let _ = commands_app::run_app_command(
@@ -229,14 +262,14 @@ pub fn run() -> Result<(), StartError> {
                 let state = window.state::<Arc<AppState>>();
                 // Windows may refuse the foreground to a window shown without user input; the
                 // focus it got for a moment is then taken back at once. That is no "blur".
-                let settled = state
-                    .shown_at
-                    .lock()
-                    .is_none_or(|t| t.elapsed() >= launcher::SETTLE_TIME);
-                if state.config().general.hide_on_blur
-                    && settled
-                    && state.launcher_focused.swap(false, Ordering::SeqCst)
-                {
+                let shown_for = state.shown_at.lock().map(|t| t.elapsed());
+                let had_focus = state.launcher_focused.load(Ordering::SeqCst);
+                if launcher::hides_on_blur(
+                    state.config().general.hide_on_blur,
+                    had_focus,
+                    shown_for,
+                ) {
+                    state.launcher_focused.store(false, Ordering::SeqCst);
                     launcher::hide(window.app_handle());
                 }
             }
@@ -244,6 +277,18 @@ pub fn run() -> Result<(), StartError> {
                 // The launcher is never closed, only hidden.
                 api.prevent_close();
                 launcher::hide(window.app_handle());
+            }
+            WindowEvent::CloseRequested { api, .. }
+                if window.label() == commands_app::SETTINGS_LABEL
+                    && window
+                        .state::<Arc<AppState>>()
+                        .settings_dirty
+                        .load(Ordering::SeqCst) =>
+            {
+                // Unsaved changes: the window asks (save, discard, cancel) and closes itself
+                // through `settings_close`.
+                api.prevent_close();
+                let _ = tauri::Emitter::emit(window, "settings-close-requested", ());
             }
             _ => {}
         })
@@ -264,29 +309,6 @@ pub fn run() -> Result<(), StartError> {
         _ => {}
     });
     Ok(())
-}
-
-/// Brings the autostart entry in line with `general.autostart`, unless the user switched it off
-/// in Windows (that choice wins).
-fn sync_autostart(state: &AppState) {
-    use scry_win::autostart::{AutostartState, set, state as current};
-    let wanted = state.config().general.autostart;
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let result = match current() {
-        Ok(AutostartState::DisabledByUser) => return,
-        Ok(AutostartState::Off) if wanted => set(true, &exe),
-        Ok(AutostartState::On { .. }) if !wanted => set(false, &exe),
-        Ok(AutostartState::On { command }) if command != scry_win::autostart::command_for(&exe) => {
-            set(true, &exe)
-        }
-        Ok(_) => return,
-        Err(e) => Err(e),
-    };
-    if let Err(e) = result {
-        tracing::warn!(error = %e, "cannot update autostart");
-    }
 }
 
 /// Prunes the history once a day.

@@ -24,3 +24,54 @@ pub fn round_corners(raw: isize) {
         tracing::debug!(error = %e, "rounded corners not available");
     }
 }
+
+/// Shows a modal error message (for failures before any window of Scry exists).
+pub fn error_box(title: &str, text: &str) {
+    let title = windows::core::HSTRING::from(title);
+    let text = windows::core::HSTRING::from(text);
+    // SAFETY: both strings live until the call returns; no owner window.
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            None,
+            &text,
+            &title,
+            windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR
+                | windows::Win32::UI::WindowsAndMessaging::MB_OK,
+        );
+    }
+}
+
+/// The Windows build number (22000 and later is Windows 11), from the registry.
+pub fn windows_build() -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let mut buf = [0u16; 32];
+    let mut size = u32::try_from(std::mem::size_of_val(&buf)).unwrap_or(64);
+    // SAFETY: `buf` is writable for `size` bytes.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+            windows::core::w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&raw mut size),
+        )
+    };
+    if code.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len]).trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_number_is_plausible() {
+        // Windows 10 starts at 10240.
+        assert!(windows_build().is_some_and(|b| b >= 10240));
+    }
+}

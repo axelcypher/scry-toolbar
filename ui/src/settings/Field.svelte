@@ -58,18 +58,21 @@
   const rest = $derived(text(value).includes(':') ? text(value).slice(text(value).indexOf(':') + 1) : '');
   let storing = $state(false);
   let secretValue = $state('');
-  let secretMessage = $state('');
+  let secretMessage = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
+  // Scry stores values only under its own prefix (the backend refuses anything else).
+  const storable = $derived(scheme === 'credman' && rest.startsWith('scry/') && rest.length > 'scry/'.length);
 
   function setSecretRef(s: string, r: string): void {
     value = r.trim() === '' ? null : `${s}:${r.trim()}`;
+    secretMessage = null;
   }
 
   async function storeSecret(): Promise<void> {
     try {
       await settingsApi.setSecret(rest, secretValue);
-      secretMessage = tx('secret.stored');
+      secretMessage = { text: tx('secret.stored'), tone: 'ok' };
     } catch (e) {
-      secretMessage = String(e);
+      secretMessage = { text: tx('action.failed', { error: String(e) }), tone: 'error' };
     } finally {
       secretValue = '';
       storing = false;
@@ -104,7 +107,7 @@
 {:else}
   <div class="field" class:invalid={!durationOk || !urlOk}>
     <label for={id}>
-      {label}{#if info.required}<span class="req" aria-hidden="true">*</span>{/if}
+      {label}{#if info.required}<span class="req" aria-hidden="true">*</span><span class="sr-only">({tx('required')})</span>{/if}
     </label>
     <div class="control">
       {#if info.field.kind === 'bool'}
@@ -160,23 +163,26 @@
         <input {id} class="short" value={text(value)} placeholder={tx('optional.unset')} onchange={(e) => setText(e.currentTarget.value)} />
         {#if value}<button type="button" class="ghost" onclick={() => (value = null)}>✕</button>{/if}
       {:else if info.field.kind === 'secret'}
-        <select value={scheme} onchange={(e) => setSecretRef(e.currentTarget.value, rest)} aria-label="{label} source">
-          <option value="credman">Credential Manager</option>
+        <select value={scheme} onchange={(e) => setSecretRef(e.currentTarget.value, rest)} aria-label="{label}: {tx('secret.source')}">
+          <option value="credman">{tx('secret.credman')}</option>
           <option value="vault">Vault</option>
-          <option value="env">Env</option>
+          <option value="env">{tx('secret.env')}</option>
         </select>
         <input
           {id}
+          aria-required={info.required}
           value={rest}
           placeholder={scheme === 'vault' ? 'kv/scry/app#field' : scheme === 'env' ? 'NAME' : 'scry/name'}
           onchange={(e) => setSecretRef(scheme, e.currentTarget.value)}
         />
-        {#if scheme === 'credman' && rest}
+        {#if storable}
           <button type="button" class="ghost" onclick={() => (storing = !storing)}>{tx('secret.store')}</button>
+        {:else if scheme === 'credman' && rest}
+          <span class="muted">{tx('secret.prefix')}</span>
         {/if}
       {:else if info.field.kind === 'list'}
         <div class="chips">
-          {#each list as item (item)}
+          {#each list as item, i (i)}
             <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((x) => x !== item))}>✕</button></span>
           {/each}
           <input
@@ -199,6 +205,7 @@
           type="text"
           spellcheck="false"
           {placeholder}
+          aria-required={info.required}
           value={text(value)}
           onchange={(e) => setText(e.currentTarget.value)}
         />
@@ -212,6 +219,6 @@
         <button type="button" class="ghost" onclick={() => (storing = false)}>{tx('cancel')}</button>
       </div>
     {/if}
-    {#if secretMessage}<p class="help ok">{secretMessage}</p>{/if}
+    {#if secretMessage}<p class="help {secretMessage.tone}" role="status">{secretMessage.text}</p>{/if}
   </div>
 {/if}

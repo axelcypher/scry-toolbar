@@ -53,7 +53,7 @@
         },
         "animations": {
           "default": true,
-          "description": "Animate showing, hiding and result changes. Windows' \"animation effects\" setting is\nrespected as well.",
+          "description": "Short transitions inside the windows (selection, action panel, spinner). Windows'\n\"animation effects\" setting is respected as well.",
           "type": "boolean"
         },
         "backdrop": {

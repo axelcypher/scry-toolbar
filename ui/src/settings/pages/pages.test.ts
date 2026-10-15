@@ -1,0 +1,186 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { mockIPC } from '@tauri-apps/api/mocks';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../../lib/i18n';
+import type { SettingsSnapshot } from '../../lib/ipc';
+import About from './About.svelte';
+import Integrations from './Integrations.svelte';
+import Providers from './Providers.svelte';
+import Secrets from './Secrets.svelte';
+import Vault from './Vault.svelte';
+
+const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../../schema/scry.schema.json'), 'utf8'));
+
+type Call = { cmd: string; args: Record<string, unknown> };
+let calls: Call[];
+let handlers: Record<string, (args: Record<string, unknown>) => unknown>;
+
+beforeEach(() => {
+  setLanguage('en');
+  calls = [];
+  handlers = {};
+  mockIPC(
+    (cmd, args) => {
+      const a = (args ?? {}) as Record<string, unknown>;
+      calls.push({ cmd, args: a });
+      const h = handlers[cmd];
+      return h ? h(a) : null;
+    },
+    { shouldMockEvents: true },
+  );
+});
+
+const cmds = (name: string) => calls.filter((c) => c.cmd === name);
+
+describe('Credentials page', () => {
+  it('lists Scry entries, replaces and deletes with confirmation', async () => {
+    let list = [
+      { target: 'scry/px', user_name: null, comment: 'Scry' },
+      { target: 'scry/ha', user_name: null, comment: 'Scry' },
+    ];
+    handlers.secrets_list = () => list;
+    handlers.secrets_delete = (a) => {
+      list = list.filter((c) => c.target !== a.target);
+      return true;
+    };
+    render(Secrets);
+    expect(await screen.findByText('scry/px')).toBeTruthy();
+    // No prefix is sent: the backend decides which entries are Scry's.
+    expect(cmds('secrets_list')[0]!.args).toEqual({});
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]!);
+    expect(screen.getByText('Really delete "scry/px"?')).toBeTruthy();
+    // The confirming button (with text), not the trash icon of the other entry.
+    await fireEvent.click(screen.getByText('Delete', { selector: 'button' }));
+    await waitFor(() => expect(screen.queryByText('scry/px')).toBeNull());
+    expect(cmds('secrets_delete')[0]!.args).toEqual({ target: 'scry/px' });
+
+    await fireEvent.click(screen.getByRole('button', { name: /New entry/ }));
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'scry/new' } });
+    await fireEvent.input(screen.getByLabelText('Secret value'), { target: { value: 's3cret' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('secrets_set').length).toBe(1));
+    expect(cmds('secrets_set')[0]!.args).toEqual({ target: 'scry/new', value: 's3cret' });
+  });
+
+  it('shows errors', async () => {
+    handlers.secrets_list = () => {
+      throw 'Credential Manager unavailable';
+    };
+    render(Secrets);
+    expect(await screen.findByText('Credential Manager unavailable')).toBeTruthy();
+  });
+});
+
+describe('Integrations page', () => {
+  const services = () => ({
+    services: [
+      { name: 'photos', url: 'https://photos.example.internal' },
+      { name: 'git', url: 'https://git.example.internal' },
+    ],
+  });
+
+  it('binds a fetched certificate to its address', async () => {
+    handlers.certificate_inspect = (a) => ({
+      fingerprint_sha256: a.url === 'https://photos.example.internal' ? 'AA:BB' : 'CC:DD',
+      chain_length: 1,
+      untrusted_reason: 'self-signed',
+    });
+    const { rerender } = render(Integrations, { props: { schema, value: services() } });
+    await fireEvent.click(screen.getByRole('button', { name: /photos/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /Fetch certificate/ }));
+    expect(await screen.findByText('AA:BB')).toBeTruthy();
+    expect(cmds('certificate_inspect')[0]!.args).toEqual({ url: 'https://photos.example.internal' });
+    // The first entry is removed elsewhere: the second one takes index 0 but shows no result of
+    // the other host.
+    await rerender({ schema, value: { services: [services().services[1]!] } });
+    await fireEvent.click(screen.getByRole('button', { name: /git/ }));
+    expect(screen.queryByText('AA:BB')).toBeNull();
+  });
+
+  it('adds and removes entries', async () => {
+    render(Integrations, { props: { schema, value: { services: [] } } });
+    expect(screen.getByText(/No web applications yet/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /Add web application/ }));
+    expect(screen.getByText('new-1')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.queryByText('new-1')).toBeNull();
+  });
+});
+
+describe('Vault page', () => {
+  const saved = { url: 'https://vault.example.internal', auth: 'token', token: 'credman:scry/vault' };
+
+  it('checks the saved configuration only', async () => {
+    handlers.vault_health = () => ({ initialized: true, sealed: false, standby: false, version: '1.18.0' });
+    const { rerender } = render(Vault, { props: { schema, value: { ...saved }, saved } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+    expect(await screen.findByText('Reachable, unsealed (version 1.18.0)')).toBeTruthy();
+    await rerender({ schema, value: { ...saved, url: 'https://other.example.internal' }, saved });
+    expect(screen.getByRole('button', { name: 'Check connection' })).toBeDisabled();
+    expect(screen.getByText(/Save first/)).toBeTruthy();
+  });
+
+  it('reports a sealed or unreachable Vault', async () => {
+    handlers.vault_health = () => ({ initialized: true, sealed: true, standby: false, version: null });
+    render(Vault, { props: { schema, value: { ...saved }, saved } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+    expect(await screen.findByText('Reachable but sealed')).toBeTruthy();
+  });
+});
+
+describe('About page', () => {
+  const snapshot = (state: 'on' | 'off' | 'disabled-by-user'): SettingsSnapshot => ({
+    config: {},
+    schema,
+    diagnostics: [],
+    revision: 'r',
+    config_file: 'C:/cfg/scry.toml',
+    data_dir: 'C:/data',
+    log_dir: 'C:/logs',
+    autostart: { state, error: null },
+  });
+
+  it('shows autostart without a second switch', async () => {
+    handlers.ui_state_get = () => ({ version: '0.1.0' });
+    render(About, { props: { snapshot: snapshot('on') } });
+    expect(screen.getByText('On')).toBeTruthy();
+    expect(screen.getByText(/Change under "General"/)).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(await screen.findByText('0.1.0')).toBeTruthy();
+  });
+
+  it('reports the result of clearing the history', async () => {
+    handlers.history_clear = () => ({ close: false, refresh: false, message: 'History cleared' });
+    render(About, { props: { snapshot: snapshot('disabled-by-user') } });
+    expect(screen.getByText(/Disabled in Windows/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear history' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('History cleared');
+    handlers.history_clear = () => {
+      throw 'database locked';
+    };
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear history' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Failed: database locked'));
+  });
+});
+
+describe('Sources page', () => {
+  it('translates states and keeps overrides per provider', async () => {
+    handlers.providers = () => [
+      {
+        info: { id: 'px', name: 'Proxmox', keyword: 'px', global: true, remote: true, mode: 'read-only', weight: 1, icon: null, audit: true },
+        enabled: false,
+        global: true,
+        keyword: 'px',
+        weight: 1,
+        max_results: 50,
+      },
+    ];
+    setLanguage('de');
+    render(Providers, { props: { schema, value: {} } });
+    expect(await screen.findByText('aus')).toBeTruthy();
+    expect(screen.getByText('nur lesen')).toBeTruthy();
+  });
+});

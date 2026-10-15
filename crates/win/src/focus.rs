@@ -3,8 +3,9 @@
 //! Windows only lets a process take the foreground when it received the last input event. The
 //! hotkey message counts as such, so [`activate`] usually succeeds with `SetForegroundWindow`
 //! alone; when another program grabbed the input in between, it attaches to the foreground
-//! thread's input queue, and as a last resort sends an empty Alt key stroke (the approach of
-//! PowerToys Run), which lifts the restriction.
+//! thread's input queue, and as a last resort sends an Alt key stroke (the approach of PowerToys
+//! Run), which lifts the restriction. An unassigned key inside the stroke keeps the previous
+//! application from opening its menu bar on the Alt release (the "menu mask key" of AutoHotkey).
 
 use std::ffi::c_void;
 
@@ -16,16 +17,20 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VK_MENU,
+    VIRTUAL_KEY, VK_MENU,
 };
 use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    WS_CAPTION,
+    BringWindowToTop, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsZoomed, SW_RESTORE,
+    SetForegroundWindow, ShowWindow, WS_CAPTION, WS_EX_TOOLWINDOW,
 };
+
+/// An unassigned virtual key (0xE8): pressed between Alt down and up, so the Alt release is not
+/// a lone Alt that activates a menu bar.
+const MENU_MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
@@ -62,11 +67,11 @@ pub fn activate(raw: isize) -> bool {
             }
         }
         // An Alt key stroke counts as input of this process and unlocks SetForegroundWindow.
-        let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+        let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VK_MENU,
+                    wVk: vk,
                     wScan: 0,
                     dwFlags: flags,
                     time: 0,
@@ -74,7 +79,13 @@ pub fn activate(raw: isize) -> bool {
                 },
             },
         };
-        let inputs = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
+        let none = KEYBD_EVENT_FLAGS(0);
+        let inputs = [
+            key(VK_MENU, none),
+            key(MENU_MASK_KEY, none),
+            key(MENU_MASK_KEY, KEYEVENTF_KEYUP),
+            key(VK_MENU, KEYEVENTF_KEYUP),
+        ];
         let _ = SendInput(
             &inputs,
             i32::try_from(std::mem::size_of::<INPUT>()).unwrap_or(0),
@@ -116,6 +127,14 @@ pub fn fullscreen_monitor(own: Option<isize>) -> Option<isize> {
         if SHELL_CLASSES.contains(&class_name(fg).as_str()) {
             return None;
         }
+        // Tool windows (overlays, notifications) are not applications in fullscreen.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let ex_style = GetWindowLongPtrW(fg, GWL_EXSTYLE) as u32;
+        let busy = state == Some(QUNS_BUSY);
+        if ex_style & WS_EX_TOOLWINDOW.0 != 0 || (IsZoomed(fg).as_bool() && !busy) {
+            // A maximised window (own title bar, auto-hidden taskbar) only looks fullscreen.
+            return None;
+        }
         let mut info = MONITORINFO {
             cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).unwrap_or(0),
             ..Default::default()
@@ -145,7 +164,6 @@ pub fn fullscreen_monitor(own: Option<isize>) -> Option<isize> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
         let captioned = style & WS_CAPTION.0 == WS_CAPTION.0;
-        let busy = state == Some(QUNS_BUSY);
         (covers && (!captioned || busy)).then_some(monitor.0 as isize)
     }
 }

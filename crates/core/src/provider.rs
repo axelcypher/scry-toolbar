@@ -25,6 +25,9 @@ pub struct ProviderInfo {
     /// Ranking weight before user overrides.
     pub weight: f32,
     pub icon: Option<Icon>,
+    /// Actions are recorded in the audit log. Off only for Scry's own commands (settings,
+    /// reload, quit), which change no system.
+    pub audit: bool,
 }
 
 impl ProviderInfo {
@@ -38,6 +41,7 @@ impl ProviderInfo {
             mode: AccessMode::Full,
             weight: 1.0,
             icon: None,
+            audit: true,
         }
     }
 
@@ -70,6 +74,12 @@ impl ProviderInfo {
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Leaves the provider's actions out of the audit log (see [`ProviderInfo::audit`]).
+    pub fn unaudited(mut self) -> Self {
+        self.audit = false;
         self
     }
 }
@@ -184,6 +194,10 @@ pub struct ActionOutcome {
     /// Replace the query.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub set_query: Option<String>,
+    /// Code of a standard message (`copied`) the user interface shows in its own language
+    /// instead of `message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 impl ActionOutcome {

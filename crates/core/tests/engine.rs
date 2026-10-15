@@ -577,7 +577,7 @@ async fn platform_actions_and_errors() {
             .execute("p:u", "copy-url", None, "url")
             .await
             .unwrap_err(),
-        ExecError::Platform("clipboard busy".into())
+        ExecError::Platform(PlatformError::failed("clipboard busy"))
     );
     assert_eq!(
         s.engine.execute("p:nope", "x", None, "").await.unwrap_err(),
@@ -766,7 +766,7 @@ fn exec_errors_serialise_flat() {
             provider: "PX".into(),
         },
         ExecError::Provider(ProviderError::failed("boom").with_code("crashed")),
-        ExecError::Platform("no".into()),
+        ExecError::Platform(PlatformError::new(PlatformErrorKind::NotFound).with_target("C:/x")),
         ExecError::NotAllowed("no".into()),
         ExecError::AuditUnavailable("disk full".into()),
     ];
@@ -851,4 +851,43 @@ async fn audit_without_history_refuses_changes() {
         .execute("px:vm/100", "open", None, "web")
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn unaudited_providers_leave_no_audit_entries() {
+    let own = Arc::new(
+        Mock::new("scry", &[])
+            .items(vec![vm_item()])
+            .info(|i| i.unaudited()),
+    );
+    let s = setup(vec![own.clone()], config(), IndexMap::new());
+    let _ = last(s.engine.search("web")).await;
+    s.engine
+        .execute("scry:vm/100", "vm.start", None, "web")
+        .await
+        .unwrap();
+    assert_eq!(own.executed.lock().len(), 1);
+    assert!(s.history.audit_entries(10).unwrap().is_empty());
+
+    // Without a history database they still run: nothing needs to be recorded.
+    let platform = Arc::new(RecordingPlatform::default());
+    let engine = Engine::new(platform, None, config());
+    engine.set_providers(vec![own.clone()], &IndexMap::new());
+    let _ = last(engine.search("web")).await;
+    engine
+        .execute("scry:vm/100", "vm.start", None, "web")
+        .await
+        .unwrap();
+    assert_eq!(own.executed.lock().len(), 2);
+}
+
+#[tokio::test]
+async fn copy_reports_a_translatable_code() {
+    let p = Arc::new(Mock::new("p", &[]).items(vec![
+        Item::new("x", "x").action(Action::copy("copy", "Copy", "text")),
+    ]));
+    let s = setup(vec![p], config(), IndexMap::new());
+    let _ = last(s.engine.search("x")).await;
+    let out = s.engine.execute("p:x", "copy", None, "x").await.unwrap();
+    assert_eq!(out.code.as_deref(), Some("copied"));
 }

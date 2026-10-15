@@ -18,6 +18,36 @@
 - `scry-config`: comment-preserving edits of `scry.toml` (`edit`), value ranges in the schema.
 - `scry-core`: `ExecError` serialises as a flat object for the user interface.
 
+### Phase 2 – review round 1 (7.6) fixed
+
+- Autostart has one switch (`general.autostart`) and follows it on every applied configuration;
+  "About" only shows the state, a note explains an autostart Windows switched off.
+- The language is reactive state: both windows render in the backend's language from the start
+  and follow changes; backend messages (reload, history, hotkey problems, save failures,
+  Windows errors by code) and every settings help text exist in German and English; the tray
+  menu is relabelled.
+- Every backend command has its own permission; the launcher gets only search, run and window
+  commands. Credential commands work only on `scry/…` entries (checked in the backend);
+  certificates can only be inspected for `https://` addresses.
+- Confirmations ignore a held or bouncing Enter and wait until no action runs; `Ctrl/Shift+Enter`
+  without a second/third action does nothing.
+- Reopening the launcher within a minute searches again (no stale "loading").
+- Theme, accent and display language follow Windows live (appearance watcher).
+- Settings: unsaved changes are kept when closing (save / discard / cancel), a file changed
+  elsewhere is detected by revision and never overwritten, warnings after saving are listed,
+  actions report success and failure.
+- One reload path with revisions (watcher, save, command); a changed hotkey that cannot be
+  registered keeps the previous one; Scry's own commands are not audited.
+- `scry.toml` edits: inline entries are editable, CRLF files keep CRLF, a new error is refused
+  even when another one is fixed.
+- Accessibility: announced result count, visible focus, required fields, failure reasons as text
+  (`Ctrl+I`, which also shows the preview in narrow windows).
+- Windows: no menu activation by the foreground workaround (mask key), maximised windows are not
+  "fullscreen", opaque background without Mica/acrylic support, settings centred on the
+  launcher's monitor, start errors in a message box, file I/O commands off the main thread.
+- Tests: app layer (autostart, reload, built-ins, launcher rules, tray, commands), every settings
+  page, action panel, language switch, close guard, conflicts; reviewer tests adopted.
+
 ### Phase 1 – Foundation
 
 - Workspace with strict lints (no `unwrap`/`expect`, documented `unsafe`), CI and dependency checks.

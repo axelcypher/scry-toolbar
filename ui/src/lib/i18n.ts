@@ -1,8 +1,9 @@
 // German and English texts of the user interface.
 
-import type { Action, ProviderState, Risk } from './types';
+import { lang, type Lang } from './lang.svelte';
+import type { Action, HotkeyProblem, ProviderState, Risk } from './types';
 
-export type Lang = 'de' | 'en';
+export type { Lang };
 
 const de = {
   'search.placeholder': 'Suchen …',
@@ -21,16 +22,33 @@ const de = {
   'confirm.dangerous': 'Gefährliche Aktion',
   'confirm.change': 'Aktion bestätigen',
   'confirm.keys': '↵ bestätigen · Esc abbrechen',
+  'confirm.prompt': '{action} „{item}“?',
   'provider.pending': 'lädt',
   'provider.timeout': 'Zeitüberschreitung',
   'provider.failed': 'Fehler',
+  'problems.title': 'Quellen mit Problemen',
   'error.unknown-item': 'Das Ergebnis ist nicht mehr verfügbar. Bitte erneut suchen.',
+  'error.unknown-action': 'Diese Aktion gibt es für das Ergebnis nicht mehr. Bitte erneut suchen.',
   'error.read-only': '{provider} ist schreibgeschützt.',
   'error.not-allowed': 'Diese Aktion ist für dieses System nicht erlaubt.',
   'error.audit-unavailable': 'Das Audit-Log kann nicht geschrieben werden; die Aktion wurde nicht ausgeführt.',
-  'hotkey.error': 'Tastenkürzel nicht verfügbar: {error}',
+  'error.platform.not-found': 'Nicht gefunden: {target}',
+  'error.platform.clipboard-busy': 'Die Zwischenablage wird gerade von einem anderen Programm verwendet.',
+  'error.platform.timeout': 'Windows hat nicht rechtzeitig reagiert.',
+  'error.platform.unavailable': 'Die Verbindung von Scry zu Windows läuft nicht; bitte Scry neu starten.',
+  'error.platform.failed': 'Windows konnte die Aktion nicht ausführen: {detail}',
+  'error.provider': 'Fehlgeschlagen: {detail}',
+  'hotkey.error.in-use': 'Tastenkürzel {hotkey} ist von einem anderen Programm belegt',
+  'hotkey.error.invalid': 'Tastenkürzel {hotkey} wird von Windows nicht unterstützt',
+  'hotkey.error.unavailable': 'Der Dienst für Tastenkürzel läuft nicht',
+  'hotkey.error.failed': 'Tastenkürzel {hotkey} nicht verfügbar: {detail}',
   'config.errors': '{count} Problem(e) in der Konfiguration',
   'toast.copied': 'Kopiert',
+  'settings.open': 'Einstellungen',
+  'results.count': '{count} Ergebnisse',
+  'results.none': 'Keine Ergebnisse',
+  'hint.details': 'Details',
+  'preview.title': 'Vorschau',
   'risk.safe': 'sicher',
   'risk.change': 'ändert',
   'risk.dangerous': 'gefährlich',
@@ -55,16 +73,33 @@ const en: Record<Key, string> = {
   'confirm.dangerous': 'Dangerous action',
   'confirm.change': 'Confirm action',
   'confirm.keys': '↵ confirm · Esc cancel',
+  'confirm.prompt': '{action} "{item}"?',
   'provider.pending': 'loading',
   'provider.timeout': 'timed out',
   'provider.failed': 'error',
+  'problems.title': 'Sources with problems',
   'error.unknown-item': 'The result is no longer available. Please search again.',
+  'error.unknown-action': 'The result no longer has this action. Please search again.',
   'error.read-only': '{provider} is read-only.',
   'error.not-allowed': 'This action is not allowed for this system.',
   'error.audit-unavailable': 'The audit log cannot be written; the action did not run.',
-  'hotkey.error': 'Hotkey unavailable: {error}',
+  'error.platform.not-found': 'Not found: {target}',
+  'error.platform.clipboard-busy': 'The clipboard is in use by another program.',
+  'error.platform.timeout': 'Windows did not respond in time.',
+  'error.platform.unavailable': "Scry's connection to Windows is not running; please restart Scry.",
+  'error.platform.failed': 'Windows could not run the action: {detail}',
+  'error.provider': 'Failed: {detail}',
+  'hotkey.error.in-use': 'Hotkey {hotkey} is used by another program',
+  'hotkey.error.invalid': 'Hotkey {hotkey} is not supported by Windows',
+  'hotkey.error.unavailable': 'The hotkey service is not running',
+  'hotkey.error.failed': 'Hotkey {hotkey} unavailable: {detail}',
   'config.errors': '{count} problem(s) in the configuration',
   'toast.copied': 'Copied',
+  'settings.open': 'Settings',
+  'results.count': '{count} results',
+  'results.none': 'No results',
+  'hint.details': 'details',
+  'preview.title': 'Preview',
   'risk.safe': 'safe',
   'risk.change': 'changes',
   'risk.dangerous': 'dangerous',
@@ -72,19 +107,18 @@ const en: Record<Key, string> = {
 
 const dictionaries: Record<Lang, Record<Key, string>> = { de, en };
 
-let current: Lang = 'de';
-
-export function setLanguage(lang: Lang): void {
-  current = lang;
+export function setLanguage(next: Lang): void {
+  if (lang.current !== next) lang.current = next;
 }
 
+/** The active language; reading it inside a component makes the component follow changes. */
 export function language(): Lang {
-  return current;
+  return lang.current;
 }
 
 /** Translates `key`, replacing `{name}` placeholders. */
 export function t(key: Key, params: Record<string, string | number> = {}): string {
-  const text = dictionaries[current][key] ?? key;
+  const text = dictionaries[lang.current][key] ?? key;
   return text.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`));
 }
 
@@ -103,7 +137,12 @@ const actionLabels: Record<string, Record<Lang, string>> = {
 };
 
 export function actionLabel(action: Action): string {
-  return actionLabels[action.id]?.[current] ?? action.title;
+  return actionLabels[action.id]?.[lang.current] ?? action.title;
+}
+
+/** The launcher's message for a hotkey that could not be registered. */
+export function hotkeyErrorText(e: HotkeyProblem): string {
+  return t(`hotkey.error.${e.code}` as Key, { hotkey: e.hotkey, detail: e.detail ?? '' });
 }
 
 export function riskLabel(risk: Risk): string {

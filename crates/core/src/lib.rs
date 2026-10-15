@@ -19,7 +19,7 @@ pub use engine::{
 };
 pub use history::{AuditEntry, AuditOutcome, History, HistoryError};
 pub use model::{Action, ActionKind, Badge, Icon, Item, ItemId, Preview, Risk, Tone};
-pub use platform::{Platform, PlatformCall, RecordingPlatform};
+pub use platform::{Platform, PlatformCall, PlatformError, PlatformErrorKind, RecordingPlatform};
 pub use provider::{ActionOutcome, Provider, ProviderError, ProviderErrorKind, ProviderInfo};
 pub use query::Query;
 

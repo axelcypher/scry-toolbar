@@ -7,18 +7,21 @@ use scry_core::{
     Action, ActionKind, ActionOutcome, Icon, Item, Provider, ProviderError, ProviderInfo,
     ProviderSummary, Query, Risk, async_trait,
 };
-use tauri::AppHandle;
 
-use crate::commands_app::{AppCommand, run_app_command};
+use crate::commands_app::AppCommand;
+
+/// Runs an application command (the app passes `run_app_command`; tests record the calls).
+pub type Runner = Box<dyn Fn(AppCommand) -> Result<ActionOutcome, String> + Send + Sync>;
 
 /// German or English text.
 fn tr(lang: &str, de: &'static str, en: &'static str) -> &'static str {
     if lang == "de" { de } else { en }
 }
 
-/// Scry's own commands: settings, reload, folders, history, quit.
+/// Scry's own commands: settings, reload, folders, history, quit. They change no system, so they
+/// are not recorded in the audit log.
 pub struct CommandsProvider {
-    app: AppHandle,
+    run: Runner,
     language: &'static str,
     config_file: String,
     log_dir: String,
@@ -26,9 +29,9 @@ pub struct CommandsProvider {
 }
 
 impl CommandsProvider {
-    pub fn new(app: AppHandle, language: &'static str, paths: &scry_common::Paths) -> Self {
+    pub fn new(run: Runner, language: &'static str, paths: &scry_common::Paths) -> Self {
         Self {
-            app,
+            run,
             language,
             config_file: paths.config_file().display().to_string(),
             log_dir: paths.log_dir.display().to_string(),
@@ -156,6 +159,7 @@ impl Provider for CommandsProvider {
             .keyword(">")
             .weight(0.9)
             .icon(Icon::Builtin("scry".to_owned()))
+            .unaudited()
     }
 
     async fn search(&self, _query: &Query) -> Result<Vec<Item>, ProviderError> {
@@ -176,7 +180,7 @@ impl Provider for CommandsProvider {
             "quit" => AppCommand::Quit,
             other => return Err(ProviderError::invalid(format!("unknown command {other:?}"))),
         };
-        run_app_command(&self.app, cmd).map_err(ProviderError::failed)
+        (self.run)(cmd).map_err(ProviderError::failed)
     }
 }
 
@@ -246,5 +250,99 @@ impl Provider for HelpProvider {
             .collect();
         items.sort_by(|a, b| a.title.cmp(&b.title));
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+    use scry_core::ProviderInfo;
+
+    fn paths() -> scry_common::Paths {
+        scry_common::Paths {
+            config_dir: "C:/cfg".into(),
+            data_dir: "C:/data".into(),
+            cache_dir: "C:/cache".into(),
+            log_dir: "C:/logs".into(),
+        }
+    }
+
+    fn commands(lang: &'static str) -> (CommandsProvider, Arc<Mutex<Vec<AppCommand>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let p = CommandsProvider::new(
+            Box::new(move |cmd| {
+                record.lock().push(cmd);
+                Ok(ActionOutcome::closed())
+            }),
+            lang,
+            &paths(),
+        );
+        (p, seen)
+    }
+
+    #[tokio::test]
+    async fn commands_map_to_application_commands() {
+        let (p, seen) = commands("de");
+        assert!(!p.info().audit, "own commands stay out of the audit log");
+        let items = p.search(&Query::new("", 1)).await.unwrap();
+        assert!(items.iter().any(|i| i.title == "Einstellungen"));
+        for (cmd, expected) in [
+            ("settings", AppCommand::Settings(None)),
+            ("audit", AppCommand::Settings(Some("audit".into()))),
+            ("reload", AppCommand::Reload),
+            ("clear-history", AppCommand::ClearHistory),
+            ("quit", AppCommand::Quit),
+        ] {
+            p.execute("x", cmd, &serde_json::Value::Null).await.unwrap();
+            assert_eq!(seen.lock().last(), Some(&expected));
+        }
+        assert!(
+            p.execute("x", "format-c", &serde_json::Value::Null)
+                .await
+                .is_err()
+        );
+        let (en, _) = commands("en");
+        let items = en.search(&Query::new("", 1)).await.unwrap();
+        assert!(items.iter().any(|i| i.title == "Settings"));
+        // Every item can be run.
+        assert!(items.iter().all(|i| !i.actions.is_empty()));
+    }
+
+    fn summary(id: &str, keyword: Option<&str>, enabled: bool, global: bool) -> ProviderSummary {
+        ProviderSummary {
+            info: ProviderInfo::local(id, id.to_uppercase()),
+            enabled,
+            global,
+            keyword: keyword.map(str::to_owned),
+            weight: 1.0,
+            max_results: 50,
+        }
+    }
+
+    #[tokio::test]
+    async fn help_lists_keywords_of_enabled_providers() {
+        let list = Arc::new(RwLock::new(vec![
+            summary("px", Some("px"), true, true),
+            summary("calc", Some("="), true, false),
+            summary("off", Some("off"), false, true),
+            summary("nokw", None, true, true),
+            summary("help", Some("?"), true, false),
+        ]));
+        let help = HelpProvider::new(list, "en");
+        let items = help.search(&Query::new("", 1)).await.unwrap();
+        let titles: Vec<_> = items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, ["=  CALC", "px  PX"]);
+        // Word keywords get a space, symbols do not.
+        assert_eq!(
+            items[0].actions[0].kind,
+            ActionKind::SetQuery { text: "=".into() }
+        );
+        assert_eq!(
+            items[1].actions[0].kind,
+            ActionKind::SetQuery { text: "px ".into() }
+        );
+        assert_eq!(items[0].subtitle.as_deref(), Some("keyword only"));
     }
 }

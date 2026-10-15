@@ -77,7 +77,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 | `width` | `760` | 480–1600 | Width in logical pixels. |
 | `visible_results` | `8` | 3–20 | Rows without scrolling. |
 | `font_scale` | `1.0` | 0.8–1.5 | Text scale. |
-| `animations` | `true` | | Also follows the Windows animation setting. |
+| `animations` | `true` | | Short transitions inside the windows (selection, action panel); also follows the Windows animation setting. |
 | `status_line` | `true` | | Homelab health line under the search box. |
 | `preview` | `true` | | Preview panel when the window is wide enough. |
 

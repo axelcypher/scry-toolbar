@@ -1,5 +1,6 @@
 // Labels and help texts of the settings, by type name and key ("General.hotkey").
-// Keys without an entry fall back to the key and the schema description (English).
+// Every field of the schema has an entry (see labels.test.ts); a key without one falls back to
+// the key itself and, in English only, to the schema description.
 
 import type { Lang } from '../lib/i18n';
 
@@ -8,75 +9,77 @@ type Entry = { label: Text; help?: Text };
 
 const L = (de: string, en: string): Text => ({ de, en });
 
-const fields: Record<string, Entry> = {
-  'General.language': { label: L('Sprache', 'Language'), help: L('„system“ folgt der Windows-Anzeigesprache.', '"system" follows the Windows display language.') },
-  'General.hotkey': { label: L('Tastenkürzel', 'Hotkey'), help: L('Öffnet und schließt den Launcher.', 'Opens and closes the launcher.') },
-  'General.autostart': { label: L('Mit Windows starten', 'Start with Windows') },
-  'General.hide_on_blur': { label: L('Bei Fokusverlust ausblenden', 'Hide when focus is lost') },
+export const fields: Record<string, Entry> = {
+  'General.language': { label: L('Sprache', 'Language'), help: L('„System“ folgt der Windows-Anzeigesprache.', '"System" follows the Windows display language.') },
+  'General.hotkey': { label: L('Tastenkürzel', 'Hotkey'), help: L('Öffnet und schließt den Launcher von überall.', 'Opens and closes the launcher from anywhere.') },
+  'General.autostart': { label: L('Mit Windows starten', 'Start with Windows'), help: L('Scry startet bei der Anmeldung im Hintergrund.', 'Scry starts in the background when you sign in.') },
+  'General.hide_on_blur': { label: L('Bei Fokusverlust ausblenden', 'Hide when focus is lost'), help: L('Der Launcher verschwindet, sobald ein anderes Fenster aktiv wird.', 'The launcher disappears as soon as another window becomes active.') },
   'General.position': { label: L('Monitor', 'Monitor'), help: L('Auf welchem Monitor der Launcher erscheint.', 'Which monitor the launcher opens on.') },
   'General.fullscreen': { label: L('Bei Vollbild-Anwendungen', 'With fullscreen applications'), help: L('Spiele und Videos werden standardmäßig nicht unterbrochen.', 'Games and videos are not interrupted by default.') },
-  'General.log_level': { label: L('Protokollstufe', 'Log level'), help: L('z. B. „info“ oder „scry_core=debug,info“', 'e.g. "info" or "scry_core=debug,info"') },
+  'General.log_level': { label: L('Protokollstufe', 'Log level'), help: L('z. B. „info“ oder „scry_core=debug,info“; die Umgebungsvariable SCRY_LOG hat Vorrang.', 'e.g. "info" or "scry_core=debug,info"; the SCRY_LOG environment variable takes precedence.') },
 
-  'Appearance.theme': { label: L('Farbschema', 'Theme') },
-  'Appearance.accent': { label: L('Akzentfarbe', 'Accent colour'), help: L('Leer: Windows-Akzentfarbe.', 'Empty: the Windows accent colour.') },
-  'Appearance.backdrop': { label: L('Hintergrund', 'Backdrop'), help: L('Mica und Acryl lassen den Desktop durchscheinen.', 'Mica and acrylic let the desktop shine through.') },
-  'Appearance.width': { label: L('Breite', 'Width') },
-  'Appearance.visible_results': { label: L('Sichtbare Ergebnisse', 'Visible results') },
-  'Appearance.font_scale': { label: L('Schriftgröße', 'Font scale') },
-  'Appearance.animations': { label: L('Animationen', 'Animations') },
+  'Appearance.theme': { label: L('Farbschema', 'Theme'), help: L('„System“ folgt der Einstellung von Windows, auch wenn sie sich ändert.', '"System" follows the Windows setting, also when it changes.') },
+  'Appearance.accent': { label: L('Akzentfarbe', 'Accent colour'), help: L('Leer: die Akzentfarbe von Windows.', 'Empty: the Windows accent colour.') },
+  'Appearance.backdrop': { label: L('Hintergrund', 'Backdrop'), help: L('Mica (Windows 11) und Acryl lassen den Desktop durchscheinen; ohne Unterstützung ist der Hintergrund deckend.', 'Mica (Windows 11) and acrylic let the desktop shine through; without support the background is opaque.') },
+  'Appearance.width': { label: L('Breite', 'Width'), help: L('Breite des Launchers; ab 900 erscheint die Vorschau neben den Ergebnissen.', 'Width of the launcher; from 900 the preview appears next to the results.') },
+  'Appearance.visible_results': { label: L('Sichtbare Ergebnisse', 'Visible results'), help: L('Zeilen ohne Scrollen.', 'Rows without scrolling.') },
+  'Appearance.font_scale': { label: L('Schriftgröße', 'Font scale'), help: L('Vergrößert oder verkleinert alle Texte.', 'Makes all text larger or smaller.') },
+  'Appearance.animations': { label: L('Animationen', 'Animations'), help: L('Kurze Übergänge in den Fenstern; die Windows-Einstellung „Animationseffekte“ gilt zusätzlich.', 'Short transitions in the windows; the Windows "animation effects" setting applies as well.') },
   'Appearance.status_line': { label: L('Statuszeile', 'Status line'), help: L('Zustand des Homelabs unter dem Suchfeld.', 'Homelab health under the search box.') },
-  'Appearance.preview': { label: L('Vorschau', 'Preview'), help: L('Details zum ausgewählten Ergebnis bei breitem Fenster.', 'Details of the selected result in a wide window.') },
+  'Appearance.preview': { label: L('Vorschau', 'Preview'), help: L('Details zum ausgewählten Ergebnis neben der Liste bei breitem Fenster; sonst mit Strg+I.', 'Details of the selected result next to the list in a wide window; otherwise with Ctrl+I.') },
 
-  'Search.timeout': { label: L('Zeitlimit pro Quelle', 'Timeout per source') },
-  'Search.remote_debounce': { label: L('Verzögerung für entfernte Systeme', 'Delay for remote systems'), help: L('Pause nach dem letzten Tastendruck.', 'Pause after the last keystroke.') },
-  'Search.max_results': { label: L('Maximale Ergebnisse', 'Maximum results') },
-  'Search.frecency': { label: L('Häufig Genutztes bevorzugen', 'Prefer frequently used') },
+  'Search.timeout': { label: L('Zeitlimit pro Quelle', 'Timeout per source'), help: L('So lange darf eine Quelle antworten, danach wird sie übersprungen.', 'How long a source may take to answer before it is skipped.') },
+  'Search.remote_debounce': { label: L('Verzögerung für entfernte Systeme', 'Delay for remote systems'), help: L('Pause nach dem letzten Tastendruck, bevor Server gefragt werden; lokale Quellen antworten sofort.', 'Pause after the last keystroke before servers are asked; local sources answer at once.') },
+  'Search.max_results': { label: L('Maximale Ergebnisse', 'Maximum results') , help: L('Ergebnisse, die eine Suche insgesamt behält.', 'Results one search keeps in total.') },
+  'Search.frecency': { label: L('Häufig Genutztes bevorzugen', 'Prefer frequently used'), help: L('Oft und kürzlich gewählte Ergebnisse stehen weiter oben.', 'Results chosen often and recently rank higher.') },
   'Search.frecency_half_life': { label: L('Halbwertszeit', 'Half-life'), help: L('Nach dieser Zeit zählt eine Auswahl nur noch halb.', 'A past choice counts half after this time.') },
   'Search.fallback': { label: L('Ersatzsuche', 'Fallback'), help: L('Keyword der Websuche, wenn nichts gefunden wird; leer schaltet sie ab.', 'Keyword of the web search when nothing matches; empty disables it.') },
 
   'Actions.confirm': { label: L('Nachfragen bei', 'Ask before'), help: L('Gefährliche Aktionen (Stoppen, Neustarten) fragen immer nach.', 'Dangerous actions (stop, reboot) always ask.') },
-  'Actions.audit_log': { label: L('Audit-Log', 'Audit log'), help: L('Jede Aktion, die ein System ändert, wird protokolliert.', 'Every action that changes a system is recorded.') },
-  'Actions.audit_retention': { label: L('Aufbewahrung', 'Retention') },
+  'Actions.audit_log': { label: L('Audit-Log', 'Audit log'), help: L('Jede Aktion, die ein System ändert, wird vor der Ausführung protokolliert.', 'Every action that changes a system is recorded before it runs.') },
+  'Actions.audit_retention': { label: L('Aufbewahrung', 'Retention'), help: L('So lange bleiben Einträge im Audit-Log.', 'How long entries stay in the audit log.') },
 
-  'Vault.url': { label: L('Adresse', 'Address') },
-  'Vault.auth': { label: L('Anmeldung', 'Sign-in') },
-  'Vault.token': { label: L('Token', 'Token') },
-  'Vault.role_id': { label: L('Role-ID', 'Role ID') },
-  'Vault.secret_id': { label: L('Secret-ID', 'Secret ID') },
-  'Vault.approle_mount': { label: L('AppRole-Mount', 'AppRole mount') },
-  'Vault.namespace': { label: L('Namespace', 'Namespace') },
-  'Vault.cache_ttl': { label: L('Zwischenspeicher', 'Cache time') },
-  'Vault.timeout': { label: L('Zeitlimit', 'Timeout') },
-  'Vault.tls': { label: L('TLS', 'TLS') },
+  'Vault.url': { label: L('Adresse', 'Address'), help: L('z. B. https://vault.example.internal', 'e.g. https://vault.example.internal') },
+  'Vault.auth': { label: L('Anmeldung', 'Sign-in'), help: L('Token oder AppRole.', 'Token or AppRole.') },
+  'Vault.token': { label: L('Token', 'Token'), help: L('Für die Anmeldung mit Token; nicht aus Vault selbst.', 'For token sign-in; not from Vault itself.') },
+  'Vault.role_id': { label: L('Role-ID', 'Role ID'), help: L('Für die Anmeldung mit AppRole.', 'For AppRole sign-in.') },
+  'Vault.secret_id': { label: L('Secret-ID', 'Secret ID'), help: L('Für die Anmeldung mit AppRole; nicht aus Vault selbst.', 'For AppRole sign-in; not from Vault itself.') },
+  'Vault.approle_mount': { label: L('AppRole-Mount', 'AppRole mount'), help: L('Pfad der AppRole-Anmeldemethode, meist „approle“.', 'Path of the AppRole auth method, usually "approle".') },
+  'Vault.namespace': { label: L('Namespace', 'Namespace'), help: L('Nur für Vault Enterprise.', 'Vault Enterprise only.') },
+  'Vault.cache_ttl': { label: L('Zwischenspeicher', 'Cache time'), help: L('So lange bleiben gelesene Werte im Speicher.', 'How long values read are kept in memory.') },
+  'Vault.timeout': { label: L('Zeitlimit', 'Timeout'), help: L('Für jede Anfrage an Vault.', 'For every request to Vault.') },
+  'Vault.tls': { label: L('TLS', 'TLS'), help: L('Zertifikatsprüfung der Verbindung.', 'Certificate check of the connection.') },
 
-  'ProviderSettings.enabled': { label: L('Aktiv', 'Enabled') },
-  'ProviderSettings.keyword': { label: L('Keyword', 'Keyword') },
-  'ProviderSettings.global': { label: L('Ohne Keyword', 'Without keyword') },
-  'ProviderSettings.weight': { label: L('Gewicht', 'Weight') },
-  'ProviderSettings.max_results': { label: L('Max. Ergebnisse', 'Max. results') },
-  'ProviderSettings.mode': { label: L('Modus', 'Mode') },
+  'ProviderSettings.enabled': { label: L('Aktiv', 'Enabled'), help: L('Ausgeschaltete Quellen liefern keine Ergebnisse.', 'Switched-off sources deliver no results.') },
+  'ProviderSettings.keyword': { label: L('Keyword', 'Keyword'), help: L('Begrenzt eine Suche auf diese Quelle, z. B. „f bericht“.', 'Limits a search to this source, e.g. "f report".') },
+  'ProviderSettings.global': { label: L('Ohne Keyword', 'Without keyword'), help: L('Auch in Suchen ohne Keyword mitsuchen.', 'Also take part in searches without a keyword.') },
+  'ProviderSettings.weight': { label: L('Gewicht', 'Weight'), help: L('Rangfolge gegenüber anderen Quellen; 1,0 ist neutral.', 'Ranking against other sources; 1.0 is neutral.') },
+  'ProviderSettings.max_results': { label: L('Max. Ergebnisse', 'Max. results'), help: L('Ergebnisse dieser Quelle pro Suche.', 'Results of this source per search.') },
+  'ProviderSettings.mode': { label: L('Modus', 'Mode'), help: L('„Nur lesen“ blendet alle ändernden Aktionen aus und verweigert sie.', '"Read-only" hides and refuses every action that changes something.') },
 
-  'ServiceConfig.name': { label: L('Name', 'Name') },
-  'ServiceConfig.enabled': { label: L('Aktiv', 'Enabled') },
-  'ServiceConfig.url': { label: L('Adresse', 'Address') },
-  'ServiceConfig.description': { label: L('Beschreibung', 'Description') },
-  'ServiceConfig.aliases': { label: L('Suchbegriffe', 'Search terms') },
-  'ServiceConfig.tags': { label: L('Tags', 'Tags') },
-  'ServiceConfig.icon': { label: L('Symbol', 'Icon') },
-  'ServiceConfig.keyword': { label: L('Keyword', 'Keyword') },
-  'ServiceConfig.mode': { label: L('Modus', 'Mode') },
-  'ServiceConfig.poll_interval': { label: L('Prüfintervall', 'Check interval') },
-  'ServiceConfig.timeout': { label: L('Zeitlimit', 'Timeout') },
-  'ServiceConfig.tls': { label: L('TLS', 'TLS') },
-  'ServiceConfig.health': { label: L('Erreichbarkeitsprüfung', 'Health check') },
+  'Integrations.services': { label: L('Webanwendungen', 'Web applications'), help: L('Lesezeichen mit Erreichbarkeitsprüfung.', 'Bookmarks with a health check.') },
 
-  'Tls.ca_file': { label: L('CA-Datei', 'CA file'), help: L('PEM-Datei mit zusätzlicher Zertifizierungsstelle.', 'PEM file with an additional CA.') },
-  'Tls.fingerprint_sha256': { label: L('Zertifikat-Fingerabdruck', 'Certificate fingerprint'), help: L('Genau dieses Zertifikat vertrauen (auch selbstsigniert).', 'Trust exactly this certificate (also self-signed).') },
-  'Tls.insecure_skip_verify': { label: L('Zertifikat nicht prüfen (unsicher)', 'Skip certificate check (insecure)') },
+  'ServiceConfig.name': { label: L('Name', 'Name'), help: L('Eindeutig innerhalb der Liste (Buchstaben, Ziffern, - _ .).', 'Unique within the list (letters, digits, - _ .).') },
+  'ServiceConfig.enabled': { label: L('Aktiv', 'Enabled'), help: L('Ausgeschaltet bleibt der Eintrag erhalten, erscheint aber nicht.', 'Switched off, the entry is kept but not shown.') },
+  'ServiceConfig.url': { label: L('Adresse', 'Address'), help: L('Die Seite, die der Launcher öffnet.', 'The page the launcher opens.') },
+  'ServiceConfig.description': { label: L('Beschreibung', 'Description'), help: L('Kurzer Text unter dem Titel.', 'Short text under the title.') },
+  'ServiceConfig.aliases': { label: L('Suchbegriffe', 'Search terms'), help: L('Weitere Begriffe, unter denen der Eintrag gefunden wird („fotos“ für Immich).', 'More terms the entry is found by ("photos" for Immich).') },
+  'ServiceConfig.tags': { label: L('Tags', 'Tags'), help: L('Freie Schlagwörter zum Gruppieren („media“, „k3s“).', 'Free tags for grouping ("media", "k3s").') },
+  'ServiceConfig.icon': { label: L('Symbol', 'Icon'), help: L('Name aus Simple Icons/Dashboard Icons („immich“) oder eine Bild-Adresse.', 'A Simple Icons/Dashboard Icons name ("immich") or an image address.') },
+  'ServiceConfig.keyword': { label: L('Keyword', 'Keyword'), help: L('Begrenzt eine Suche auf diesen Eintrag.', 'Limits a search to this entry.') },
+  'ServiceConfig.mode': { label: L('Modus', 'Mode'), help: L('„Nur lesen“ verweigert ändernde Aktionen.', '"Read-only" refuses actions that change something.') },
+  'ServiceConfig.poll_interval': { label: L('Prüfintervall', 'Check interval'), help: L('Wie oft der Zustand abgefragt wird; leer: Voreinstellung.', 'How often the state is checked; empty: default.') },
+  'ServiceConfig.timeout': { label: L('Zeitlimit', 'Timeout'), help: L('Für jede Anfrage; leer: Voreinstellung.', 'For every request; empty: default.') },
+  'ServiceConfig.tls': { label: L('TLS', 'TLS'), help: L('Zertifikatsprüfung der Verbindung.', 'Certificate check of the connection.') },
+  'ServiceConfig.health': { label: L('Erreichbarkeitsprüfung', 'Health check'), help: L('Welche Adresse und welche Antworten als „erreichbar“ gelten.', 'Which address and which answers count as "healthy".') },
 
-  'HealthCheck.enabled': { label: L('Prüfen', 'Check') },
-  'HealthCheck.path': { label: L('Pfad', 'Path') },
-  'HealthCheck.expect_status': { label: L('Erwartete Statuscodes', 'Expected status codes') },
+  'Tls.ca_file': { label: L('CA-Datei', 'CA file'), help: L('PEM-Datei mit einer zusätzlichen Zertifizierungsstelle (z. B. der eigenen); der Windows-Zertifikatsspeicher gilt immer.', 'PEM file with an additional CA (e.g. your own); the Windows certificate store always applies.') },
+  'Tls.fingerprint_sha256': { label: L('Zertifikat-Fingerabdruck', 'Certificate fingerprint'), help: L('Genau diesem Zertifikat vertrauen (auch selbstsigniert).', 'Trust exactly this certificate (also self-signed).') },
+  'Tls.insecure_skip_verify': { label: L('Zertifikat nicht prüfen (unsicher)', 'Skip certificate check (insecure)'), help: L('Jeder im Netzwerk kann dann Zugangsdaten mitlesen; besser den Fingerabdruck verwenden.', 'Anyone in the network can then read credentials; prefer the fingerprint.') },
+
+  'HealthCheck.enabled': { label: L('Prüfen', 'Check'), help: L('Den Dienst in der Statusübersicht prüfen.', 'Check the service in the status hub.') },
+  'HealthCheck.path': { label: L('Pfad', 'Path'), help: L('Relativ zur Adresse, z. B. „/api/health“; leer: „/“.', 'Relative to the address, e.g. "/api/health"; empty: "/".') },
+  'HealthCheck.expect_status': { label: L('Erwartete Statuscodes', 'Expected status codes'), help: L('Leer: jeder Code 2xx oder 3xx.', 'Empty: any 2xx or 3xx code.') },
 };
 
 /** Option labels for enum values, by type name and value. */
@@ -93,7 +96,7 @@ const options: Record<string, Text> = {
   'Theme.system': L('System', 'System'),
   'Theme.dark': L('Dunkel', 'Dark'),
   'Theme.light': L('Hell', 'Light'),
-  'Backdrop.none': L('Undurchsichtig', 'Opaque'),
+  'Backdrop.none': L('Deckend', 'Opaque'),
   'Backdrop.mica': L('Mica', 'Mica'),
   'Backdrop.acrylic': L('Acryl', 'Acrylic'),
   'Backdrop.blur': L('Weichzeichner', 'Blur'),
@@ -113,8 +116,8 @@ export function fieldLabel(type: string, key: string, lang: Lang): string {
 export function fieldHelp(type: string, key: string, lang: Lang, fallback?: string): string | undefined {
   const own = fields[`${type}.${key}`]?.help?.[lang];
   if (own) return own;
-  // Schema descriptions are English; show them in German only when nothing else exists.
-  return fallback;
+  // Schema descriptions are English: never mixed into the German interface.
+  return lang === 'en' ? fallback : undefined;
 }
 
 export function optionLabel(type: string, value: string, lang: Lang): string {

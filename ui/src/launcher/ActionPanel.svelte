@@ -13,8 +13,11 @@
   let selected = $state(0);
   let input: HTMLInputElement | undefined = $state();
 
+  // Positions in the full list decide the default keys; ids may repeat in hand-made data.
   const visible = $derived(
-    actions.filter((a) => actionLabel(a).toLowerCase().includes(filter.trim().toLowerCase())),
+    actions
+      .map((action, index) => ({ action, index }))
+      .filter(({ action }) => actionLabel(action).toLowerCase().includes(filter.trim().toLowerCase())),
   );
 
   $effect(() => {
@@ -33,8 +36,8 @@
     } else if (e.key === 'ArrowUp') {
       selected = Math.max(selected - 1, 0);
     } else if (e.key === 'Enter') {
-      const a = visible[selected];
-      if (a) onrun(a);
+      const v = visible[selected];
+      if (v && !e.repeat) onrun(v.action);
     } else if (e.key === 'Escape' || e.key === 'Tab') {
       onclose();
     } else {
@@ -55,7 +58,7 @@
     {onkeydown}
   />
   <ul role="listbox">
-    {#each visible as action, i (action.id)}
+    {#each visible as { action, index }, i (index)}
       <li
         role="option"
         aria-selected={i === selected}
@@ -68,7 +71,7 @@
         <span class="icon"><Icon icon={action.icon ?? { type: 'builtin', value: 'play' }} size={16} /></span>
         <span class="label">{actionLabel(action)}</span>
         {#if action.risk !== 'safe'}<span class="risk">{riskLabel(action.risk)}</span>{/if}
-        <kbd>{action.shortcut ?? defaultKeys[actions.indexOf(action)] ?? ''}</kbd>
+        <kbd>{action.shortcut ?? defaultKeys[index] ?? ''}</kbd>
       </li>
     {/each}
   </ul>

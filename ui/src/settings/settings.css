@@ -477,3 +477,50 @@ dl.about dd {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+.warnings {
+  margin: 0 0 12px;
+  padding: 10px 14px 10px 30px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+.banner.warning {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.banner.dialog {
+  background: var(--bg-solid);
+  box-shadow: var(--shadow);
+}
+
+.banner.dialog span {
+  flex: 1;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

@@ -4,59 +4,60 @@ use std::sync::Arc;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 
 use crate::commands_app::{AppCommand, run_app_command};
 use crate::launcher::{self, ShowReason};
 use crate::state::AppState;
 
-pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let state = app.state::<Arc<AppState>>();
-    let de = crate::appearance::ui_state(&state).language == "de";
-    let t = |de_text: &str, en_text: &str| {
-        if de {
-            de_text.to_owned()
-        } else {
-            en_text.to_owned()
-        }
-    };
+const TRAY_ID: &str = "main";
 
-    let open = MenuItem::with_id(
-        app,
-        "open",
-        t("Scry öffnen", "Open Scry"),
-        true,
-        None::<&str>,
-    )?;
-    let settings = MenuItem::with_id(
-        app,
-        "settings",
-        t("Einstellungen …", "Settings…"),
-        true,
-        None::<&str>,
-    )?;
-    let reload = MenuItem::with_id(
-        app,
-        "reload",
-        t("Konfiguration neu laden", "Reload configuration"),
-        true,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(app, "quit", t("Beenden", "Quit"), true, None::<&str>)?;
-    let menu = Menu::with_items(
+/// Menu texts: (id, German, English).
+pub const ENTRIES: [(&str, &str, &str); 4] = [
+    ("open", "Scry öffnen", "Open Scry"),
+    ("settings", "Einstellungen …", "Settings…"),
+    ("reload", "Konfiguration neu laden", "Reload configuration"),
+    ("quit", "Beenden", "Quit"),
+];
+
+/// The label of a menu entry in `language`.
+pub fn label(id: &str, language: &str) -> Option<&'static str> {
+    ENTRIES
+        .iter()
+        .find(|(i, _, _)| *i == id)
+        .map(|(_, de, en)| if language == "de" { *de } else { *en })
+}
+
+fn menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<Wry>> {
+    let item = |id: &str| {
+        MenuItem::with_id(
+            app,
+            id,
+            label(id, language).unwrap_or(id),
+            true,
+            None::<&str>,
+        )
+    };
+    Menu::with_items(
         app,
         &[
-            &open,
-            &settings,
-            &reload,
+            &item("open")?,
+            &item("settings")?,
+            &item("reload")?,
             &PredefinedMenuItem::separator(app)?,
-            &quit,
+            &item("quit")?,
         ],
-    )?;
+    )
+}
 
-    let mut builder = TrayIconBuilder::with_id("main")
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let state = app.state::<Arc<AppState>>();
+    let language = crate::appearance::ui_state(&state).language;
+    *state.tray_language.lock() = language;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Scry")
-        .menu(&menu)
+        .menu(&menu(app, language)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             let cmd = match event.id().as_ref() {
@@ -90,7 +91,42 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Labels the menu in `language` if it is not already. Call on the main thread.
+pub fn relabel(app: &AppHandle, language: &'static str) {
+    let state = app.state::<Arc<AppState>>();
+    let mut current = state.tray_language.lock();
+    if *current == language {
+        return;
+    }
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    match menu(app, language) {
+        Ok(m) => {
+            if tray.set_menu(Some(m)).is_ok() {
+                *current = language;
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "cannot relabel the tray menu"),
+    }
+}
+
 fn show(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || launcher::show(&handle, ShowReason::Explicit, None));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_in_both_languages() {
+        assert_eq!(label("quit", "de"), Some("Beenden"));
+        assert_eq!(label("quit", "en"), Some("Quit"));
+        assert_eq!(label("nope", "en"), None);
+        for (id, de, en) in ENTRIES {
+            assert!(!de.is_empty() && !en.is_empty(), "{id}");
+        }
+    }
 }

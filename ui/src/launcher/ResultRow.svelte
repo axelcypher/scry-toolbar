@@ -43,7 +43,8 @@
     </span>
     {#if item.subtitle}<span class="subtitle">{item.subtitle}</span>{/if}
   </span>
-  {#each item.badges ?? [] as badge (badge.text)}
+  <!-- Keyed by position: systems may send the same badge text twice. -->
+  {#each item.badges ?? [] as badge, i (i)}
     <span class="badge {badge.tone}">{badge.text}</span>
   {/each}
   <span class="meta">

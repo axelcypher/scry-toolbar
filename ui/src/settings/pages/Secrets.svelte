@@ -12,7 +12,7 @@
 
   async function refresh(): Promise<void> {
     try {
-      list = await settingsApi.listSecrets('scry/');
+      list = await settingsApi.listSecrets();
       error = '';
     } catch (e) {
       error = String(e);

@@ -12,14 +12,14 @@ This document describes the code as it is. Parts that later phases add are marke
 
 | Goal | Consequence |
 |---|---|
-| Opens instantly | The process stays resident; the window is created hidden at start-up and only shown *(phase 2)*. Local providers answer on every keystroke, remote ones are queried concurrently and stream in. |
+| Opens instantly | The process stays resident; the window is created hidden at start-up and only shown. Local providers answer on every keystroke, remote ones are queried concurrently and stream in. |
 | Low load | No work while hidden except the status poller *(phase 4)*; remote providers are only asked after a short pause in typing (`search.remote_debounce`). |
 | Never blocks | Every provider runs in its own task with a deadline (`search.timeout`); a slow, failing or panicking provider only affects its own results. |
 | Safe | Secrets never touch the config file, logs or error messages. Actions are checked and executed by the engine, not by the user interface. |
 | Testable | All logic lives in UI-free crates. Integrations are tested against mock HTTP servers. |
 | Configurable | One TOML file with a JSON schema, validated with readable messages, reloaded live. |
 
-## Processes *(phase 2 and 7)*
+## Processes
 
 ```text
 scry.exe (resident, tray)                         scryctl.exe (CLI)
@@ -40,11 +40,11 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 | `scry-net` | common, config | HTTP client per system: timeouts, retries of idempotent requests, TLS trust (Windows store, CA file, pinning), response size limits, classified errors without secrets. |
 | `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2), environment. |
 | `scry-core` | common, config, net, secrets | Domain model, keyword routing, ranking with frecency, concurrent streaming search, action policy, confirmation, audit log, history. |
-| `scry-win` *(phase 2)* | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme. |
+| `scry-win` | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme. |
 | `scry-local` *(phase 3)* | core, … | Local providers. |
 | `scry-integrations` *(phases 4–5)* | core, net, secrets, … | One module per homelab system. |
 | `scry-status`, `scry-ai`, `scry-ipc` *(phases 4, 6, 7)* | | Status hub, AI CLIs, named pipe. |
-| `app/` *(phase 2)* | everything above | Tauri glue: commands, events, windows, tray. |
+| `app/` | everything above | Tauri glue: commands, events, windows, tray. |
 
 `scry-core` knows no concrete provider; it uses `scry-net` and `scry-secrets` only to translate
 their errors into provider errors.
@@ -138,7 +138,7 @@ one JSON document per line.
 `scry-ai` starts the official CLIs (`claude -p`, `codex exec`) with the user's own login and
 streams their output. Scry never reads, copies or stores their credentials.
 
-## Windows specifics *(phase 2)*
+## Windows specifics
 
 | Problem | Approach |
 |---|---|

@@ -2,24 +2,39 @@
   import { onMount, tick } from 'svelte';
   import { Search, LoaderCircle, TriangleAlert, Settings as SettingsIcon } from '@lucide/svelte';
   import { api, isExecError, onConfigChanged, onHidden, onSearchUpdate, onShown } from '../lib/ipc';
-  import { actionLabel, setLanguage, t } from '../lib/i18n';
+  import { actionLabel, hotkeyErrorText, setLanguage, t } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
   import type { Action, ExecError, Ranked, SearchUpdate, UiState } from '../lib/types';
   import ActionPanel from './ActionPanel.svelte';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
-  import { applyUpdate, keepSelection, keyToCommand } from './logic';
+  import { applyUpdate, canConfirm, keepSelection, keyToCommand } from './logic';
+
+  /** Width from which the preview is shown next to the results without asking. */
+  const WIDE = 900;
 
   let ui = $state<UiState | null>(null);
   let query = $state('');
   let update = $state<SearchUpdate | null>(null);
   let selected = $state(0);
   let panelOpen = $state(false);
+  let detailsOpen = $state(false);
   let altHeld = $state(false);
   let toast = $state<{ text: string; tone: 'info' | 'error' } | null>(null);
-  let confirm = $state<{ itemId: string; actionId: string; token: string; prompt: string; dangerous: boolean } | null>(
-    null,
-  );
+  let confirm = $state<{
+    itemId: string;
+    actionId: string;
+    token: string;
+    prompt: string;
+    dangerous: boolean;
+    /** When the question appeared or, if Enter was still down then, when Enter was released. */
+    armedAt: number;
+    /** Enter was down when the question appeared; it must be released before it confirms. */
+    needsRelease: boolean;
+  } | null>(null);
+  /** An action is running; further Enter presses wait for it. */
+  let executing = $state(false);
+  let enterDown = false;
   let input = $state<HTMLInputElement>();
   let root = $state<HTMLElement>();
   let list = $state<HTMLElement>();
@@ -33,9 +48,15 @@
     (update?.providers ?? []).filter((p) => p.state === 'failed' || p.state === 'timed-out'),
   );
   const scope = $derived(update?.scope ?? []);
-  const showPreview = $derived(Boolean(ui?.preview && windowWidth >= 900 && current?.item.preview));
+  const wide = $derived(windowWidth >= WIDE);
+  const showPreview = $derived(
+    Boolean(current?.item.preview) && ((Boolean(ui?.preview) && wide) || detailsOpen),
+  );
   const configErrors = $derived(ui?.diagnostics.filter((d) => d.severity === 'error').length ?? 0);
   const isRecent = $derived(query.trim() === '' && items.length > 0);
+  const announcement = $derived(
+    update?.done ? (items.length ? t('results.count', { count: items.length }) : t('results.none')) : '',
+  );
 
   function showToast(text: string, tone: 'info' | 'error' = 'info'): void {
     toast = { text, tone };
@@ -57,20 +78,34 @@
     switch (e.error) {
       case 'unknown-item':
         return t('error.unknown-item');
+      case 'unknown-action':
+        return t('error.unknown-action');
       case 'read-only':
         return t('error.read-only', { provider: e.provider ?? '' });
       case 'not-allowed':
         return t('error.not-allowed');
       case 'audit-unavailable':
         return t('error.audit-unavailable');
+      case 'platform': {
+        const known = ['not-found', 'clipboard-busy', 'timeout', 'unavailable', 'failed'];
+        const code = known.includes(e.code ?? '') ? e.code! : 'failed';
+        const text = t(`error.platform.${code}` as Parameters<typeof t>[0], {
+          target: e.target ?? '',
+          detail: e.detail ?? e.message,
+        });
+        return code === 'failed' && e.target ? `${text} (${e.target})` : text;
+      }
+      case 'provider':
+        return t('error.provider', { detail: e.message });
       default:
         return e.message;
     }
   }
 
   async function runAction(ranked: Ranked | undefined, action: Action | undefined, token: string | null = null) {
-    if (!ranked || !action) return;
+    if (!ranked || !action || executing) return;
     panelOpen = false;
+    executing = true;
     try {
       const outcome = await api.execute(ranked.item.id, action.id, token, query);
       confirm = null;
@@ -83,15 +118,18 @@
       } else if (outcome.refresh) {
         search(query);
       }
-      if (outcome.message) showToast(outcome.message);
+      if (outcome.code === 'copied') showToast(t('toast.copied'));
+      else if (outcome.message) showToast(outcome.message);
     } catch (e) {
       if (isExecError(e) && e.error === 'confirmation-required' && e.token) {
         confirm = {
           itemId: ranked.item.id,
           actionId: action.id,
           token: e.token,
-          prompt: e.prompt ?? actionLabel(action),
+          prompt: t('confirm.prompt', { action: actionLabel(action), item: ranked.item.title }),
           dangerous: e.risk === 'dangerous',
+          armedAt: Date.now(),
+          needsRelease: enterDown,
         };
       } else if (isExecError(e)) {
         confirm = null;
@@ -99,6 +137,8 @@
       } else {
         showToast(String(e), 'error');
       }
+    } finally {
+      executing = false;
     }
   }
 
@@ -121,13 +161,23 @@
     selected = Math.min(Math.max(selected + by * step, 0), Math.max(items.length - 1, 0));
   }
 
+  /** Whether Enter was already down before this key event (seen in the capture phase). */
+  let enterWasDown = false;
+
+  function trackKeys(e: KeyboardEvent): void {
+    enterWasDown = enterDown;
+    if (e.key === 'Enter') enterDown = true;
+  }
+
   function onkeydown(e: KeyboardEvent): void {
     altHeld = e.altKey;
+    const wasDown = enterWasDown;
     if (panelOpen) return; // the panel handles its own keys
     if (confirm) {
       if (e.key === 'Enter') {
         e.preventDefault();
-        confirmNow();
+        // A held or bouncing Enter must not answer the question it just raised.
+        if (!e.repeat && !wasDown && canConfirm(confirm, Date.now(), executing)) confirmNow();
         return;
       }
       if (e.key === 'Escape') {
@@ -148,7 +198,12 @@
         page(cmd.by);
         break;
       case 'run':
-        void runAction(current, current?.item.actions[cmd.action] ?? current?.item.actions[0]);
+        if (e.repeat) break; // a held Enter runs an action once
+        // Ctrl/Shift+Enter run the second/third action only; there is no fallback to the first.
+        void runAction(current, current?.item.actions[cmd.action]);
+        break;
+      case 'details':
+        detailsOpen = !detailsOpen;
         break;
       case 'run-nth': {
         const r = items[cmd.index];
@@ -189,6 +244,10 @@
 
   function onkeyup(e: KeyboardEvent): void {
     altHeld = e.altKey;
+    if (e.key === 'Enter') {
+      enterDown = false;
+      if (confirm?.needsRelease) confirm = { ...confirm, needsRelease: false, armedAt: Date.now() };
+    }
   }
 
   $effect(() => {
@@ -216,8 +275,10 @@
         if (s.reset) {
           query = s.query ?? '';
           selected = 0;
-          search(query);
         }
+        // Hiding cancelled the last search; results and states may be outdated. The selection is
+        // kept when the same results come back.
+        search(query);
         void tick().then(() => {
           input?.focus();
           input?.select();
@@ -227,6 +288,7 @@
         panelOpen = false;
         confirm = null;
         altHeld = false;
+        enterDown = false;
       }),
       onConfigChanged((s) => {
         ui = s;
@@ -250,14 +312,22 @@
   });
 </script>
 
-<svelte:window {onkeydown} {onkeyup} onblur={() => (altHeld = false)} />
+<svelte:window
+  onkeydowncapture={trackKeys}
+  {onkeydown}
+  {onkeyup}
+  onblur={() => {
+    altHeld = false;
+    enterDown = false;
+  }}
+/>
 
 <main class="launcher" class:alt-held={altHeld} bind:this={root}>
   <header class="bar">
     <span class="search-icon" aria-hidden="true">
       {#if pending}<LoaderCircle size={20} class="spin" />{:else}<Search size={20} />{/if}
     </span>
-    {#each scope as s (s)}<span class="scope">{s}</span>{/each}
+    {#each scope as s, i (i)}<span class="scope">{s}</span>{/each}
     <input
       bind:this={input}
       bind:value={query}
@@ -273,7 +343,7 @@
       aria-controls="results"
       aria-activedescendant={items.length ? `result-${selected}` : undefined}
     />
-    <button class="icon-button" title="Ctrl+," aria-label="Settings" onclick={() => api.openSettings()}>
+    <button class="icon-button" title="{t('settings.open')} (Ctrl+,)" aria-label={t('settings.open')} onclick={() => api.openSettings()}>
       <SettingsIcon size={16} />
     </button>
   </header>
@@ -281,12 +351,15 @@
   {#if ui?.hotkey_error || configErrors > 0}
     <div class="notice" role="status">
       <TriangleAlert size={14} />
-      {#if ui?.hotkey_error}<span>{t('hotkey.error', { error: ui.hotkey_error })}</span>{/if}
+      {#if ui?.hotkey_error}<span>{hotkeyErrorText(ui.hotkey_error)}</span>{/if}
       {#if configErrors > 0}
         <button class="link" onclick={() => api.openSettings('diagnostics')}>{t('config.errors', { count: configErrors })}</button>
       {/if}
     </div>
   {/if}
+
+  <!-- Always present, so screen readers announce the changing count. -->
+  <div class="sr-only" aria-live="polite">{announcement}</div>
 
   {#if items.length > 0}
     <div class="body" class:with-preview={showPreview}>
@@ -315,6 +388,17 @@
     </div>
   {/if}
 
+  {#if detailsOpen && problems.length > 0}
+    <section class="problems" aria-label={t('problems.title')}>
+      <h2>{t('problems.title')}</h2>
+      <ul>
+        {#each problems as p (p.id)}
+          <li><strong>{p.name}</strong>: {p.state === 'failed' ? p.error.message : t('provider.timeout')}</li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
   {#if confirm}
     <div class="confirm" class:dangerous={confirm.dangerous} role="alertdialog">
       <strong>{confirm.dangerous ? t('confirm.dangerous') : t('confirm.change')}:</strong>
@@ -329,15 +413,15 @@
         <span class="toast {toast.tone}" role="status">{toast.text}</span>
       {:else}
         {#each problems as p (p.id)}
-          <span class="problem" title={p.state === 'failed' ? p.error.message : t('provider.timeout')}>
+          <button class="problem" title={p.state === 'failed' ? p.error.message : t('provider.timeout')} onclick={() => (detailsOpen = !detailsOpen)} aria-expanded={detailsOpen}>
             <TriangleAlert size={12} />{p.name}: {p.state === 'failed' ? t('provider.failed') : t('provider.timeout')}
-          </span>
+          </button>
         {/each}
       {/if}
       <span class="spacer"></span>
       <span class="hints">
         <kbd>↑↓</kbd> {t('hint.navigate')} <kbd>↵</kbd> {t('hint.run')} <kbd>Tab</kbd> {t('hint.actions')}
-        <kbd>?</kbd> {t('hint.help')}
+        <kbd>Ctrl+I</kbd> {t('hint.details')} <kbd>?</kbd> {t('hint.help')}
       </span>
     </footer>
   {/if}
@@ -423,6 +507,43 @@
   .icon-button:hover {
     background: var(--surface-hover);
     color: var(--text);
+  }
+
+  .icon-button:focus-visible,
+  .problem:focus-visible,
+  .link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .problems {
+    padding: 8px 16px;
+    border-top: 1px solid var(--border);
+    font-size: 0.82em;
+  }
+
+  .problems h2 {
+    margin: 0 0 4px;
+    font-size: 1em;
+    color: var(--warning);
+  }
+
+  .problems ul {
+    list-style: none;
+  }
+
+  .problems li {
+    overflow-wrap: anywhere;
+    color: var(--text-dim);
   }
 
   .notice {
@@ -528,7 +649,12 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
     color: var(--warning);
+    cursor: pointer;
   }
 
   .toast.info {

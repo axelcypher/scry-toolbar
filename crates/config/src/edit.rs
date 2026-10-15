@@ -7,7 +7,9 @@
 //! in place.
 //!
 //! [`save`] writes atomically (temporary file, then rename), keeps the previous file as
-//! `scry.toml.bak`, and refuses to write a result that does not load cleanly.
+//! `scry.toml.bak`, keeps the file's line endings, and refuses to write a result that adds a
+//! configuration error. [`save_if_unchanged`] also refuses when the file changed since the
+//! settings window read it (its [`revision`]), so edits made by hand are not overwritten.
 
 use std::path::{Path, PathBuf};
 
@@ -61,13 +63,52 @@ pub enum EditError {
     Parse(String),
     #[error("{path}: {message}")]
     Path { path: String, message: String },
+    /// The change adds these errors.
     #[error("the change would make the configuration invalid")]
     Invalid(Vec<Diagnostic>),
+    #[error("the file was changed by someone else in the meantime")]
+    Conflict,
     #[error("cannot write {path}: {source}")]
     Io {
         path: String,
         source: std::io::Error,
     },
+}
+
+impl EditError {
+    /// Stable code for the user interface (`parse`, `path`, `invalid`, `conflict`, `io`).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Parse(_) => "parse",
+            Self::Path { .. } => "path",
+            Self::Invalid(_) => "invalid",
+            Self::Conflict => "conflict",
+            Self::Io { .. } => "io",
+        }
+    }
+}
+
+/// Identifies a version of the file's text (FNV-1a over the bytes): what the settings window
+/// read, to detect changes made in between.
+pub fn revision(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}-{}", text.len())
+}
+
+/// Reads the file; a missing file is empty.
+pub fn read(path: &Path) -> Result<String, EditError> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(source) => Err(EditError::Io {
+            path: path.display().to_string(),
+            source,
+        }),
+    }
 }
 
 fn render(path: &[PathSegment]) -> String {
@@ -92,6 +133,7 @@ pub fn apply(text: &str, ops: &[EditOp]) -> Result<String, EditError> {
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| EditError::Parse(e.message().to_owned()))?;
+    let crlf = text.contains("\r\n");
     for op in ops {
         if op.path.is_empty() {
             return Err(EditError::Path {
@@ -108,35 +150,57 @@ pub fn apply(text: &str, ops: &[EditOp]) -> Result<String, EditError> {
             None => remove(doc.as_item_mut(), &op.path).map_err(|m| err(&m))?,
         }
     }
-    Ok(doc.to_string())
+    let out = doc.to_string();
+    // New lines come out with LF; a file written with CRLF (Notepad) keeps CRLF throughout.
+    Ok(if crlf {
+        out.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        out
+    })
 }
 
 /// Applies the operations to the file at `path`, validates the result and writes it.
 ///
-/// The write is refused with [`EditError::Invalid`] if the result is not valid TOML or has more
-/// errors than the current file (so a pre-existing mistake elsewhere does not block saving).
+/// The write is refused with [`EditError::Invalid`] if the result is not valid TOML or has an
+/// error the current file does not have (a pre-existing mistake elsewhere does not block saving,
+/// but fixing one mistake does not excuse a new one).
 pub fn save(path: &Path, ops: &[EditOp]) -> Result<Loaded, EditError> {
-    let current = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(source) => {
-            return Err(EditError::Io {
-                path: path.display().to_string(),
-                source,
-            });
-        }
-    };
+    save_if_unchanged(path, ops, None)
+}
+
+/// [`save`], but only if the file still has the `expected` [`revision`].
+pub fn save_if_unchanged(
+    path: &Path,
+    ops: &[EditOp],
+    expected: Option<&str>,
+) -> Result<Loaded, EditError> {
+    let current = read(path)?;
+    if expected.is_some_and(|r| r != revision(&current)) {
+        return Err(EditError::Conflict);
+    }
     let before = load_str(&current);
     let text = apply(&current, ops)?;
     let after = load_str(&text);
-    let errors = |l: &Loaded| {
+    let errors = |l: &Loaded| -> Vec<Diagnostic> {
         l.diagnostics
             .iter()
             .filter(|d| d.severity == Severity::Error)
-            .count()
+            .cloned()
+            .collect()
     };
-    if after.fatal || errors(&after) > errors(&before) {
+    let old = errors(&before);
+    let added: Vec<Diagnostic> = errors(&after)
+        .into_iter()
+        .filter(|d| {
+            !old.iter()
+                .any(|o| o.path == d.path && o.message == d.message)
+        })
+        .collect();
+    if after.fatal {
         return Err(EditError::Invalid(after.diagnostics));
+    }
+    if !added.is_empty() {
+        return Err(EditError::Invalid(added));
     }
     write_atomic(path, &current, &text)?;
     Ok(after)
@@ -235,15 +299,31 @@ fn set(
                     } else if let Some(slot) = array.get_mut(*i) {
                         *slot = v;
                     }
-                    Ok(())
-                } else {
-                    Err("cannot set a key inside an inline array element".to_owned())
+                    return Ok(());
                 }
+                // A key inside an element: `services = [{ name = "a", â€¦ }]`.
+                if *i == array.len() {
+                    array.push(Value::InlineTable(InlineTable::new()));
+                }
+                let slot = array.get_mut(*i).ok_or_else(|| format!("no element {i}"))?;
+                if !slot.is_inline_table() {
+                    return Err(format!("element {i} is not a table"));
+                }
+                let mut wrapped = Item::Value(std::mem::replace(slot, Value::from(false)));
+                // Everything below an inline value has to stay inline.
+                let result = set(&mut wrapped, rest, value, INLINE_DEPTH);
+                if let Item::Value(v) = wrapped {
+                    *slot = v;
+                }
+                result
             }
             _ => Err(format!("index {i} used on a value that is not a list")),
         },
     }
 }
+
+/// Depth that makes [`set`] and [`new_item`] create only inline values.
+const INLINE_DEPTH: usize = 100;
 
 fn implicit_table() -> Table {
     let mut t = Table::new();
@@ -293,6 +373,28 @@ fn merge(item: &mut Item, value: &serde_json::Value, depth: usize) {
                 }
             }
         }
+        (Item::Value(Value::Array(array)), serde_json::Value::Array(values))
+            if values.iter().all(serde_json::Value::is_object)
+                && array.iter().all(Value::is_inline_table) =>
+        {
+            // Inline entries are merged one by one as well, keeping their formatting.
+            while array.len() > values.len() {
+                array.remove(array.len() - 1);
+            }
+            for (i, v) in values.iter().enumerate() {
+                if i == array.len() {
+                    array.push(to_value(v));
+                    continue;
+                }
+                if let Some(slot) = array.get_mut(i) {
+                    let mut wrapped = Item::Value(std::mem::replace(slot, Value::from(false)));
+                    merge(&mut wrapped, v, INLINE_DEPTH);
+                    if let Item::Value(back) = wrapped {
+                        *slot = back;
+                    }
+                }
+            }
+        }
         (Item::Value(existing), v) if !v.is_object() => {
             // Keep the decoration (comments) of the old value.
             let decor = existing.decor().clone();
@@ -316,7 +418,7 @@ fn new_item(value: &serde_json::Value, depth: usize) -> Item {
             let mut t = Table::new();
             for (k, v) in map {
                 if !v.is_null() {
-                    // Nested objects of a section become inline tables (`tls = { … }`).
+                    // Nested objects of a section become inline tables (`tls = { â€¦ }`).
                     let item = if v.is_object() {
                         Item::Value(to_value(v))
                     } else {
@@ -559,6 +661,102 @@ mod tests {
         )
         .unwrap();
         assert!(fresh.exists());
+    }
+
+    #[test]
+    fn inline_entries_are_editable() {
+        let text = "[integrations]\nservices = [{ name = \"a\", url = \"https://a.example.internal\" }] # mine\n";
+        let out = apply(
+            text,
+            &ops(json!([
+                {"path": ["integrations", "services", 0, "url"], "value": "https://b.example.internal"},
+                {"path": ["integrations", "services", 0, "tls", "insecure_skip_verify"], "value": true},
+                {"path": ["integrations", "services", 1], "value": {"name": "c", "url": "https://c.example.internal"}}
+            ])),
+        )
+        .unwrap();
+        let l = load_str(&out);
+        assert!(
+            l.diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "{out}\n{:?}",
+            l.diagnostics
+        );
+        let services = &l.config.integrations.services;
+        assert_eq!(services.len(), 2, "{out}");
+        assert_eq!(services[0].url.to_string(), "https://b.example.internal/");
+        assert!(services[0].tls.insecure_skip_verify);
+        assert!(out.contains("# mine"), "{out}");
+        // Whole entries are merged, too.
+        let out = apply(
+            text,
+            &ops(json!([{"path": ["integrations", "services"], "value": [{"name": "a", "url": "https://z.example.internal"}]}])),
+        )
+        .unwrap();
+        assert!(out.contains("services = [{"), "stays inline: {out}");
+        assert!(out.contains("z.example.internal"));
+    }
+
+    #[test]
+    fn line_endings_are_kept() {
+        let text = "version = 1\r\n\r\n[general]\r\nhotkey = \"Alt+Space\"\r\n";
+        let out = apply(
+            text,
+            &ops(json!([{"path": ["appearance", "width"], "value": 900}])),
+        )
+        .unwrap();
+        assert!(!out.replace("\r\n", "").contains('\n'), "{out:?}");
+        let lf = apply(
+            "version = 1\n",
+            &ops(json!([{"path": ["appearance", "width"], "value": 900}])),
+        )
+        .unwrap();
+        assert!(!lf.contains('\r'));
+    }
+
+    #[test]
+    fn a_new_error_is_refused_even_when_another_one_is_fixed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scry.toml");
+        std::fs::write(&path, "[general]\nhotkey = \"Banana\"\n").unwrap();
+        let err = save(
+            &path,
+            &ops(json!([
+                {"path": ["general", "hotkey"], "value": "Ctrl+Space"},
+                {"path": ["appearance", "accent"], "value": "not a colour"}
+            ])),
+        )
+        .unwrap_err();
+        match err {
+            EditError::Invalid(added) => {
+                assert_eq!(added.len(), 1, "{added:?}");
+                assert_eq!(added[0].path, "appearance.accent");
+            }
+            other => panic!("{other:?}"),
+        }
+        // The old error alone does not block an unrelated change.
+        save(
+            &path,
+            &ops(json!([{"path": ["appearance", "width"], "value": 900}])),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn changes_made_in_between_are_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scry.toml");
+        std::fs::write(&path, BASE).unwrap();
+        let seen = revision(&read(&path).unwrap());
+        assert_eq!(revision(BASE), seen);
+        std::fs::write(&path, format!("{BASE}\n[appearance]\nwidth = 800\n")).unwrap();
+        let op = ops(json!([{"path": ["general", "autostart"], "value": false}]));
+        let err = save_if_unchanged(&path, &op, Some(&seen)).unwrap_err();
+        assert!(matches!(err, EditError::Conflict));
+        assert_eq!(err.code(), "conflict");
+        let fresh = revision(&read(&path).unwrap());
+        save_if_unchanged(&path, &op, Some(&fresh)).unwrap();
+        // A missing file has the revision of the empty text.
+        assert_eq!(read(&dir.path().join("none.toml")).unwrap(), "");
     }
 
     #[test]
