@@ -20,8 +20,10 @@
   const label = $derived(fieldLabel(type, info.key, lang));
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
+  // An empty field shows what applies: the default, or "off" where an empty text switches the
+  // feature off and the field holds that empty text.
   const placeholder = $derived(
-    info.emptyDisables
+    info.emptyDisables && value === ''
       ? tx('empty.off')
       : info.default !== undefined && typeof info.default !== 'object'
         ? String(info.default)
@@ -246,7 +248,7 @@
           onchange={(e) => setText(e.currentTarget.value)}
         />
         {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
-        {#if info.emptyDisables && typeof info.default === 'string' && value !== info.default}
+        {#if info.emptyDisables && typeof info.default === 'string' && typeof value === 'string' && value !== info.default}
           <!-- Empty switches it off, so the default needs its own way back. -->
           <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.default', { value: info.default })}</button>
         {/if}

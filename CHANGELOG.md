@@ -41,6 +41,12 @@
 
 ### Phase 4 – review round 1 (8.0) fixed
 
+- Status hub: opening the launcher while the configuration reloads can no longer deadlock; a
+  check that appears with a problem (a restarting container, a pod) is confirmed over two polls
+  like any other change to worse, also when the bad state changes on the way; a system that has
+  not answered yet is "unknown", not "ok"; "Show all" (`! *`) lists every check; links of checks
+  open only web addresses; the status line reaches the launcher and the tray only when it
+  changes.
 - PBS reads the backup groups per datastore: an unreadable datastore (not mounted, maintenance,
   no rights) is reported with its reason, the others stay searchable and checked. Kubernetes and
   Komodo keep the lists that answered; a forbidden namespace or a failing list is an "unknown"
@@ -60,6 +66,15 @@
   launcher guide, a phase 4 section in `SECURITY.md`.
 - Reviewer tests adopted (`crates/integrations/tests/review_phase4_v1.rs`,
   `ui/src/review/phase-4-attempt-1.test.ts`).
+
+### Phase 3 follow-up (8.9) and phase 2 follow-up (8.7) fixed
+
+- The "Default" button of the fallback search also works when the file switches it off
+  (`fallback = ""`); an empty text is a value of its own when the window compares edits.
+- A text among web search engines in an inline list keeps the positions of the others; warnings
+  about vault paths and keyword collisions name the place in the file.
+- The same vault folder configured twice (or also detected) is indexed once; `o` says when vaults
+  are still being looked at; folders with a dot in their name count for the Start menu watcher.
 
 ### Phase 3 – review round 2 (8.7) and phase 2 follow-up (8.9) fixed
 
