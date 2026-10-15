@@ -12,9 +12,15 @@
 
 pub mod calc;
 pub mod calc_provider;
+pub mod files;
+#[cfg(windows)]
+pub mod files_win;
 pub mod obsidian;
 pub mod web;
 
 pub use calc_provider::CalcProvider;
+pub use files::{FileHit, FileIndex, FileIndexError, FilesProvider};
+#[cfg(windows)]
+pub use files_win::EverythingIndex;
 pub use obsidian::ObsidianProvider;
 pub use web::{WebSearchProvider, web_providers};
