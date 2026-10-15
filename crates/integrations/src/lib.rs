@@ -9,8 +9,12 @@
 //! |---|---|---|
 //! | `services` | [`services`] | `web` |
 //! | `proxmox` | [`proxmox`] | `px` |
+//! | `pbs` | [`pbs`] | `pbs` |
+//! | `glances` | [`glances`] | `gl` |
 
 pub mod common;
+pub mod glances;
+pub mod pbs;
 pub mod proxmox;
 pub mod services;
 
@@ -68,6 +72,27 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
                 out.providers
                     .push(Arc::new(proxmox::ProxmoxProvider(p.clone())));
                 out.sources.push(p);
+            }
+            Err(e) => out.failed.push((id, e.message)),
+        }
+    }
+    for cfg in config.pbs.iter().filter(|c| c.enabled) {
+        let id = common::provider_id(&pbs::KIND, &cfg.name);
+        match pbs::Pbs::new(cfg.clone(), ctx.clone()) {
+            Ok(p) => {
+                out.providers.push(Arc::new(pbs::PbsProvider(p.clone())));
+                out.sources.push(p);
+            }
+            Err(e) => out.failed.push((id, e.message)),
+        }
+    }
+    for cfg in config.glances.iter().filter(|c| c.enabled) {
+        let id = common::provider_id(&glances::KIND, &cfg.name);
+        match glances::Glances::new(cfg.clone(), ctx.clone()) {
+            Ok(g) => {
+                out.providers
+                    .push(Arc::new(glances::GlancesProvider(g.clone())));
+                out.sources.push(g);
             }
             Err(e) => out.failed.push((id, e.message)),
         }

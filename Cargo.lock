@@ -3807,6 +3807,8 @@ name = "scry-integrations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
+ "futures",
  "parking_lot",
  "scry-common",
  "scry-config",
