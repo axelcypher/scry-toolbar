@@ -290,19 +290,25 @@ impl VaultClient {
             }
             segments.push("login");
         }
-        self.http.register_secret(secret_id.expose());
-        // The body holds the secret id: build it in a buffer that is wiped afterwards.
-        let body = zeroize::Zeroizing::new(
-            serde_json::to_vec(
-                &serde_json::json!({ "role_id": role_id, "secret_id": secret_id.expose() }),
-            )
-            .map_err(|e| SecretError::VaultLogin(e.to_string()))?,
-        );
+        self.http
+            .set_secret("approle-secret-id", secret_id.expose());
+        // Serialised straight from borrowed strings (no intermediate JSON value holding a copy);
+        // the buffer is handed to the HTTP stack, which does not wipe its own copies.
+        #[derive(serde::Serialize)]
+        struct Login<'a> {
+            role_id: &'a str,
+            secret_id: &'a str,
+        }
+        let body = serde_json::to_vec(&Login {
+            role_id: &role_id,
+            secret_id: secret_id.expose(),
+        })
+        .map_err(|e| SecretError::VaultLogin(e.to_string()))?;
         let mut request = self
             .http
             .request_url(Method::POST, url)
             .header(scry_net::header::CONTENT_TYPE, "application/json")
-            .body(body.to_vec());
+            .body(body);
         if let Some(ns) = &self.config.namespace {
             request = request.header("X-Vault-Namespace", ns);
         }

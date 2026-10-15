@@ -68,7 +68,8 @@ pub struct HttpOptions {
     pub connect_timeout: Duration,
     pub tls: Tls,
     pub retry: RetryPolicy,
-    /// Follow redirects (at most 5). Off for APIs: a redirect to a login page is an error.
+    /// Follow redirects within the same origin (at most 5); a redirect to another host is
+    /// returned as response instead. Off for APIs: a redirect to a login page is an error.
     pub follow_redirects: bool,
 }
 
@@ -83,6 +84,12 @@ impl Default for HttpOptions {
         }
     }
 }
+
+/// A remembered secret, optionally in a named slot.
+type SecretSlot = (Option<&'static str>, zeroize::Zeroizing<String>);
+
+/// Most secrets remembered per connection.
+const MAX_SECRETS: usize = 64;
 
 /// Largest response body read for a successful request.
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -102,7 +109,7 @@ pub struct Http {
     base: HttpUrl,
     retry: RetryPolicy,
     service: String,
-    secrets: Arc<RwLock<Vec<zeroize::Zeroizing<String>>>>,
+    secrets: Arc<RwLock<Vec<SecretSlot>>>,
 }
 
 impl std::fmt::Debug for Http {
@@ -123,7 +130,21 @@ impl Http {
     ) -> Result<Self, NetError> {
         let tls = client_config(&options.tls)?;
         let redirect = if options.follow_redirects {
-            reqwest::redirect::Policy::limited(5)
+            // Only within the same origin (scheme, host, port): credential headers set with
+            // `secret_header` must never reach another host.
+            reqwest::redirect::Policy::custom(|attempt| {
+                let same_origin = attempt
+                    .previous()
+                    .first()
+                    .is_some_and(|first| first.origin() == attempt.url().origin());
+                if attempt.previous().len() > 5 {
+                    attempt.error("too many redirects")
+                } else if same_origin {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            })
         } else {
             reqwest::redirect::Policy::none()
         };
@@ -148,13 +169,32 @@ impl Http {
     /// Remembers a credential of this connection so it never appears in an error message.
     /// Values shorter than four characters are ignored (see [`redact::text`]).
     pub fn register_secret(&self, value: &str) {
+        self.store_secret(None, value);
+    }
+
+    /// Like [`Http::register_secret`], but replaces the previous value of the same `slot`
+    /// (a renewed token replaces the old one instead of piling up).
+    pub fn set_secret(&self, slot: &'static str, value: &str) {
+        self.store_secret(Some(slot), value);
+    }
+
+    fn store_secret(&self, slot: Option<&'static str>, value: &str) {
         if value.len() < 4 {
             return;
         }
         let mut secrets = self.secrets.write();
-        if !secrets.iter().any(|s| s.as_str() == value) {
-            secrets.push(zeroize::Zeroizing::new(value.to_owned()));
+        if let Some(slot) = slot {
+            secrets.retain(|(s, _)| *s != Some(slot));
+        } else if secrets.iter().any(|(_, s)| s.as_str() == value) {
+            return;
         }
+        // A bounded list: the oldest unnamed entries go first.
+        if secrets.len() >= MAX_SECRETS
+            && let Some(pos) = secrets.iter().position(|(s, _)| s.is_none())
+        {
+            secrets.remove(pos);
+        }
+        secrets.push((slot, zeroize::Zeroizing::new(value.to_owned())));
     }
 
     /// Adds a header that carries a credential: marked sensitive (hidden in `Debug` output of
@@ -165,7 +205,8 @@ impl Http {
         name: &'static str,
         value: &str,
     ) -> Result<RequestBuilder, NetError> {
-        self.register_secret(value);
+        // One slot per header: a renewed token replaces the previous one.
+        self.set_secret(name, value);
         let mut header = HeaderValue::from_str(value).map_err(|_| {
             NetError::Config(format!(
                 "the credential for {name} contains characters not allowed in a header"
@@ -178,10 +219,7 @@ impl Http {
     /// Removes registered secrets from an error.
     fn scrub(&self, error: NetError) -> NetError {
         let secrets = self.secrets.read();
-        if secrets.is_empty() {
-            return error;
-        }
-        let values: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+        let values: Vec<&str> = secrets.iter().map(|(_, s)| s.as_str()).collect();
         error.redact(&values)
     }
 
@@ -273,13 +311,15 @@ impl Http {
                 }
                 Err(e) => (classify(&self.service, &url, e), None),
             };
+            // Scrubbed before anything else sees it, the debug log included.
+            let error = self.scrub(error);
             let retry = attempt < attempts && pending.is_some() && error.is_transient();
             tracing::debug!(
                 service = %self.service, %method, url = %redact::url(&url), attempt,
                 ms = elapsed.as_millis() as u64, error = %error, retry, "request failed"
             );
             if !retry {
-                return Err(self.scrub(error));
+                return Err(error);
             }
             tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
         }
@@ -469,6 +509,52 @@ mod tests {
         assert_eq!(e.kind(), ErrorKind::Unauthorized);
     }
 
+    #[tokio::test]
+    async fn redirects_follow_only_the_same_origin() {
+        let server = MockServer::start().await;
+        let other = MockServer::start().await;
+        Mock::given(path("/api/moved"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/api/here"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/here"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/away"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("{}/steal", other.uri())),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/steal"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&other)
+            .await;
+        let base: HttpUrl = format!("{}/api", server.uri()).parse().unwrap();
+        let options = HttpOptions {
+            follow_redirects: true,
+            retry: RetryPolicy::NONE,
+            ..HttpOptions::default()
+        };
+        let h = Http::new("Test", base, &options).unwrap();
+        let v: serde_json::Value = h.get_json("moved").await.unwrap();
+        assert!(v.is_object());
+        let r = h
+            .send(
+                h.secret_header(h.get("away").unwrap(), "X-Vault-Token", "hvs.secret")
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r.status(),
+            302,
+            "the cross-origin redirect is returned, not followed"
+        );
+    }
     #[tokio::test]
     async fn redirects_are_not_followed_by_default() {
         let server = MockServer::start().await;

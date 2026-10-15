@@ -750,3 +750,69 @@ async fn max_results_are_respected() {
     let (u, _) = last(s.engine.search("item")).await;
     assert_eq!(u.items.len(), 5);
 }
+
+#[tokio::test]
+async fn confirmation_tokens_expire() {
+    let px = Arc::new(Mock::new("px", &[]).items(vec![vm_item()]));
+    let cfg = EngineConfig {
+        confirmation_ttl: Duration::from_millis(50),
+        ..config()
+    };
+    let s = setup(vec![px.clone()], cfg, IndexMap::new());
+    let _ = last(s.engine.search("web")).await;
+    let Err(ExecError::ConfirmationRequired { token, .. }) =
+        s.engine.execute("px:vm/100", "vm.stop", None, "web").await
+    else {
+        panic!("confirmation expected");
+    };
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let e = s
+        .engine
+        .execute("px:vm/100", "vm.stop", Some(&token), "web")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e, ExecError::ConfirmationRequired { .. }),
+        "an expired token confirms nothing"
+    );
+    assert!(px.executed.lock().is_empty());
+}
+
+#[tokio::test]
+async fn maintain_prunes_old_audit_entries() {
+    let s = setup(Vec::new(), config(), IndexMap::new());
+    let old = AuditEntry {
+        at: 0,
+        provider: "p".into(),
+        item_id: "p:x".into(),
+        item_title: "x".into(),
+        action_id: "a".into(),
+        action_title: "A".into(),
+        risk: Risk::Change,
+        outcome: AuditOutcome::Ok,
+        message: None,
+    };
+    s.history.audit(&old).unwrap();
+    s.engine.maintain();
+    assert!(s.history.audit_entries(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn audit_without_history_refuses_changes() {
+    let px = Arc::new(Mock::new("px", &[]).items(vec![vm_item()]));
+    let platform = Arc::new(RecordingPlatform::default());
+    let engine = Engine::new(platform, None, config());
+    engine.set_providers(vec![px.clone()], &IndexMap::new());
+    let _ = last(engine.search("web")).await;
+    let e = engine
+        .execute("px:vm/100", "vm.start", None, "web")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ExecError::AuditUnavailable(_)), "{e:?}");
+    assert!(px.executed.lock().is_empty());
+    // Safe actions do not need the audit log.
+    engine
+        .execute("px:vm/100", "open", None, "web")
+        .await
+        .unwrap();
+}

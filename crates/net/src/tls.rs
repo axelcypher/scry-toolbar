@@ -317,7 +317,7 @@ pub async fn inspect(
     let seen = verifier.seen.lock().take();
     match (seen, result) {
         (Some(info), _) => Ok(info),
-        (None, Err(e)) => Err(crate::error::classify("certificate check", url, e)),
+        (None, Err(e)) => Err(crate::error::classify("certificate check", url, e).redact(&[])),
         (None, Ok(_)) => Err(NetError::Config(
             "the server did not present a certificate".to_owned(),
         )),

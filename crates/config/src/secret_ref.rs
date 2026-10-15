@@ -54,6 +54,30 @@ pub enum SecretRefError {
     Invalid(&'static str),
 }
 
+/// Prefixes that are clearly a mistyped or foreign secret source; only these are quoted back.
+/// Any other text before a colon may be the start of a password ("Sommer:2024").
+const SCHEME_TYPOS: &[&str] = &[
+    "cred",
+    "credmann",
+    "credmgr",
+    "credentials",
+    "wincred",
+    "keyring",
+    "keychain",
+    "vualt",
+    "valut",
+    "hashicorp",
+    "secret",
+    "secrets",
+    "environment",
+    "enviroment",
+    "envvar",
+    "var",
+    "file",
+    "op",
+    "bitwarden",
+];
+
 impl FromStr for SecretRef {
     type Err = SecretRefError;
 
@@ -102,7 +126,7 @@ impl FromStr for SecretRef {
             }
             // Only something that looks like a scheme name is quoted back; anything else may be
             // the beginning of a pasted credential.
-            other if other.len() <= 12 && other.chars().all(|c| c.is_ascii_alphabetic()) => {
+            other if SCHEME_TYPOS.contains(&other) => {
                 Err(SecretRefError::UnknownScheme(other.to_owned()))
             }
             _ => Err(SecretRefError::Plaintext),
@@ -293,9 +317,18 @@ mod tests {
     #[test]
     fn invalid_forms() {
         assert!(matches!(
-            "foo:bar".parse::<SecretRef>(),
+            "keyring:bar".parse::<SecretRef>(),
             Err(SecretRefError::UnknownScheme(_))
         ));
+        // Text before a colon that is no known source may be part of a password.
+        assert_eq!(
+            "Sommer:2024".parse::<SecretRef>(),
+            Err(SecretRefError::Plaintext)
+        );
+        assert_eq!(
+            "foo:bar".parse::<SecretRef>(),
+            Err(SecretRefError::Plaintext)
+        );
         for s in [
             "credman:",
             "vault:kv/x",

@@ -6,7 +6,8 @@ Its design rules:
 - **No secrets in files Scry writes.** The configuration contains only references
   (`credman:`, `vault:`, `env:`); a value that looks like a pasted credential is rejected.
 - **Secrets in memory are wiped** when dropped (`SecretString`, zeroised) and have no `Display`;
-  intermediate buffers (Credential Manager blobs, the Vault sign-in body) are wiped as well.
+  intermediate buffers of the Credential Manager are wiped as well. Buffers inside the HTTP stack
+  (request bodies, responses) are not under Scry's control and are not wiped.
 - **Errors carry no secrets.** Network errors are built without the request URL (only the
   host); every HTTP client registers the credentials of its connection and removes them from all
   of its errors, including error bodies that echo a token; credential headers are marked

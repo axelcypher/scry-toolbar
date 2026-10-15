@@ -12,6 +12,9 @@ use url::Url;
 
 use crate::tls::{FingerprintMismatch, format_fingerprint};
 
+/// Longest detail text kept in an error.
+pub const MAX_DETAIL_CHARS: usize = 300;
+
 /// Category of a [`NetError`], stable for the user interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -85,9 +88,11 @@ impl NetError {
         }
     }
 
-    /// Replaces every occurrence of the given secret values in the error's texts.
+    /// Replaces every occurrence of the given secret values in the error's texts, then shortens
+    /// them for display. Errors are built with full texts and must pass through here before they
+    /// leave the crate or reach a log: shortening first would leave the start of a secret behind.
     pub fn redact(self, secrets: &[&str]) -> Self {
-        let r = |s: String| redact::text(&s, secrets);
+        let r = |s: String| redact::truncate(&redact::text(&s, secrets), MAX_DETAIL_CHARS);
         match self {
             Self::Config(m) => Self::Config(r(m)),
             Self::Unreachable {
@@ -261,7 +266,7 @@ fn connect_detail(err: &reqwest::Error) -> String {
         last = e.to_string();
         current = e.source();
     }
-    redact::truncate(&last, 200)
+    last
 }
 
 fn chain_text(err: &(dyn StdError + 'static)) -> String {
@@ -274,7 +279,7 @@ fn chain_text(err: &(dyn StdError + 'static)) -> String {
         }
         current = e.source();
     }
-    redact::truncate(&parts.join(": "), 300)
+    parts.join(": ")
 }
 
 /// Builds the error for an HTTP status of 400 or above.
@@ -313,17 +318,17 @@ fn body_message(body: &str) -> String {
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed) {
         for key in ["message", "error", "detail", "errors", "msg"] {
             match json.get(key) {
-                Some(serde_json::Value::String(s)) => return redact::truncate(s, 200),
+                Some(serde_json::Value::String(s)) => return s.clone(),
                 Some(serde_json::Value::Array(a)) => {
                     let texts: Vec<String> = a
                         .iter()
                         .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
                         .collect();
-                    return redact::truncate(&texts.join("; "), 200);
+                    return texts.join("; ");
                 }
                 Some(serde_json::Value::Object(o)) => {
                     if let Some(serde_json::Value::String(s)) = o.get("message") {
-                        return redact::truncate(s, 200);
+                        return s.clone();
                     }
                 }
                 _ => {}
@@ -334,7 +339,7 @@ fn body_message(body: &str) -> String {
     if trimmed.starts_with('<') {
         return String::new();
     }
-    redact::truncate(trimmed, 200)
+    trimmed.to_owned()
 }
 
 #[cfg(test)]
@@ -382,7 +387,23 @@ mod tests {
         assert_eq!(body_message(r#"{"error":{"message":"bad"}}"#), "bad");
         assert_eq!(body_message("<html><body>500</body></html>"), "");
         assert_eq!(body_message("  plain text  "), "plain text");
-        assert_eq!(body_message(&"x".repeat(500)).chars().count(), 201);
+        // Kept whole here; shortened only after redaction.
+        assert_eq!(body_message(&"x".repeat(500)).chars().count(), 500);
+    }
+
+    #[test]
+    fn redaction_happens_before_shortening() {
+        let secret = "Sup3rS3cretTokenValue-0123456789";
+        let e = NetError::Status {
+            service: "s".into(),
+            status: 400,
+            detail: format!("{}{secret}", "x".repeat(290)),
+        };
+        let NetError::Status { detail, .. } = e.redact(&[secret]) else {
+            panic!()
+        };
+        assert!(!detail.contains("Sup3r"), "{detail}");
+        assert!(detail.chars().count() <= MAX_DETAIL_CHARS + 1);
     }
 
     #[test]

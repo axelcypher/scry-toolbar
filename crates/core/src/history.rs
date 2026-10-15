@@ -475,6 +475,17 @@ mod tests {
     }
 
     #[test]
+    fn half_life_can_change_at_run_time() {
+        let h = h();
+        let now = 1_000_000_000;
+        h.record_at(&item("x", Risk::Safe), "", now - 10 * DAY)
+            .unwrap();
+        let long = h.frecency_at("x", "", now);
+        h.set_half_life(Duration::from_secs(DAY as u64));
+        let short = h.frecency_at("x", "", now);
+        assert!(short < long / 10.0, "{short} vs {long}");
+    }
+    #[test]
     fn query_association_dominates() {
         let h = h();
         let now = 1_000_000_000;
