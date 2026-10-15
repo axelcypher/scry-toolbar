@@ -98,8 +98,16 @@ mod tests {
         ));
     }
 
+    /// The tests that talk to Everything run one after the other: a real Everything answers a
+    /// query at a time, and two test clients at once made one of them wait past its limit.
+    fn one_at_a_time() -> parking_lot::MutexGuard<'static, ()> {
+        static EVERYTHING: Mutex<()> = Mutex::new(());
+        EVERYTHING.lock()
+    }
+
     #[test]
     fn starts_the_reply_thread_on_the_first_query() {
+        let _serial = one_at_a_time();
         let index = EverythingIndex::new();
         assert!(index.client.lock().is_none());
         // Answers or reports that Everything is not there; either way the thread runs.
@@ -112,13 +120,20 @@ mod tests {
     }
 
     /// Runs against a real Everything when it is running (skipped otherwise).
-    #[tokio::test]
-    async fn live_search_when_available() {
+    #[test]
+    fn live_search_when_available() {
         if !scry_win::everything::is_running() {
             return;
         }
+        let _serial = one_at_a_time();
         let index = Arc::new(EverythingIndex::new());
-        let hits = index.search("ext:exe explorer", 5).unwrap();
+        // Everything may be busy updating its index: one more try before the test fails.
+        let hits = match index.search("ext:exe explorer", 5) {
+            Err(FileIndexError::Timeout) => index.search("ext:exe explorer", 5),
+            other => other,
+        }
+        .unwrap();
+        assert!(!hits.is_empty(), "Everything knows explorer.exe");
         assert!(hits.len() <= 5);
         assert!(hits.iter().all(|h| h.path.is_absolute()));
         let provider = FilesProvider::new(index, &scry_config::Files::default(), false);
@@ -128,7 +143,11 @@ mod tests {
             keyword: Some("f".into()),
             generation: 1,
         };
-        let items = provider.search(&query).await.unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let items = rt.block_on(provider.search(&query)).unwrap();
         assert!(
             items
                 .iter()

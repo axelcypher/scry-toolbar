@@ -141,6 +141,9 @@ fn http(port: u16) -> Http {
             max_delay: Duration::from_millis(20),
         },
         timeout: Duration::from_secs(30),
+        // The connection itself as well: under load, connecting to the local test server took
+        // longer than the default four seconds now and then.
+        connect_timeout: Duration::from_secs(30),
         ..HttpOptions::default()
     };
     Http::new("Review", base, &options).unwrap()
@@ -165,7 +168,7 @@ async fn settle(count: &std::sync::atomic::AtomicUsize, expected: usize) {
     tokio::time::sleep(Duration::from_millis(100)).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn net_get_is_retried_on_503() {
     let (port, count) = raw_server(UNAVAILABLE).await;
     let h = http(port);
@@ -176,7 +179,7 @@ async fn net_get_is_retried_on_503() {
     assert_eq!(count.load(Ordering::SeqCst), 3, "GET: drei Versuche");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn net_non_idempotent_methods_are_sent_exactly_once() {
     for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
         let (port, count) = raw_server(UNAVAILABLE).await;
@@ -195,7 +198,7 @@ async fn net_non_idempotent_methods_are_sent_exactly_once() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn net_post_is_not_retried_after_a_connection_drop() {
     // Der Server schließt die Verbindung ohne Antwort: transienter Fehler, trotzdem kein Retry.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -220,7 +223,7 @@ async fn net_post_is_not_retried_after_a_connection_drop() {
 
 /// P1-M2: Bricht der Antwortkörper ab, landet der vollständige URL samt Query (hier ein
 /// API-Schlüssel) über `reqwest::Error::to_string()` unredigiert im `NetError`.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn net_body_error_does_not_leak_query_secrets() {
     let truncated = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\nconnection: close\r\n\r\n{\"a\":";
     let (port, _) = raw_server(truncated).await;

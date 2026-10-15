@@ -54,7 +54,8 @@ describe('diffOps', () => {
     ]);
     // Unset (null) removes the key; an empty text where nothing was set changes nothing.
     expect(diffOps({ search: { fallback: 'ddg' } }, { search: { fallback: null } })).toEqual([{ path: ['search', 'fallback'] }]);
-    expect(diffOps({ s: {} }, { s: { note: '' } })).toEqual([]);
+    // An empty text is a value also where nothing was set (as `equal` sees it).
+    expect(diffOps({ s: {} }, { s: { note: '' } })).toEqual([{ path: ['s', 'note'], value: '' }]);
   });
 
   it('sets string lists as a whole', () => {

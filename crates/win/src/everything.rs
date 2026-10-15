@@ -275,7 +275,7 @@ impl Everything {
                         return;
                     }
                 };
-                // Reply ids are not guessable from the outside: a hash of a counter with a key
+                // Reply ids are hard to guess from the outside: a 16-bit hash of a counter with a key
                 // chosen at random per process.
                 let key = std::collections::hash_map::RandomState::new();
                 let (mut counter, mut last) = (0u64, 0u32);
@@ -518,6 +518,8 @@ mod tests {
         let found = e
             .query("ext:exe explorer", 5, Duration::from_secs(3))
             .unwrap();
+        assert!(!found.is_empty(), "Everything knows explorer.exe");
+        assert!(found.len() <= 5);
         assert!(found.iter().all(|f| f.path.is_absolute()));
     }
 }

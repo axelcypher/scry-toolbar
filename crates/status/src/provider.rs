@@ -133,16 +133,24 @@ impl Provider for StatusProvider {
         let only_problems = query.is_empty();
         let mut out = Vec::new();
         for source in &snap.sources {
+            // With search text the engine matches these by the system's name as well.
+            let filtered = |mut item: Item| {
+                if !only_problems && !all {
+                    item.relevance = None;
+                }
+                item
+            };
             if let Some(e) = &source.error {
-                out.push(self.source_error_item(source, e));
+                out.push(filtered(self.source_error_item(source, e)));
                 continue;
             }
             if source.last_success.is_none() {
-                out.push(self.waiting_item(source));
+                out.push(filtered(self.waiting_item(source)));
                 continue;
             }
             for c in &source.checks {
-                if only_problems && c.health < Health::Degraded {
+                // `!` alone: everything that is not known to be fine (problems and unknown).
+                if only_problems && c.health == Health::Ok {
                     continue;
                 }
                 // Problems first (in `!` and `! *`); with search text the engine matches and

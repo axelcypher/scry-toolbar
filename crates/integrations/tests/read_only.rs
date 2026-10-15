@@ -217,6 +217,8 @@ mode = "read-only"
         None,
         EngineConfig {
             remote_debounce: Duration::ZERO,
+            // Generous: a busy machine must not turn a local answer into a timed-out provider.
+            timeout: Duration::from_secs(30),
             ..EngineConfig::default()
         },
     );

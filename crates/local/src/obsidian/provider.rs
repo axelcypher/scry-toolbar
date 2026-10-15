@@ -738,6 +738,32 @@ mod tests {
     }
 
     #[test]
+    fn the_same_folder_in_other_spellings() {
+        assert!(same_folder(
+            Path::new(r"C:\Notes\Vault"),
+            Path::new("c:/notes/vault/")
+        ));
+        assert!(!same_folder(
+            Path::new(r"C:\Notes\Vault"),
+            Path::new(r"C:\Notes\Vault 2")
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_search_says_when_vaults_are_still_being_read() {
+        let p = ObsidianProvider::from_index(vec![], true, true);
+        p.state.write().loading = true;
+        let err = p.search(&q("x")).await.unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("indexing"));
+        // Some vaults are there already: the hint comes when nothing of them matches.
+        let p = provider();
+        p.state.write().loading = true;
+        assert_eq!(p.search(&q("launcher")).await.unwrap().len(), 1);
+        let err = p.search(&q("nothing-like-this")).await.unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("indexing"));
+    }
+
+    #[test]
     fn snippets() {
         let s = |body: &str, word: &str| snippet(body, &body.to_lowercase(), word);
         assert_eq!(

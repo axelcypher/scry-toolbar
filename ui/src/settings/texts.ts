@@ -23,6 +23,7 @@ const texts = {
   'optional.unset': ['nicht gesetzt', 'not set'],
   'empty.off': ['leer: aus', 'empty: off'],
   'field.default': ['Voreinstellung „{value}“', 'Default "{value}"'],
+  'field.off': ['Ausschalten', 'Switch off'],
   'list.add': ['Hinzufügen', 'Add'],
   'list.add.entry': ['{what}: Eintrag hinzufügen', '{what}: add entry'],
   'local.web': ['Websuche', 'Web search'],

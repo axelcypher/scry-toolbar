@@ -51,6 +51,7 @@ export const diagnosticTexts: Record<string, string> = {
   'invalid-fingerprint': 'Kein gültiger SHA-256-Fingerabdruck (64 Hexadezimalziffern, Doppelpunkte erlaubt)',
   'ca-file-missing': '{file} existiert nicht; vertraut wird nur dem Zertifikatspeicher von Windows',
   'section-too-broken': 'Zu viele Fehler; der Abschnitt verwendet seine Voreinstellungen',
+  'vault-duplicate': '{path} steht zweimal da; der Vault wird einmal gelesen',
   'vault-path-relative': '{path} ist kein vollständiger Pfad (wie C:\\Notizen oder \\\\server\\freigabe\\Notizen); der Vault wird nicht gefunden',
   'tls-insecure':
     'Die Zertifikatsprüfung ist aus: Jeder auf dem Netzweg kann die Zugangsdaten mitlesen; besser fingerprint_sha256 verwenden',

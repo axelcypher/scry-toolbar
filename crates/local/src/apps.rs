@@ -52,7 +52,15 @@ fn relevant(event: &notify::Event) -> bool {
             | EventKind::Modify(notify::event::ModifyKind::Name(_))
     );
     // A new, removed or renamed folder (also one with a dot in its name, "App 2.1").
-    let folder = |p: &PathBuf| p.extension().is_none() || p.is_dir() || !p.exists();
+    // What is gone cannot be asked: a name without an extension, or with one that is no file
+    // type ("App 2.1"), counts as a folder; "tool.dll" or "settings.json.new" do not.
+    let folder = |p: &PathBuf| {
+        p.is_dir()
+            || (!p.exists()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_none_or(|e| e.len() > 5 || e.chars().any(|c| c.is_ascii_digit())))
+    };
     event
         .paths
         .iter()
@@ -665,6 +673,10 @@ mod tests {
         let remove = notify::EventKind::Remove(notify::event::RemoveKind::Any);
         assert!(relevant(&event(remove, r"C:\SM\App 2.1")));
         assert!(!relevant(&event(remove, r"D:\Tools\old.log")));
+        // A deleted library and a safe save (write "x.new", rename it to "x") are no folders.
+        assert!(!relevant(&event(remove, r"D:\Tools\helper.dll")));
+        let rename = notify::EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any));
+        assert!(!relevant(&event(rename, r"D:\Tools\settings.json.new")));
     }
 
     #[tokio::test]

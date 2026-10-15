@@ -191,11 +191,13 @@ describe('fallback web search (Nachprüfung P2v3-M1)', () => {
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'timeout'] }]);
   });
 
-  it('diffOps: unset removes, an empty text is a value, an empty text without a value is nothing', () => {
+  // Angepasst nach P2v6-N1: Ein leerer Text ist auch dort ein Wert, wo nichts gesetzt war, so wie
+  // `equal` es sieht (vorher keine Operation, aber „ungespeichert“).
+  it('diffOps: unset removes, an empty text is a value, also where nothing was set', () => {
     expect(diffOps({ a: { x: 'v' } }, { a: { x: null } })).toEqual([{ path: ['a', 'x'] }]);
     expect(diffOps({ a: { x: 'v' } }, { a: { x: undefined } })).toEqual([{ path: ['a', 'x'] }]);
     expect(diffOps({ a: { x: 'v' } }, { a: { x: '' } })).toEqual([{ path: ['a', 'x'], value: '' }]);
-    expect(diffOps({ a: {} }, { a: { x: '' } })).toEqual([]);
+    expect(diffOps({ a: {} }, { a: { x: '' } })).toEqual([{ path: ['a', 'x'], value: '' }]);
     expect(diffOps({ a: { x: '' } }, { a: { x: '' } })).toEqual([]);
   });
 

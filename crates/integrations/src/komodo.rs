@@ -236,6 +236,20 @@ pub struct Inventory {
 }
 
 impl Inventory {
+    /// Takes the lists that could not be read from `previous` (see `kubernetes::Inventory`):
+    /// a list that fails once does not make its resources and their problems vanish.
+    fn carry_over(&mut self, previous: &Inventory) {
+        for (request, _) in &self.failed {
+            match *request {
+                "ListServers" => self.servers = previous.servers.clone(),
+                "ListStacks" => self.stacks = previous.stacks.clone(),
+                "ListDeployments" => self.deployments = previous.deployments.clone(),
+                "ListProcedures" => self.procedures = previous.procedures.clone(),
+                _ => {}
+            }
+        }
+    }
+
     fn server_name(&self, id: Option<&str>) -> Option<&str> {
         let id = present(id)?;
         self.servers
@@ -245,25 +259,32 @@ impl Inventory {
     }
 
     /// The id and name of the resource an item stands for (`stack/<id>`, …).
-    fn find(&self, target: Target, item_id: &str) -> Option<(&str, &str)> {
+    /// The resource of an item: its id, name and state (in lower case).
+    fn find(&self, target: Target, item_id: &str) -> Option<(&str, &str, String)> {
         let id = item_id.strip_prefix(target.key())?.strip_prefix('/')?;
         let pick = |rid: &'_ str| !id.is_empty() && rid == id;
         match target {
-            Target::Stack => self
-                .stacks
-                .iter()
-                .find(|s| pick(&s.id))
-                .map(|s| (s.id.as_str(), label(&s.name, &s.id))),
-            Target::Deployment => self
-                .deployments
-                .iter()
-                .find(|d| pick(&d.id))
-                .map(|d| (d.id.as_str(), label(&d.name, &d.id))),
-            Target::Procedure => self
-                .procedures
-                .iter()
-                .find(|p| pick(&p.id))
-                .map(|p| (p.id.as_str(), label(&p.name, &p.id))),
+            Target::Stack => self.stacks.iter().find(|s| pick(&s.id)).map(|s| {
+                (
+                    s.id.as_str(),
+                    label(&s.name, &s.id),
+                    state_of(s.info.state.as_deref()),
+                )
+            }),
+            Target::Deployment => self.deployments.iter().find(|d| pick(&d.id)).map(|d| {
+                (
+                    d.id.as_str(),
+                    label(&d.name, &d.id),
+                    state_of(d.info.state.as_deref()),
+                )
+            }),
+            Target::Procedure => self.procedures.iter().find(|p| pick(&p.id)).map(|p| {
+                (
+                    p.id.as_str(),
+                    label(&p.name, &p.id),
+                    state_of(p.info.state.as_deref()),
+                )
+            }),
         }
     }
 }
@@ -534,9 +555,12 @@ impl Komodo {
             return Err(e);
         }
         for (request, e) in &failed {
-            tracing::debug!(request, error = %e, "Komodo list not readable; left out");
+            tracing::debug!(request, error = %e, "Komodo list not readable; the last answer is kept");
         }
         inv.failed = failed.into_iter().map(|(r, e)| (r, e.message)).collect();
+        if let Some(previous) = self.cache.last() {
+            inv.carry_over(&previous);
+        }
         // Without an id nothing can be opened or run.
         inv.servers.retain(|r| !r.id.is_empty());
         inv.stacks.retain(|r| !r.id.is_empty());
@@ -601,11 +625,12 @@ impl Komodo {
             .iter()
             .filter(|c| c.target == target && c.when.contains(&state))
         {
+            // The state goes along: the risk was decided for it (see `execute`).
             item = item.action(Action::invoke(
                 c.id,
                 self.ctx.tr(c.de, c.en),
                 c.risk_in(state),
-                json!({ "id": id }),
+                json!({ "id": id, "state": state }),
             ));
         }
         item.action(Action::copy(
@@ -901,7 +926,7 @@ impl Provider for KomodoProvider {
             .find(|c| c.id == command)
             .ok_or_else(|| ProviderError::invalid(format!("unknown action {command:?}")))?;
         let inv = k.inventory().await?;
-        let (id, name) = inv
+        let (id, name, state) = inv
             .find(c.target, item_id)
             .ok_or_else(|| ProviderError::invalid(format!("{item_id} is no longer in Komodo")))?;
         if args.get("id").and_then(Value::as_str) != Some(id) {
@@ -909,6 +934,17 @@ impl Provider for KomodoProvider {
                 "the action does not belong to this {}",
                 c.target.key()
             )));
+        }
+        // The confirmation was asked for the state at the time of the search. A stack that runs
+        // by now would be interrupted without the question that state needs.
+        let asked = args.get("state").and_then(Value::as_str).unwrap_or(&state);
+        if c.risk_in(&state) > c.risk_in(asked) {
+            return Err(ProviderError::invalid(if k.ctx.german {
+                format!("{name} ist inzwischen {state}; bitte erneut suchen und bestätigen")
+            } else {
+                format!("{name} is {state} by now; search again and confirm")
+            })
+            .with_code("state-changed"));
         }
         let mut params = Map::new();
         params.insert(c.target.key().to_owned(), Value::String(id.to_owned()));
@@ -1229,7 +1265,7 @@ mod tests {
         assert_eq!(photos.actions[2].title, "Deployen");
         assert!(matches!(
             &photos.find_action("stack.deploy").unwrap().kind,
-            ActionKind::Invoke { command, args } if command == "stack.deploy" && args == &json!({"id": "stk1"})
+            ActionKind::Invoke { command, args } if command == "stack.deploy" && args == &json!({"id": "stk1", "state": "running"})
         ));
         assert!(matches!(
             &photos.find_action("copy-id").unwrap().kind,
@@ -1417,6 +1453,23 @@ mod tests {
         let reads =
             |reqs: &[wiremock::Request]| reqs.iter().filter(|r| r.url.path() == "/read").count();
         assert_eq!(reads(&server.received_requests().await.unwrap()), 12);
+
+        // Offered while the stack was stopped (a change), running by now (dangerous): refused,
+        // so the question a running stack needs is not skipped. Nothing more is deployed.
+        let err = p
+            .execute(
+                "stack/stk1",
+                "stack.deploy",
+                &json!({"id": "stk1", "state": "stopped"}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("state-changed"));
+        assert!(
+            err.message.contains("photos is running by now"),
+            "{}",
+            err.message
+        );
 
         // Refused before anything is sent: another resource's id, a resource that is gone,
         // a command of another kind of resource and unknown commands.

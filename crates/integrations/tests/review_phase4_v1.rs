@@ -6,6 +6,7 @@
 // der Datei, ebenfalls ohne das Präfix.
 //
 // Kein Test spricht mit einem echten System: alle Server sind wiremock-Instanzen auf 127.0.0.1.
+// Die Konfigurationen setzen ein großzügiges Zeitlimit (P4v2-N4).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -124,6 +125,15 @@ fn q(keyword: &str, text: &str) -> Query {
     }
 }
 
+/// Die Engine mit großzügigem Zeitlimit: Ein ausgelasteter Rechner soll aus einer lokalen
+/// Antwort keinen ausgefallenen Provider machen (P4v2-N4).
+fn patient() -> EngineConfig {
+    EngineConfig {
+        timeout: Duration::from_secs(30),
+        ..EngineConfig::default()
+    }
+}
+
 async fn last(mut rx: tokio::sync::mpsc::UnboundedReceiver<SearchUpdate>) -> SearchUpdate {
     let mut last = None;
     while let Some(u) = rx.recv().await {
@@ -177,7 +187,7 @@ const PX_RESOURCES: &str = r#"{"data":[
 async fn proxmox(extra: &str) -> (MockServer, scry_integrations::proxmox::ProxmoxProvider) {
     let server = MockServer::start().await;
     let toml = format!(
-        "[[integrations.proxmox]]\nname = \"lab\"\nurl = \"{}\"\ntoken_id = \"scry@pve!launcher\"\ntoken_secret = \"credman:scry/px\"\n{extra}",
+        "[[integrations.proxmox]]\nname = \"lab\"\nurl = \"{}\"\ntimeout = \"60s\"\ntoken_id = \"scry@pve!launcher\"\ntoken_secret = \"credman:scry/px\"\n{extra}",
         server.uri()
     );
     let l = scry_config::load_str(&toml);
@@ -205,7 +215,7 @@ async fn read_only_proxmox_offers_and_runs_no_changes() {
     assert_eq!(p.info().mode, AccessMode::ReadOnly);
     let platform = Arc::new(RecordingPlatform::default());
     let history = Arc::new(History::in_memory(Duration::from_secs(86_400)).unwrap());
-    let engine = Engine::new(platform, Some(history), EngineConfig::default());
+    let engine = Engine::new(platform, Some(history), patient());
     engine.set_providers(
         vec![Arc::new(p.clone())],
         &scry_config::Config::default().providers,
@@ -258,7 +268,7 @@ async fn dangerous_proxmox_actions_ask_first() {
         .await;
     let platform = Arc::new(RecordingPlatform::default());
     let history = Arc::new(History::in_memory(Duration::from_secs(86_400)).unwrap());
-    let engine = Engine::new(platform, Some(history.clone()), EngineConfig::default());
+    let engine = Engine::new(platform, Some(history.clone()), patient());
     engine.set_providers(vec![Arc::new(p)], &scry_config::Config::default().providers);
     let _ = last(engine.search("px web")).await;
     let token = match engine
@@ -369,7 +379,7 @@ async fn pbs_one_unreadable_datastore_keeps_the_others() {
         .mount(&server)
         .await;
     let toml = format!(
-        "[[integrations.pbs]]\nname = \"backup\"\nurl = \"{}\"\ntoken_id = \"scry@pbs!launcher\"\ntoken_secret = \"credman:scry/pbs\"\n",
+        "[[integrations.pbs]]\nname = \"backup\"\nurl = \"{}\"\ntimeout = \"60s\"\ntoken_id = \"scry@pbs!launcher\"\ntoken_secret = \"credman:scry/pbs\"\n",
         server.uri()
     );
     let cfg = scry_config::load_str(&toml)
@@ -386,7 +396,13 @@ async fn pbs_one_unreadable_datastore_keeps_the_others() {
         .expect("Status trotz usb");
     let health = |id: &str| checks.iter().find(|c| c.id == id).map(|c| c.health);
     assert_eq!(health("datastore/main"), Some(Health::Ok), "{checks:#?}");
-    assert_eq!(health("datastore/usb"), Some(Health::Down), "{checks:#?}");
+    // Angepasst nach P4v2-N3: Ein ausgehängter Wechseldatenträger ist ein gewählter Zustand,
+    // keine Störung (vorher `Down`).
+    assert_eq!(
+        health("datastore/usb"),
+        Some(Health::Unknown),
+        "{checks:#?}"
+    );
     let items = scry_integrations::pbs::PbsProvider(pbs)
         .search(&q("pbs", ""))
         .await
@@ -415,7 +431,7 @@ async fn repository_links_of_remote_systems_are_web_addresses_only() {
         .mount(&server)
         .await;
     let toml = format!(
-        "[[integrations.argocd]]\nname = \"gitops\"\nurl = \"{}\"\ntoken = \"credman:scry/argo\"\n",
+        "[[integrations.argocd]]\nname = \"gitops\"\nurl = \"{}\"\ntimeout = \"60s\"\ntoken = \"credman:scry/argo\"\n",
         server.uri()
     );
     let cfg = scry_config::load_str(&toml)
@@ -463,7 +479,7 @@ async fn komodo_errors_never_echo_key_or_secret() {
         .mount(&server)
         .await;
     let toml = format!(
-        "[[integrations.komodo]]\nname = \"home\"\nurl = \"{}\"\napi_key = \"credman:scry/ko-key\"\napi_secret = \"credman:scry/ko-secret\"\n",
+        "[[integrations.komodo]]\nname = \"home\"\nurl = \"{}\"\ntimeout = \"60s\"\napi_key = \"credman:scry/ko-key\"\napi_secret = \"credman:scry/ko-secret\"\n",
         server.uri()
     );
     let cfg = scry_config::load_str(&toml)

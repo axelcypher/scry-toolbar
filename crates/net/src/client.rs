@@ -755,6 +755,9 @@ mod tests {
         let base: HttpUrl = format!("http://127.0.0.1:{port}").parse().unwrap();
         let options = HttpOptions {
             retry: RetryPolicy::NONE,
+            // Windows tries a refused connection again for about two seconds; a busy machine
+            // must not turn that into a timeout.
+            connect_timeout: Duration::from_secs(30),
             ..HttpOptions::default()
         };
         let h = Http::new("Test", base, &options).unwrap();

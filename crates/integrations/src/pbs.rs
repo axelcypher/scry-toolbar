@@ -299,12 +299,17 @@ impl Pbs {
         )
         .await;
         let mut groups: Vec<BackupGroup> = Vec::new();
+        let previous = self.cache.last();
         for (d, list) in datastores.iter_mut().zip(lists) {
             match list {
                 Ok(list) => groups.extend(list),
                 Err(e) => {
-                    tracing::debug!(store = %d.store, error = %e, "backup groups not readable");
+                    tracing::debug!(store = %d.store, error = %e, "backup groups not readable; the last answer is kept");
                     d.error.get_or_insert(e.message);
+                    // A datastore that fails once keeps its groups (and their overdue backups).
+                    if let Some(p) = &previous {
+                        groups.extend(p.groups.iter().filter(|g| g.store == d.store).cloned());
+                    }
                 }
             }
         }
@@ -530,7 +535,24 @@ impl Pbs {
             Check::new(d.item_id(), d.store.clone(), h).url(self.ui_url(Some(&d.store)))
         };
         if let Some(e) = &d.error {
-            return Some(check(Health::Down).detail(e.clone()));
+            // An unmounted removable datastore, maintenance mode or a missing right on this one
+            // store are chosen states, not outages: nothing is known about the datastore.
+            let lower = e.to_lowercase();
+            let chosen = [
+                "not mounted",
+                "maintenance",
+                "permission",
+                "forbidden",
+                "403",
+            ]
+            .iter()
+            .any(|w| lower.contains(w));
+            let health = if chosen {
+                Health::Unknown
+            } else {
+                Health::Down
+            };
+            return Some(check(health).detail(e.clone()));
         }
         let share = d.share()?;
         let h = if share >= STORAGE_WARN {
@@ -1022,7 +1044,7 @@ mod tests {
         assert_eq!(main.detail.as_deref(), Some("71% used · 270.1 GiB free"));
         assert_eq!(by_id("datastore/offsite").health, Health::Degraded);
         let scratch = by_id("datastore/scratch");
-        assert_eq!(scratch.health, Health::Down);
+        assert_eq!(scratch.health, Health::Unknown, "maintenance is chosen");
         assert_eq!(
             scratch.detail.as_deref(),
             Some("datastore is in maintenance mode")
@@ -1161,13 +1183,17 @@ mod tests {
         let by_id = |id: &str| checks.iter().find(|c| c.id == id).unwrap();
         assert_eq!(by_id("datastore/main").health, Health::Ok);
         let offsite = by_id("datastore/offsite");
-        assert_eq!(offsite.health, Health::Down);
+        assert_eq!(offsite.health, Health::Unknown, "not mounted on purpose");
         assert!(
             offsite.detail.as_deref().unwrap().contains("not mounted"),
             "{:?}",
             offsite.detail
         );
-        assert_eq!(by_id("datastore/scratch").health, Health::Down);
+        assert_eq!(
+            by_id("datastore/scratch").health,
+            Health::Unknown,
+            "no right on this store"
+        );
         // The groups of "main" are still checked.
         assert_eq!(
             by_id("backups").detail.as_deref(),

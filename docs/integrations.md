@@ -45,7 +45,10 @@ appears with a problem (a restarting container, a pod in `CrashLoopBackOff`, an 
 group) once the system has answered before. A recovery counts at once. The launcher shows a
 status line under the search box (`appearance.status_line`): everything fine, or the number of
 problems with the worst one; a click lists the problems (`!`). `!` alone lists what needs
-attention, `! text` searches every check. The tray tooltip names the number of problems.
+attention (problems, and checks or systems whose state is unknown), `! *` every check with the
+problems first, `! text` searches every check. The tray tooltip names the number of problems.
+When one part of a system fails to answer once, what it held last time stays in place (marked as
+not readable), so its confirmed problems do not vanish with a single failed request.
 
 When one part of a system cannot be read (a datastore that is not mounted, a Kubernetes
 namespace the account may not see, one of Komodo's lists), that part is reported as a check of

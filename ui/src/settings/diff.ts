@@ -64,8 +64,6 @@ export function prune(v: unknown): unknown {
 export function diffOps(before: unknown, after: unknown, path: PathSegment[] = []): EditOp[] {
   if (equal(before, after)) return [];
   if (isUnset(after)) return path.length ? [{ path }] : [];
-  // An empty text where nothing was set changes nothing.
-  if (after === '' && isUnset(before)) return [];
   if (isObject(before) && isObject(after)) {
     const ops: EditOp[] = [];
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);

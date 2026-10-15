@@ -53,6 +53,8 @@ struct SourceState {
     error: Option<String>,
     last_success: Option<SystemTime>,
     last_poll: Option<Instant>,
+    /// A poll is running: "refresh now" would only start another one right after it.
+    polling: bool,
 }
 
 impl SourceState {
@@ -64,6 +66,7 @@ impl SourceState {
             error: None,
             last_success: None,
             last_poll: None,
+            polling: false,
         }
     }
 
@@ -328,11 +331,10 @@ impl Hub {
             .collect();
         let states = self.inner.states.read();
         for (id, poll_now) in targets {
-            let recent = states
-                .get(&id)
-                .and_then(|s| s.last_poll)
-                .is_some_and(|t| t.elapsed() < REFRESH_GAP);
-            if !recent {
+            let busy = states.get(&id).is_some_and(|s| {
+                s.polling || s.last_poll.is_some_and(|t| t.elapsed() < REFRESH_GAP)
+            });
+            if !busy {
                 poll_now.notify_one();
             }
         }
@@ -371,6 +373,9 @@ async fn poll_loop(
             () = poll_now.notified() => {}
         }
         round += 1;
+        if let Some(state) = inner.states.write().get_mut(&id) {
+            state.polling = true;
+        }
         let result = tokio::select! {
             () = cancel.cancelled() => return,
             r = tokio::time::timeout(limit, source.poll()) => r,
@@ -385,6 +390,7 @@ async fn poll_loop(
                 return;
             };
             state.last_poll = Some(Instant::now());
+            state.polling = false;
             match result {
                 Ok(Ok(checks)) => state.observe(checks, now),
                 Ok(Err(e)) => {

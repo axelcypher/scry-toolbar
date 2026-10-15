@@ -252,6 +252,10 @@
           <!-- Empty switches it off, so the default needs its own way back. -->
           <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.default', { value: info.default })}</button>
         {/if}
+        {#if info.emptyDisables && value !== ''}
+          <!-- After "Default" the field is empty already: clearing it would not count. -->
+          <button type="button" class="ghost" onclick={() => (value = '')}>{tx('field.off')}</button>
+        {/if}
       {/if}
     </div>
     {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}
