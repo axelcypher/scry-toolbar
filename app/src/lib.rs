@@ -10,6 +10,7 @@ mod launcher;
 mod reload;
 mod sources;
 mod state;
+mod status;
 mod tray;
 
 use std::sync::Arc;
@@ -163,6 +164,10 @@ pub fn run() -> Result<(), StartError> {
         effects_failed: AtomicBool::new(false),
         windows_build: scry_win::window::windows_build(),
         local_sources: Mutex::new(sources::LocalSources::default()),
+        status: Arc::new(scry_status::Hub::new(
+            tauri::async_runtime::handle().inner().clone(),
+        )),
+        integration_failures: RwLock::new(Vec::new()),
         copies,
         icons: match scry_win::icons::IconService::start() {
             Ok(s) => Some(Arc::new(s)),
@@ -193,6 +198,7 @@ pub fn run() -> Result<(), StartError> {
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .invoke_handler(tauri::generate_handler![
             commands::ui_state_get,
+            commands::status_get,
             commands::search,
             commands::execute,
             commands::forget,
@@ -233,6 +239,7 @@ pub fn run() -> Result<(), StartError> {
                 Err(e) => tracing::error!(error = %e, "hotkeys unavailable"),
             }
             reload::register_providers(&handle, &state);
+            status::forward(&handle, &state);
             reload::register_hotkey(&state);
             reload::watch(&handle, &state);
             reload::sync_autostart(&state, &state.config());

@@ -9,11 +9,13 @@ import type {
   ProviderSummary,
   SearchUpdate,
   Shown,
+  StatusLine,
   UiState,
 } from './types';
 
 export const api = {
   uiState: (): Promise<UiState> => invoke('ui_state_get'),
+  status: (): Promise<StatusLine> => invoke('status_get'),
   search: (query: string): Promise<void> => invoke('search', { query }),
   execute: (itemId: string, actionId: string, confirmation: string | null, query: string): Promise<ActionOutcome> =>
     invoke('execute', { itemId, actionId, confirmation, query }),
@@ -39,6 +41,10 @@ export function onShown(cb: (s: Shown) => void): Promise<UnlistenFn> {
 
 export function onHidden(cb: () => void): Promise<UnlistenFn> {
   return listen('launcher-hidden', () => cb());
+}
+
+export function onStatusChanged(cb: (s: StatusLine) => void): Promise<UnlistenFn> {
+  return listen<StatusLine>('status-changed', (e) => cb(e.payload));
 }
 
 export function onConfigChanged(cb: (s: UiState) => void): Promise<UnlistenFn> {

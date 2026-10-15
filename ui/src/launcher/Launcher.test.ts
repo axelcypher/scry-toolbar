@@ -51,6 +51,7 @@ const update = (generation: number, items: Ranked[], extra: Partial<SearchUpdate
 
 type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
+let statusLine: unknown = { empty: true, worst: null, ok: 0, degraded: 0, down: 0, unknown: 0, problems: [], text: 'Scry' };
 let executeImpl: (args: Record<string, unknown>) => unknown;
 
 beforeEach(() => {
@@ -60,6 +61,7 @@ beforeEach(() => {
     (cmd, args) => {
       calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
       if (cmd === 'ui_state_get') return ui;
+      if (cmd === 'status_get') return statusLine;
       if (cmd === 'execute') return executeImpl((args ?? {}) as Record<string, unknown>);
       return null;
     },
@@ -268,5 +270,41 @@ describe('Launcher confirmation wording', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('Dangerous action: Restart?');
     expect(dialog).not.toHaveTextContent('Restart "Restart"');
+  });
+});
+
+describe('Launcher status line', () => {
+  it('shows the homelab health and opens the problems', async () => {
+    statusLine = {
+      empty: false,
+      worst: 'down',
+      ok: 12,
+      degraded: 1,
+      down: 1,
+      unknown: 0,
+      problems: [{ source: 'Proxmox', title: 'pve2', health: 'down', detail: 'node offline' }],
+      text: 'Scry – 2 problems',
+    };
+    try {
+      const input = await setup();
+      const line = await screen.findByRole('button', { name: 'Show problems (!)' });
+      expect(line).toHaveTextContent('Homelab: 2 problem(s)');
+      expect(line).toHaveTextContent('pve2 – node offline');
+      expect(line).toHaveTextContent('12 ok · 1 degraded · 1 down');
+      await fireEvent.click(line);
+      expect((input as HTMLInputElement).value).toBe('!');
+      expect(cmds('search').at(-1)!.args.query).toBe('!');
+      // Changes arrive as events.
+      await emit('status-changed', { ...(statusLine as object), worst: 'ok', degraded: 0, down: 0, problems: [] });
+      expect(await screen.findByText('Homelab: everything is fine')).toBeTruthy();
+    } finally {
+      statusLine = { empty: true, worst: null, ok: 0, degraded: 0, down: 0, unknown: 0, problems: [], text: 'Scry' };
+    }
+  });
+
+  it('stays hidden without systems', async () => {
+    await setup();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('button', { name: 'Show problems (!)' })).toBeNull();
   });
 });

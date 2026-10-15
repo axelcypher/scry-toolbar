@@ -150,7 +150,7 @@ impl ServiceHealth {
         if !entry.enabled || !entry.health.enabled {
             return Ok(None);
         }
-        let http = common::http(&KIND, &scry_config::Integration::common(entry), &entry.url)?;
+        let http = common::check_http(&KIND, &scry_config::Integration::common(entry), &entry.url)?;
         Ok(Some(Self {
             entry: entry.clone(),
             http,

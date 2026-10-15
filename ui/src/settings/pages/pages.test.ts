@@ -100,6 +100,13 @@ describe('Integrations page', () => {
     expect(screen.queryByText('AA:BB')).toBeNull();
   });
 
+  it('offers every system type', () => {
+    render(Integrations, { props: { schema, value: {} } });
+    for (const system of ['Proxmox VE', 'Proxmox Backup Server', 'Komodo', 'Docker', 'Glances', 'Kubernetes', 'Argo CD']) {
+      expect(screen.getByRole('button', { name: `Add ${system}` })).toBeTruthy();
+    }
+  });
+
   it('adds and removes entries', async () => {
     render(Integrations, { props: { schema, value: { services: [] } } });
     expect(screen.getByText(/No web applications yet/)).toBeTruthy();

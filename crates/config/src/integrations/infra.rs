@@ -100,8 +100,9 @@ integration! {
     pub struct DockerConfig: "docker" {
         /// Address of the socket proxy, e.g. "http://docker-01.example.internal:2375".
         pub url: HttpUrl,
-        /// Address that shows a container's logs, with `{name}` or `{id}`, e.g. a Dozzle URL
-        /// "https://logs.example.internal/container/{id}".
+        /// Address that shows a container's logs, with `{name}`, `{id}` or `{short_id}` (the
+        /// first 12 characters of the id), e.g. a Dozzle URL
+        /// "https://logs.example.internal/container/{short_id}".
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub logs_url: Option<String>,
     }
@@ -110,12 +111,15 @@ integration! {
 impl Validate for DockerConfig {
     fn validate(&self, check: &mut EntryCheck<'_, '_>) {
         if let Some(t) = &self.logs_url {
-            let sample = t.replace("{name}", "x").replace("{id}", "x");
+            const PLACEHOLDERS: [&str; 3] = ["{name}", "{short_id}", "{id}"];
+            let sample = PLACEHOLDERS
+                .iter()
+                .fold(t.clone(), |s, p| s.replace(p, "x"));
             let ok = url::Url::parse(&sample).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
-            if !ok || !(t.contains("{name}") || t.contains("{id}")) {
+            if !ok || !PLACEHOLDERS.iter().any(|p| t.contains(p)) {
                 check.error(
                     "logs_url",
-                    "logs_url needs an http(s) address with {name} or {id}",
+                    "logs_url needs an http(s) address with {name}, {id} or {short_id}",
                 );
             }
         }

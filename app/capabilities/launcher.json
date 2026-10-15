@@ -6,6 +6,7 @@
   "permissions": [
     "core:event:default",
     "allow-ui-state-get",
+    "allow-status-get",
     "allow-search",
     "allow-execute",
     "allow-forget",

@@ -43,6 +43,8 @@ const texts = {
   'remove': ['Entfernen', 'Remove'],
   'edit': ['Bearbeiten', 'Edit'],
   'add.service': ['Webanwendung hinzufügen', 'Add web application'],
+  'integration.add': ['{system} hinzufügen', 'Add {system}'],
+  'integration.empty': ['Kein {system} eingerichtet.', 'No {system} set up.'],
   'services.title': ['Webanwendungen', 'Web applications'],
   'services.empty': ['Noch keine Webanwendungen. Sie erscheinen als Suchergebnisse mit Erreichbarkeitsprüfung.', 'No web applications yet. They appear as search results with a health check.'],
   'cert.fetch': ['Zertifikat abrufen', 'Fetch certificate'],

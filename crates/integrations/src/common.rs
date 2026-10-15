@@ -8,7 +8,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use scry_config::{AccessMode, CommonFields, HttpUrl, SecretRef};
 use scry_core::{Icon, ProviderError, ProviderInfo};
-use scry_net::{Http, HttpOptions};
+use scry_net::{Http, HttpOptions, RetryPolicy};
 use scry_secrets::{SecretString, Secrets};
 use tokio::time::Instant;
 
@@ -88,11 +88,32 @@ pub fn writable(common: &CommonFields<'_>) -> bool {
     common.mode == AccessMode::Full
 }
 
-/// The HTTP client of an instance: its address, TLS options and timeout.
+/// The HTTP client of an instance: its address, TLS options and timeout. Reads are retried on
+/// transient failures.
 pub fn http(kind: &Kind, common: &CommonFields<'_>, url: &HttpUrl) -> Result<Http, ProviderError> {
+    client(kind, common, url, RetryPolicy::default())
+}
+
+/// A client for health checks: no retries, the hub confirms a failure over two polls itself,
+/// and a retried check would only report a dead system later.
+pub fn check_http(
+    kind: &Kind,
+    common: &CommonFields<'_>,
+    url: &HttpUrl,
+) -> Result<Http, ProviderError> {
+    client(kind, common, url, RetryPolicy::NONE)
+}
+
+fn client(
+    kind: &Kind,
+    common: &CommonFields<'_>,
+    url: &HttpUrl,
+    retry: RetryPolicy,
+) -> Result<Http, ProviderError> {
     let options = HttpOptions {
         timeout: common.timeout.map_or(kind.timeout, |d| d.get()),
         tls: common.tls.clone(),
+        retry,
         ..HttpOptions::default()
     };
     Http::new(display_name(kind, common.name), url.clone(), &options).map_err(ProviderError::from)

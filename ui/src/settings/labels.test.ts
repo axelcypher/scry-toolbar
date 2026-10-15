@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { fieldHelp, fieldLabel, fields } from './labels';
+import { fieldHelp, fieldLabel } from './labels';
 
 const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../schema/scry.schema.json'), 'utf8'));
 
@@ -10,8 +10,9 @@ describe('labels', () => {
     const missing: string[] = [];
     for (const [type, def] of Object.entries<{ properties?: Record<string, unknown> }>(schema.$defs)) {
       for (const key of Object.keys(def.properties ?? {})) {
-        const entry = fields[`${type}.${key}`];
-        if (!entry?.label.de || !entry.help?.de || !entry.help.en) missing.push(`${type}.${key}`);
+        const label = fieldLabel(type, key, 'de');
+        const help = fieldHelp(type, key, 'de');
+        if (label === key.replaceAll('_', ' ') || !help || !fieldHelp(type, key, 'en')) missing.push(`${type}.${key}`);
       }
     }
     expect(missing).toEqual([]);

@@ -111,6 +111,8 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
     *state.shown_at.lock() = Some(Instant::now());
     let _ = w.show();
     let _ = w.set_focus();
+    // The status line shows fresh values when the launcher opens.
+    state.status.refresh();
     if let Some(h) = own {
         let active = scry_win::focus::activate(h);
         tracing::debug!(active, "foreground activation");

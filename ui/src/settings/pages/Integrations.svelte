@@ -13,6 +13,23 @@
   // One section per integration type; this phase knows the service catalogue.
   const types: { key: string; def: string; title: () => string; empty: () => string; add: () => string }[] = [
     { key: 'services', def: 'ServiceConfig', title: () => tx('services.title'), empty: () => tx('services.empty'), add: () => tx('add.service') },
+    ...(
+      [
+        ['proxmox', 'ProxmoxConfig', 'Proxmox VE'],
+        ['pbs', 'PbsConfig', 'Proxmox Backup Server'],
+        ['komodo', 'KomodoConfig', 'Komodo'],
+        ['docker', 'DockerConfig', 'Docker'],
+        ['glances', 'GlancesConfig', 'Glances'],
+        ['kubernetes', 'KubernetesConfig', 'Kubernetes'],
+        ['argocd', 'ArgoCdConfig', 'Argo CD'],
+      ] as const
+    ).map(([key, def, label]) => ({
+      key,
+      def,
+      title: () => label,
+      empty: () => tx('integration.empty', { system: label }),
+      add: () => tx('integration.add', { system: label }),
+    })),
   ];
 
   let open = $state<string | null>(null);

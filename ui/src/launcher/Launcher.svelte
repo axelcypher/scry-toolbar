@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { Search, LoaderCircle, TriangleAlert, Settings as SettingsIcon } from '@lucide/svelte';
-  import { api, isExecError, onConfigChanged, onHidden, onSearchUpdate, onShown } from '../lib/ipc';
+  import { api, isExecError, onConfigChanged, onHidden, onSearchUpdate, onShown, onStatusChanged } from '../lib/ipc';
   import { actionLabel, hotkeyErrorText, setLanguage, t } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
-  import type { Action, ExecError, Ranked, SearchUpdate, UiState } from '../lib/types';
+  import type { Action, ExecError, Ranked, SearchUpdate, StatusLine, UiState } from '../lib/types';
   import ActionPanel from './ActionPanel.svelte';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
@@ -14,6 +14,7 @@
   const WIDE = 900;
 
   let ui = $state<UiState | null>(null);
+  let status = $state<StatusLine | null>(null);
   let query = $state('');
   let update = $state<SearchUpdate | null>(null);
   let selected = $state(0);
@@ -267,6 +268,10 @@
       setLanguage(s.language);
       applyTheme(s);
     });
+    void api
+      .status()
+      .then((s) => (status = s))
+      .catch(() => {});
     unlisten.push(
       onSearchUpdate((u) => {
         const next = applyUpdate(update, u);
@@ -293,6 +298,9 @@
         confirm = null;
         altHeld = false;
         enterDown = false;
+      }),
+      onStatusChanged((s) => {
+        status = s;
       }),
       onConfigChanged((s) => {
         ui = s;
@@ -351,6 +359,28 @@
       <SettingsIcon size={16} />
     </button>
   </header>
+
+  {#if ui?.status_line && status && !status.empty}
+    {@const problems = status.degraded + status.down}
+    <button
+      class="status-line {status.worst ?? 'unknown'}"
+      title={status.problems.map((p) => `${p.source}: ${p.title}${p.detail ? ` – ${p.detail}` : ''}`).join('\n')}
+      onclick={() => {
+        query = '!';
+        search(query);
+        input?.focus();
+      }}
+      aria-label={t('status.show')}
+    >
+      <span class="dot" aria-hidden="true"></span>
+      <span>{problems === 0 ? t('status.fine') : t('status.problems', { count: problems })}</span>
+      {#if problems > 0 && status.problems[0]}
+        <span class="first">{status.problems[0].title}{status.problems[0].detail ? ` – ${status.problems[0].detail}` : ''}</span>
+      {/if}
+      <span class="spacer"></span>
+      <span class="counts">{t('status.counts', { ok: status.ok, degraded: status.degraded, down: status.down })}</span>
+    </button>
+  {/if}
 
   {#if ui?.hotkey_error || configErrors > 0}
     <div class="notice" role="status">
@@ -548,6 +578,60 @@
   .problems li {
     overflow-wrap: anywhere;
     color: var(--text-dim);
+  }
+
+  .status-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 5px 16px;
+    border: none;
+    border-top: 1px solid var(--border);
+    background: none;
+    font: inherit;
+    font-size: 0.8em;
+    color: var(--text-dim);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .status-line:hover,
+  .status-line:focus-visible {
+    background: var(--surface-hover);
+    outline: none;
+  }
+
+  .status-line .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    flex: none;
+  }
+
+  .status-line.ok .dot {
+    background: var(--ok);
+  }
+
+  .status-line.degraded .dot {
+    background: var(--warning);
+  }
+
+  .status-line.down .dot {
+    background: var(--error);
+  }
+
+  .status-line .first {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
+
+  .status-line .counts {
+    flex: none;
+    color: var(--text-faint);
   }
 
   .notice {
