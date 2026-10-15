@@ -26,6 +26,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
+| 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 
 ## Offene Punkte
 
@@ -54,3 +55,21 @@ nichts.
   Befehle auf dem Hauptthread (N13); uneinheitliche Reload-Pfade (N14).
 - Reviewer-Tests: `review-tests/phase-2-attempt-1.test.ts` (nach `ui/src/review/`) und
   `review-tests/phase-2-attempt-1.rs` (nach `app/tests/`).
+
+**Phase 3 (Stand nach Versuch 1, Note 7.5):** nicht bestanden. Zu beheben:
+
+- Hoch: Pfade mit Mehrbyte-Zeichen an Byte 17 lassen den `scry-icon`-Handler panisch abbrechen und
+  beenden den Prozess (P3-H1); eingebaute Suchmaschinen lassen sich in den Einstellungen nicht
+  hinzufügen, ändern oder entfernen, solange `scry.toml` kein `[web]` hat (P3-H2).
+- Mittel: verspätete Everything-Antwort gilt für die nächste Anfrage (M1); Vaults auf nicht
+  erreichbaren Freigaben blockieren Start und Tray-Neuladen je ~21 s (M2); Obsidian-Volltext
+  schreibt bei jedem Tastendruck alle Notizen klein (M3); ein Fehler in `[web]`, `[files]`, `[apps]`
+  oder `[obsidian]` setzt den ganzen Abschnitt zurück, Ausschlüsse fallen weg (M4).
+- Niedrig: Panik im Obsidian-Ausschnitt bei „İ“ (N1); `cb` filtert nicht (N2); Rechner:
+  „Rechnung kopieren“, `=sqrt 2`, deutsche Eingaben (N3); Anwendungen: wirkungslose Ordnergrenze,
+  versteckte Uninstaller-Tools, spätes Aktualisieren, `>reload` ohne Wirkung auf Caches (N4);
+  Obsidian-Aliasse und Neuindexierung (N5); Icon-Dienst und Netzlaufwerke (N6); Everything-Syntax
+  umgeht das globale Ranking (N7); Doku und `SECURITY.md` (N8); Komfort der Seite „Lokale Quellen“
+  (N9).
+- Reviewer-Tests: `review-tests/phase-3-attempt-1.rs` (nach `app/tests/review_phase3_v1.rs`) und
+  `review-tests/phase-3-attempt-1.test.ts` (nach `ui/src/review/`).
