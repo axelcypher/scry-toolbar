@@ -17,6 +17,7 @@
 //! | `argocd` | [`argocd`] | `argo` |
 //! | `homeassistant` | [`homeassistant`] | `ha` |
 //! | `opnsense` | [`opnsense`] | `fw` |
+//! | `unifi` | [`unifi`] | `unifi` |
 
 pub mod argocd;
 pub mod common;
@@ -29,6 +30,7 @@ pub mod opnsense;
 pub mod pbs;
 pub mod proxmox;
 pub mod services;
+pub mod unifi;
 
 use std::sync::Arc;
 
@@ -126,6 +128,7 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         Opnsense,
         OpnsenseProvider
     );
+    instances!(out, ctx, config.unifi, unifi, Unifi, UnifiProvider);
     for (id, reason) in &out.failed {
         tracing::warn!(%id, %reason, "integration not available");
     }
@@ -186,6 +189,10 @@ name = "fw"
 url = "https://fw.example.internal"
 api_key = "credman:scry/opnsense-key"
 api_secret = "credman:scry/opnsense-secret"
+[[integrations.unifi]]
+name = "net"
+url = "https://unifi.example.internal"
+api_key = "credman:scry/unifi"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -207,7 +214,8 @@ api_secret = "credman:scry/opnsense-secret"
                 "kubernetes.k3s",
                 "argocd.gitops",
                 "homeassistant.home",
-                "opnsense.fw"
+                "opnsense.fw",
+                "unifi.net"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
@@ -223,7 +231,8 @@ api_secret = "credman:scry/opnsense-secret"
                 "kubernetes.k3s",
                 "argocd.gitops",
                 "homeassistant.home",
-                "opnsense.fw"
+                "opnsense.fw",
+                "unifi.net"
             ]
         );
         assert!(built.failed.is_empty());
