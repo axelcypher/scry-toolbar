@@ -18,6 +18,7 @@
 //! | `homeassistant` | [`homeassistant`] | `ha` |
 //! | `opnsense` | [`opnsense`] | `fw` |
 //! | `unifi` | [`unifi`] | `unifi` |
+//! | `synology` | [`synology`] | `nas` |
 
 pub mod argocd;
 pub mod common;
@@ -30,6 +31,7 @@ pub mod opnsense;
 pub mod pbs;
 pub mod proxmox;
 pub mod services;
+pub mod synology;
 pub mod unifi;
 
 use std::sync::Arc;
@@ -129,6 +131,14 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
         OpnsenseProvider
     );
     instances!(out, ctx, config.unifi, unifi, Unifi, UnifiProvider);
+    instances!(
+        out,
+        ctx,
+        config.synology,
+        synology,
+        Synology,
+        SynologyProvider
+    );
     for (id, reason) in &out.failed {
         tracing::warn!(%id, %reason, "integration not available");
     }
@@ -193,6 +203,11 @@ api_secret = "credman:scry/opnsense-secret"
 name = "net"
 url = "https://unifi.example.internal"
 api_key = "credman:scry/unifi"
+[[integrations.synology]]
+name = "nas"
+url = "https://nas.example.internal:5001"
+username = "scry"
+password = "credman:scry/nas"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -215,7 +230,8 @@ api_key = "credman:scry/unifi"
                 "argocd.gitops",
                 "homeassistant.home",
                 "opnsense.fw",
-                "unifi.net"
+                "unifi.net",
+                "synology.nas"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
@@ -232,7 +248,8 @@ api_key = "credman:scry/unifi"
                 "argocd.gitops",
                 "homeassistant.home",
                 "opnsense.fw",
-                "unifi.net"
+                "unifi.net",
+                "synology.nas"
             ]
         );
         assert!(built.failed.is_empty());
