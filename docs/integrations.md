@@ -19,6 +19,11 @@ or a pinned fingerprint for self-signed certificates, see [TLS](configuration.md
 | `glances` | `gl` | the host | open, copy host name | CPU, memory, file systems |
 | `kubernetes` | `k8s` | nodes, workloads, ingresses, pods with problems | open ingress hosts, copy name or `kubectl logs` command, rollout restart, scale, delete pod | node readiness, ready replicas, pods with problems |
 | `argocd` | `argo` | applications | open, open repository, copy name, sync, refresh | health, sync state, last operation |
+| `homeassistant` | `ha` | entities, scripts, scenes, automations | toggle, turn on/off, brightness, run, trigger, temperature, cover and lock actions, open, copy ID | the API, selected entities, pending updates |
+| `opnsense` | `fw` | interfaces, gateways, services | open, copy IP, restart or start a service | gateways, firmware updates |
+| `unifi` | `unifi` | devices, clients | open, copy IP or MAC, restart a device | adopted devices |
+| `synology` | `nas` | shares, volumes | open in File Station or Storage Manager, open DSM, copy network path | volumes, drives |
+| `vault` | `vault` | the server | open, copy address | seal state |
 
 Results of these systems come from other machines: they can only open web addresses (no
 programs, no local files, no file icons), and actions that change something follow
@@ -234,3 +239,168 @@ degraded, so they count only when they last two polls; healthy (or suspended) an
 `argocd-cm`), allow it to read applications in `argocd-rbac-cm`
 (`p, scry, applications, get, */*, allow`; for sync also `p, scry, applications, sync, */*,
 allow`) and create the token with `argocd account generate-token --account scry`.
+
+## Home Assistant (`homeassistant`)
+
+```toml
+[[integrations.homeassistant]]
+name = "home"
+url = "https://ha.example.internal:8123"
+token = "credman:scry/homeassistant"
+domains = ["light", "switch", "climate", "script", "scene"]   # the common ones when empty
+status_entities = ["binary_sensor.nas_online", "switch.rack_power"]
+```
+
+Finds the entities of the configured domains (by friendly name, entity ID, domain and area);
+without `domains`: lights, switches, fans, covers, thermostats, media players, scenes, scripts,
+automations, toggle helpers, locks and vacuums. Results show the state (brightness of lights,
+current and target temperature of thermostats) and, with an administrator's token, the area.
+
+Actions call Home Assistant's services for the entity:
+
+| Domain | Actions | Risk |
+|---|---|---|
+| light | toggle (Enter), turn on, turn off, brighter / dimmer (±10 %) | change |
+| switch, fan, input_boolean, media_player | toggle (Enter), turn on, turn off | change |
+| script / scene | run / activate (Enter) | change |
+| automation | trigger (Enter), enable, disable | change |
+| climate | warmer / cooler by the entity's step (0.5 °C without one), within its limits | change |
+| cover | close, stop | change |
+| cover | **open** | dangerous |
+| lock | lock | change |
+| lock | **unlock** | dangerous |
+| vacuum | start, return to dock | change |
+
+A cover may be a garage door or a gate and a lock the front door, so opening and unlocking
+always ask. A switch may cut the power of a machine; set `mode = "read-only"` or
+`actions.confirm = "changes"` if that is a concern. Unavailable entities offer no actions. Every
+result opens the entity in Home Assistant (the editor of an automation, script or scene, else
+its history) and copies its entity ID.
+
+The status has one check for the API (the number of entities), one per entry of
+`status_entities` and one for updates:
+
+| Entity | Down | Degraded | Ok |
+|---|---|---|---|
+| any | `unavailable` | | |
+| `binary_sensor` (smoke, gas, moisture, CO, heat, safety) | `on` | | `off` |
+| `binary_sensor` (problem, battery, tamper, update, cold) | | `on` | `off` |
+| other `binary_sensor` (connectivity, power, running, …) | `off` | | `on` |
+| `sensor`, `input_number`, `select`, … | | | any reading |
+| `lock` / `vacuum` / `alarm_control_panel` | `jammed` / `error` / `triggered` | | otherwise |
+| switches, automations and the rest | `error`, `problem` | `off` | otherwise |
+
+`unknown` is unknown, and an entity that does not exist is reported as unknown too. **Updates**:
+`update.*` entities that are `on` (an update is available and not skipped) make one degraded
+check naming them. Home Assistant lists **repairs** only through its WebSocket API, which Scry
+does not use; they are not part of the status.
+
+**Token.** Create a long-lived access token (your profile → Security → Long-lived access
+tokens), best for a dedicated user. Every Home Assistant user may read and control every entity;
+there are no finer rights. The area names come from a template (`POST /api/template`), which only
+administrators may render: with a non-administrator's token the results have no area, everything
+else works.
+
+## OPNsense (`opnsense`)
+
+```toml
+[[integrations.opnsense]]
+name = "fw"
+url = "https://fw.example.internal"
+api_key = "credman:scry/opnsense-key"
+api_secret = "credman:scry/opnsense-secret"
+tls = { fingerprint_sha256 = "…" }   # for the self-signed certificate
+```
+
+Finds interfaces (by description, identifier, device, address and MAC; OPNsense 23.1 or later),
+gateways (by name, address and monitor IP, with latency and loss) and services (by description
+and name). Enter opens the interface's settings, the gateways or the services page; interfaces
+also copy their IPv4 address. A running service can be **restarted** (dangerous: it interrupts
+the service, and for Unbound, DHCP, the firewall or the web interface the whole network, or
+Scry's own access, depends on it), a stopped one **started** (change).
+
+The status has one check per gateway (online is ok, packet loss or high latency degraded,
+offline down; a gateway marked down on purpose is left out) and one for the firmware: the
+result of the last firmware check, degraded while updates are available. Scry does not start a
+firmware check itself, that would change the firewall's state; OPNsense runs one when the
+dashboard or the firmware page is opened, or on a schedule (System → Settings → Cron).
+
+**Key.** Create a user for Scry (System → Access → Users) with the privileges for what it reads:
+the interface overview, the gateways, the services and the firmware status (the API endpoints
+`api/interfaces/overview/*`, `api/routes/gateway/*`, `api/core/service/*` and
+`api/core/firmware/*`). Then add an API key in its row (the key icon); the downloaded file holds
+key and secret. Without the firmware privilege the firmware check reports "no permission" and
+everything else works; with `mode = "read-only"` no service is restarted.
+
+## UniFi Network (`unifi`)
+
+```toml
+[[integrations.unifi]]
+name = "net"
+url = "https://unifi.example.internal"
+api_key = "credman:scry/unifi"
+site = "default"       # internal reference, name or ID of the site
+```
+
+Scry uses the official local Integration API of the Network application
+(`/proxy/network/integration/v1`, as on UniFi OS consoles). The site is looked up by its
+internal reference (`default` for the first site), name or ID. Finds the adopted devices (by
+name, model, IP and MAC: access points, switches, gateways) and the connected clients (by name,
+IP, MAC and the device they are connected to). Enter opens the devices or clients page of the
+site; further actions copy the IP or MAC address. An online device can be **restarted**
+(dangerous: everything behind a switch or access point drops off for a minute).
+
+The status has one check per adopted device: online is ok; updating, getting ready, adopting or
+isolated is degraded; offline or with an interrupted connection is down (an access point that
+is gone shows as "access point · offline"). Devices pending adoption are left out.
+
+**Key.** Create an API key in the Network application (Settings → Control Plane →
+Integrations → Create API key). The key may read everything and restart devices; with
+`mode = "read-only"` Scry offers no restart.
+
+## Synology DSM (`synology`)
+
+```toml
+[[integrations.synology]]
+name = "nas"
+url = "https://nas.example.internal:5001"
+username = "scry"
+password = "credman:scry/nas"
+```
+
+Scry signs in to the DSM Web API (`/webapi/entry.cgi`, `SYNO.API.Auth`) with the account and
+password and reuses the session until DSM ends it, then signs in again. Every request is a
+`POST` with a form body: neither the password nor the session ID is ever part of an address, and
+both are removed from every error message. Finds shared folders (by name and location, with the
+free space of their volume) and volumes (with file system and use). Shares open File Station at
+the folder or DSM itself, or copy the network path (`\\nas.example.internal\photo`); volumes open
+the Storage Manager. Nothing on the NAS is changed.
+
+The status has one check per volume (crashed is down; degraded, repairing or from 90 % use
+degraded) and one per drive (crashed or failing, also by S.M.A.R.T., is down; a warning is
+degraded).
+
+**Account.** Create a user for Scry (Control Panel → User & Group) without two-factor sign-in
+(Scry cannot answer a code), allow it File Station (Applications) and give it read access to the
+shares it may list. DSM shows volumes and drives only to members of the `administrators` group:
+without it the shares are listed and the status reports "readable by administrators only". Use
+HTTPS: the password is sent at every sign-in.
+
+## HashiCorp Vault (`vault`)
+
+```toml
+[[integrations.vault]]
+name = "main"
+url = "https://vault.example.internal:8200"
+```
+
+The seal state of a Vault server, from `GET /v1/sys/health`, which needs no token. Vault names
+its state by the status code (200 active, 429 standby, 472 disaster-recovery secondary, 473
+performance standby, 501 not initialised, 503 sealed); Scry asks it to answer 200 in every state
+(`standbyok`, `sealedcode`, … in the query) and reads the state from the answer, falling back to
+the code. The server is one result, with its state and version, that opens the web interface
+(`/ui/`) or copies its address. The status has one check: sealed is down, not initialised
+degraded, active and every kind of standby ok.
+
+This is independent of `[vault]`, Scry's own secret store; list the same server here to see
+when it is sealed.

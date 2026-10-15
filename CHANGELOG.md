@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Phase 5 – Network, home and services
+
+- `scry-integrations`: Home Assistant (entities of the chosen domains with their areas; toggle,
+  turn on/off, brightness, scripts, scenes, automations, thermostat targets, covers, locks,
+  vacuums – opening covers and unlocking are dangerous; status of chosen entities and pending
+  updates), OPNsense (interfaces, gateways, services; restart or start a service; gateway and
+  firmware status), UniFi Network through the local Integration API (devices and clients of a
+  site; restart a device; device status), Synology DSM (shares and volumes; volume and drive
+  health; a session that is renewed when DSM ends it, never in an address) and the seal state of
+  HashiCorp Vault servers (`sys/health`, no token).
+- `scry-integrations`: HTTP basic authentication in one place (`common::basic_auth`); read-only
+  entries of the new types checked through the engine (`tests/read_only.rs`).
+- App: the five types on the settings page "Integrations", with German and English labels and
+  help texts (labels for the further phase 5 types as well).
+- Docs: a section per system in `docs/integrations.md` (rights of the account or token, how to
+  create it) and the keys in `docs/configuration.md`.
+
 ### Phase 4 – Infrastructure
 
 - `scry-status`: status hub that polls every source on its own schedule (with jitter), confirms

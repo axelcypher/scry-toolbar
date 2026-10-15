@@ -33,6 +33,18 @@ Its design rules:
 - **AI tools** are used only through their official command line programs with the user's own
   login; Scry never reads, copies or stores their credentials.
 
+## Homelab integrations
+
+- **Session credentials stay out of addresses.** Synology DSM is the one system Scry signs in to
+  with a password: account and password go in a `POST` body, the session id it returns is kept in
+  memory as a secret, sent only in `POST` bodies and removed from every error; when DSM ends the
+  session, Scry signs in again once. API keys and tokens of the other systems go in headers.
+- **Risky actions are marked as such.** Restarting an OPNsense service or a UniFi device,
+  opening a Home Assistant cover (a garage door) and unlocking a lock are dangerous and always
+  ask; `mode = "read-only"` hides every action that changes something.
+- **Health checks without credentials where possible.** The Vault seal state is read from
+  `sys/health`, which needs no token.
+
 ## Local sources
 
 - **Icons through the `scry-icon` protocol.** The web views load icons from

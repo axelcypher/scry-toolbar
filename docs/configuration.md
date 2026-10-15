@@ -319,7 +319,57 @@ An Argo CD instance. Keyword `argo`.
 | `url` | required | Address, e.g. `https://argocd.example.internal`. |
 | `token` | required | Secret reference of an API token (account with the `apiKey` capability). |
 
-Further types (Home Assistant, …) follow with their phases; see the [roadmap](roadmap.md).
+### `homeassistant`
+
+A Home Assistant instance. Keyword `ha`.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://ha.example.internal:8123`. |
+| `token` | required | Secret reference of a long-lived access token. Area names need an administrator's token. |
+| `domains` | common ones | Entity domains to search (`light`, `switch`, `climate`, …); lower-case letters, digits, `_` and `-`. Empty: light, switch, fan, cover, climate, media_player, scene, script, automation, input_boolean, lock, vacuum. |
+| `status_entities` | `[]` | Entity IDs whose state is part of the status, e.g. `binary_sensor.nas_online`. |
+
+### `opnsense`
+
+An OPNsense firewall. Keyword `fw`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the web interface, e.g. `https://fw.example.internal`. |
+| `api_key` | required | Secret reference of the API key. |
+| `api_secret` | required | Secret reference of the API secret. |
+
+### `unifi`
+
+A UniFi Network application on a UniFi OS console. Keyword `unifi`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of the console, e.g. `https://unifi.example.internal`. |
+| `api_key` | required | Secret reference of an Integration API key. |
+| `site` | `"default"` | Site whose devices and clients are shown: internal reference, name or ID. |
+
+### `synology`
+
+A Synology NAS through the DSM Web API. Keyword `nas`; polled every 60 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address of DSM, e.g. `https://nas.example.internal:5001`. |
+| `username` | required | A DSM account without two-factor sign-in; volumes and drives need an administrator. |
+| `password` | required | Secret reference of its password. |
+
+### `vault`
+
+The seal state of a HashiCorp Vault server (no token needed). Keyword `vault`; timeout 5 s.
+
+| Key | Default | Description |
+|---|---|---|
+| `url` | required | Address, e.g. `https://vault.example.internal:8200`. |
+
+Further types (authentik, Uptime Kuma, Traefik, Gitea, GitHub) follow; see the
+[roadmap](roadmap.md).
 
 ## Secrets
 

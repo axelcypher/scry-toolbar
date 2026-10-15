@@ -26,11 +26,11 @@ Taken from the owner's homelab documentation. Concrete hosts live only in the us
 | Glances | REST v4 | hosts | open | CPU, memory, disk thresholds |
 | Kubernetes (k3s) | API server, service account token (no kubeconfig files) | nodes, namespaces, deployments, statefulsets, daemonsets, pods with problems, ingresses | rollout restart, scale, delete pod, open ingress | node readiness, workload replicas, failing pods |
 | Argo CD | REST, token | applications | sync, refresh, open | sync and health state |
-| Home Assistant | REST + WebSocket, long-lived token | entities, areas, scripts, scenes, automations | toggle, turn on/off, brightness, run script/scene, set temperature | selected entities, updates, repairs |
-| OPNsense | REST, key + secret | interfaces, gateways, services | restart service, open | gateways, firmware updates |
-| UniFi Network | REST (local controller) | devices, clients | restart device, open | device state, offline APs |
-| Synology DSM | Web API | shares, volumes | open | volume and disk health |
-| HashiCorp Vault | `sys/health`, `sys/seal-status` | – | open UI | sealed / standby / ok |
+| Home Assistant | REST, long-lived token | entities (with areas), scripts, scenes, automations | toggle, turn on/off, brightness, run script/scene, trigger, set temperature, covers, locks, vacuums | selected entities, updates (repairs need the WebSocket API: open) |
+| OPNsense | REST, key + secret | interfaces, gateways, services | restart or start service, open | gateways, firmware updates |
+| UniFi Network | Integration API (local), API key | devices, clients | restart device, open | device state, offline APs |
+| Synology DSM | Web API, account + password | shares, volumes | open File Station / Storage Manager | volume and disk health |
+| HashiCorp Vault | `sys/health` (no token) | the server | open UI | sealed / standby / ok |
 | Authentik | REST, token | applications, outposts | open | outpost health |
 | Uptime Kuma | status page JSON, metrics | monitors | open | monitor state |
 | Traefik | REST (`/api/http/routers`) | routers → service catalogue | open | router errors |
