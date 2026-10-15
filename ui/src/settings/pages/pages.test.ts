@@ -230,6 +230,25 @@ describe('Integrations page', () => {
     expect(screen.getByText(/Save first/)).toBeTruthy();
   });
 
+  it('drops the result of a check that finishes after a save', async () => {
+    let finish: (report: unknown) => void = () => {};
+    handlers.integration_check = () => new Promise((resolve) => (finish = resolve));
+    const { rerender } = render(Integrations, { props: { schema, value: { proxmox: [{ ...lab }] }, saved: { proxmox: [lab] } } });
+    await fireEvent.click(screen.getByRole('button', { name: /lab/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /Check connection/ }));
+    await waitFor(() => expect(cmds('integration_check').length).toBe(1));
+    // Saved while the check runs: it asked the old configuration.
+    const moved = { ...lab, url: 'https://pve2.example.internal:8006' };
+    await rerender({ schema, value: { proxmox: [{ ...moved }] }, saved: { proxmox: [moved] } });
+    finish({ checks: 3, worst: 'ok', problems: [] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText('Connection works · 3 checks')).toBeNull();
+    // A check of the new configuration shows its own result.
+    handlers.integration_check = () => ({ checks: 5, worst: 'ok', problems: [] });
+    await fireEvent.click(screen.getByRole('button', { name: /Check connection/ }));
+    expect(await screen.findByText('Connection works · 5 checks')).toBeTruthy();
+  });
+
   it('words a failed connection check by its code', async () => {
     handlers.integration_check = () => {
       throw { code: 'net.unauthorized', message: 'Proxmox lab: HTTP 401: invalid token' };
