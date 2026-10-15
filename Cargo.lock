@@ -3803,6 +3803,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "scry-integrations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "parking_lot",
+ "scry-common",
+ "scry-config",
+ "scry-core",
+ "scry-net",
+ "scry-secrets",
+ "scry-status",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "scry-local"
 version = "0.1.0"
 dependencies = [
@@ -3865,6 +3886,20 @@ dependencies = [
  "windows",
  "wiremock",
  "zeroize",
+]
+
+[[package]]
+name = "scry-status"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "parking_lot",
+ "scry-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

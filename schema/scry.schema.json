@@ -122,6 +122,73 @@
       },
       "type": "object"
     },
+    "ArgoCdConfig": {
+      "additionalProperties": false,
+      "description": "An Argo CD instance.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API token (account with `apiKey` capability)."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://argocd.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "type": "object"
+    },
     "Backdrop": {
       "description": "Material behind the launcher window.",
       "oneOf": [
@@ -171,6 +238,75 @@
           "type": "string"
         }
       ]
+    },
+    "DockerConfig": {
+      "additionalProperties": false,
+      "description": "A Docker host through a read-only socket proxy (Docker Engine API).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logs_url": {
+          "description": "Address that shows a container's logs, with `{name}` or `{id}`, e.g. a Dozzle URL\n\"https://logs.example.internal/container/{id}\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the socket proxy, e.g. \"http://docker-01.example.internal:2375\"."
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
     },
     "Duration": {
       "description": "A duration with one unit: ms, s, m, h or d, e.g. \"30s\" or \"5m\".",
@@ -262,6 +398,110 @@
       },
       "type": "object"
     },
+    "GlancesConfig": {
+      "additionalProperties": false,
+      "description": "A host running Glances in web server mode (`glances -w`, REST API v4).",
+      "properties": {
+        "cpu_warn": {
+          "default": 90,
+          "description": "CPU load in percent from which the host counts as degraded (1–100).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disk_warn": {
+          "default": 90,
+          "description": "Use of a file system in percent from which the host counts as degraded (1–100).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "memory_warn": {
+          "default": 90,
+          "description": "Memory use in percent from which the host counts as degraded (1–100).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "password": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Password, if Glances runs with one."
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"http://nas.example.internal:61208\"."
+        },
+        "username": {
+          "description": "User name, if Glances runs with a password.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
     "HealthCheck": {
       "additionalProperties": false,
       "description": "HTTP health check of a service.",
@@ -311,6 +551,55 @@
       "additionalProperties": false,
       "description": "All configured integration instances, by type.",
       "properties": {
+        "argocd": {
+          "description": "Argo CD instances.",
+          "items": {
+            "$ref": "#/$defs/ArgoCdConfig"
+          },
+          "type": "array"
+        },
+        "docker": {
+          "description": "Docker hosts (through a read-only socket proxy).",
+          "items": {
+            "$ref": "#/$defs/DockerConfig"
+          },
+          "type": "array"
+        },
+        "glances": {
+          "description": "Hosts running Glances.",
+          "items": {
+            "$ref": "#/$defs/GlancesConfig"
+          },
+          "type": "array"
+        },
+        "komodo": {
+          "description": "Komodo cores.",
+          "items": {
+            "$ref": "#/$defs/KomodoConfig"
+          },
+          "type": "array"
+        },
+        "kubernetes": {
+          "description": "Kubernetes clusters.",
+          "items": {
+            "$ref": "#/$defs/KubernetesConfig"
+          },
+          "type": "array"
+        },
+        "pbs": {
+          "description": "Proxmox Backup Servers.",
+          "items": {
+            "$ref": "#/$defs/PbsConfig"
+          },
+          "type": "array"
+        },
+        "proxmox": {
+          "description": "Proxmox VE clusters and nodes.",
+          "items": {
+            "$ref": "#/$defs/ProxmoxConfig"
+          },
+          "type": "array"
+        },
         "services": {
           "description": "Web applications (bookmarks with health checks).",
           "items": {
@@ -319,6 +608,152 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "KomodoConfig": {
+      "additionalProperties": false,
+      "description": "A Komodo core (stacks, deployments, servers, procedures).",
+      "properties": {
+        "api_key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API key (Settings → API keys)."
+        },
+        "api_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API secret belonging to the key."
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of Komodo, e.g. \"https://komodo.example.internal\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "api_key",
+        "api_secret"
+      ],
+      "type": "object"
+    },
+    "KubernetesConfig": {
+      "additionalProperties": false,
+      "description": "A Kubernetes cluster (k3s, …) through its API server.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "namespaces": {
+          "description": "Namespaces to show; all when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Bearer token of a service account."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the API server, e.g. \"https://k3s.example.internal:6443\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
       "type": "object"
     },
     "Language": {
@@ -390,6 +825,90 @@
       ],
       "type": "object"
     },
+    "PbsConfig": {
+      "additionalProperties": false,
+      "description": "A Proxmox Backup Server.",
+      "properties": {
+        "datastores": {
+          "description": "Datastores to show; all when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_backup_age": {
+          "$ref": "#/$defs/Duration",
+          "default": "26h",
+          "description": "A backup group whose newest snapshot is older than this counts as overdue (1h–30d)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token_id": {
+          "description": "API token id: \"user@realm!tokenname\".",
+          "type": "string"
+        },
+        "token_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Secret of the API token."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://pbs.example.internal:8007\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token_id",
+        "token_secret"
+      ],
+      "type": "object"
+    },
     "ProviderSettings": {
       "additionalProperties": false,
       "description": "Overrides for one provider.",
@@ -447,6 +966,82 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ProxmoxConfig": {
+      "additionalProperties": false,
+      "description": "A Proxmox VE cluster or single node.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Set to false to keep the entry without using it.",
+          "type": "boolean"
+        },
+        "include_templates": {
+          "description": "Also list VM and container templates.",
+          "type": "boolean"
+        },
+        "keyword": {
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "default": "full",
+          "description": "\"full\" (default) or \"read-only\"."
+        },
+        "name": {
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
+          "type": "string"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "token_id": {
+          "description": "API token id: \"user@realm!tokenname\" (Datacenter → Permissions → API Tokens).",
+          "type": "string"
+        },
+        "token_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Secret of the API token, e.g. \"credman:scry/proxmox\"."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the web interface, e.g. \"https://pve.example.internal:8006\"."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token_id",
+        "token_secret"
+      ],
       "type": "object"
     },
     "Search": {

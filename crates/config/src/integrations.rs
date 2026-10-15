@@ -299,12 +299,31 @@ macro_rules! define_integrations {
     };
 }
 
+pub mod infra;
 pub mod services;
 
+pub use infra::{
+    ArgoCdConfig, DockerConfig, GlancesConfig, KomodoConfig, KubernetesConfig, PbsConfig,
+    ProxmoxConfig,
+};
 pub use services::{HealthCheck, ServiceConfig};
 
 // The list grows with the phases that implement the integrations (see docs/roadmap.md).
 define_integrations! {
     /// Web applications (bookmarks with health checks).
     services: ServiceConfig,
+    /// Proxmox VE clusters and nodes.
+    proxmox: ProxmoxConfig,
+    /// Proxmox Backup Servers.
+    pbs: PbsConfig,
+    /// Komodo cores.
+    komodo: KomodoConfig,
+    /// Docker hosts (through a read-only socket proxy).
+    docker: DockerConfig,
+    /// Hosts running Glances.
+    glances: GlancesConfig,
+    /// Kubernetes clusters.
+    kubernetes: KubernetesConfig,
+    /// Argo CD instances.
+    argocd: ArgoCdConfig,
 }
