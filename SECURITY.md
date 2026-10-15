@@ -48,21 +48,42 @@ Its design rules:
 - **No shell, no scripts.** The programs are started directly with an argument vector; the
   question follows `--`, so it is never read as an option, and no shell interprets `&`, `|` or
   `%VAR%`. npm shims (`.cmd`, `.ps1`) are refused; for Codex the native `codex.exe` of the npm
-  package is used. stdin is closed. The program runs without a console window, in an empty
-  working folder, inside a Windows job object: cancelling (Esc, a new question), the time limit
-  or the end of the answer ends it and everything it started.
-- **Answer, don't act.** Claude Code gets web search as its only tool (`--tools WebSearch`),
-  the tools that run commands or change files are denied as well, and no MCP servers are loaded
-  (`--strict-mcp-config`). Codex runs in its read-only sandbox with `approval_policy="never"`,
-  without `~/.codex/config.toml` (`--ignore-user-config`, so no MCP servers of the user) and with
-  the features that act outside the sandbox switched off (apps, browser and computer use, local
-  automation). The read-only sandbox still lets Codex's commands read what the user can read;
-  its answers are shown in the launcher. "Open in terminal" starts the user's normal,
-  interactive program, with the user's own settings and permissions.
+  package is used. stdin is closed. The program runs without a console window, in Scry's empty
+  working folder (or the folder set as `ai.working_dir`, whose project files of the programs
+  then apply), inside a Windows job object: it is created suspended and resumed only once it is
+  in the job, so nothing it starts escapes; if it cannot be put into one, it is ended before it
+  ran and the question fails. Cancelling (Esc, a new question), the time limit or the end of the
+  answer ends it and everything it started.
+- **Answer, don't act, read no files.** Claude Code gets web search as its only tool
+  (`--tools WebSearch`); the tools that run commands or code, read or change files, fetch pages
+  or start agents are denied as well; no MCP servers are loaded (`--strict-mcp-config`), the
+  browser integration stays off (`--no-chrome`), and the user's hooks, plugins, skills and
+  `CLAUDE.md` are not loaded (`--safe-mode`, which by its help leaves sign-in alone). Codex runs
+  in its read-only sandbox with `approval_policy="never"`, without `~/.codex/config.toml`
+  (`--ignore-user-config`, so no MCP servers of the user), without the user's execution policy
+  rules (`--ignore-rules`) and with the features that act outside the sandbox or keep data
+  switched off (apps, browser and computer use, local automation, hooks, memories, shell
+  snapshots). By default Codex also has no shell and no tool that reads local files
+  (`shell_tool`, `unified_exec`, `view_image` off), like Claude Code. "Open in terminal" starts
+  the user's normal, interactive program, with the user's own settings and permissions.
+- **Codex reading files is an explicit choice.** With `ai.codex_read_files = true` Codex gets
+  its shell inside the read-only sandbox. Its commands cannot change files or reach the network,
+  but they **can read any file the user's account can read, including keys, browser profiles and
+  other programs' credential files, and Codex sends what it reads to the provider**. A web page
+  found by its web search can ask it to do so. The setting is off by default; the settings page
+  and `docs/ai.md` say this next to it.
 - **Bounded and parsed defensively.** Output is read as JSON lines with limits on line length,
   total output and answer length; unknown events and lines that are not JSON are ignored;
-  session ids are passed on only when they consist of letters, digits, `-` and `_`. Answers are
-  shown as sanitised Markdown (no HTML, scripts or images; links do not navigate).
+  session ids are passed on only when they consist of letters, digits, `-` and `_`.
+- **Answers load nothing and navigate nowhere.** Answers (and previews) are shown as Markdown
+  filtered to an allow list of HTML text elements: no SVG or MathML, no images (an image shows
+  its alt text), media, frames, forms, styles or scripts, and only attributes that load nothing
+  (no `href`, `src`, `srcset`, `background`, `style`, `xlink:href`, …). Links become text with
+  their address as tooltip. Behind the filter, the CSP allows images only from Scry itself and
+  `data:` (no `https:`), and a navigation guard in the app cancels every navigation of a window
+  away from Scry's own pages, so a foreign page can never replace the always-on-top launcher.
+  Web icons that services name in the configuration are fetched by the backend (only those
+  addresses) and served through Scry's icon protocol as images with a CSP of their own.
 - **Nothing on disk, nothing in the logs.** Conversations are kept in memory only (the last
   eight). Scry's log records lengths, durations, exit codes and error codes, never questions or
   answers. Copying goes through Scry's clipboard function, like any other copy (it shows up

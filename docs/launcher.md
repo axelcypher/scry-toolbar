@@ -139,11 +139,14 @@ answering carry the badge *stale*.
 
 **AI tools (`cc`, `cx`, `ai`).** `cc how do I …` shows "Ask Claude Code: how do I …"; typing
 sends nothing. Enter sends the question to the program, with your own login, and opens the
-answer view instead of the results: the answer streams in as Markdown, a box below takes
+answer view instead of the results: the answer streams in as Markdown (text only: nothing in it
+loads an image or opens a page; links show their address as tooltip), a box below takes
 follow-up questions, `Ctrl+C` copies the answer, `Ctrl+Shift+C` the conversation, `Ctrl+T`
-continues it in a terminal and `Ctrl+N` asks something new. `Esc` cancels a running answer, a
-second `Esc` goes back to the search. An answer keeps running while the launcher is hidden. How
-the programs are started and what they may do: [AI tools](ai.md).
+continues it in a terminal and `Ctrl+N` asks something new. A follow-up Scry refuses (too long,
+the program switched off) is taken back, with the reason above the box and the text still in
+it. `Esc` cancels a running answer, a second `Esc` goes back to the search. An answer keeps
+running while the launcher is hidden. How the programs are started and what they may do:
+[AI tools](ai.md).
 
 Results that describe a moment (a calculation, a web search, an open window, a question to an
 AI tool) are not remembered as recently used.

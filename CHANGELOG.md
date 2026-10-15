@@ -21,6 +21,26 @@
 - `scry-config`: `[ai]`, `[ai.claude]`, `[ai.codex]` with validation.
 - Settings: page "AI" with what was found (path, version) and the settings.
 - Docs: `docs/ai.md`, `[ai]` in `docs/configuration.md`, "AI tools" in `SECURITY.md`.
+- After the review (attempt 1):
+  - Answers and previews: Markdown filtered to an allow list of HTML text elements and
+    attributes (no SVG/MathML, no images, nothing that loads; links as text), images shown as
+    their alt text. The CSP allows no image from the network; web icons of services are fetched
+    by the backend (`scry-icon` protocol, only configured addresses). A navigation guard keeps
+    every window on Scry's own pages.
+  - Codex has no shell and no file access by default (`shell_tool`, `unified_exec`,
+    `view_image` off); `ai.codex_read_files` allows reading in the read-only sandbox, with a
+    warning on the settings page. Always off as well: `hooks`, `memories`, `shell_snapshot`;
+    `--ignore-rules` in both command lines.
+  - Claude Code: `--no-chrome`, `--safe-mode` (no hooks, plugins, skills, `CLAUDE.md`),
+    `Read`, `Glob`, `Grep`, `WebFetch`, `REPL` and `Agent` denied as well.
+  - A refused follow-up is taken back (its reason above the box, its text in it); `ai_follow_up`
+    returns the turn, and a view that disagrees with the backend is rebuilt from it. No flash of
+    the previous answer under a new follow-up; the spinner stops with the final event.
+  - A conversation keeps its working folder for follow-ups and the terminal.
+  - "Not signed in" and "usage limit" are recognised from structured fields first, from the
+    text only with specific phrases and whole status codes.
+  - The program starts suspended and runs only once it is in its job object; without a job it
+    does not run. Output is read for one more second after the program exited.
 
 ### Phase 4 – Infrastructure
 

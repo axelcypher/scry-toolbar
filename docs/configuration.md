@@ -208,8 +208,9 @@ and the sessions are described in [AI tools](ai.md).
 | `enabled` | `true` | Offer the AI keywords in the launcher. |
 | `default_tool` | `"claude"` | `"claude"` or `"codex"`: the program `ai` asks. If it is switched off, `ai` asks the other one (warning). |
 | `timeout` | `"5m"` | Time an answer may take (10s–60m); then the program is ended. |
-| `working_dir` | – | Folder the programs run in (a full path that exists); unset: an empty folder `ai` in Scry's data folder, created when needed. |
+| `working_dir` | – | Folder the programs run in (a full path that exists); unset: an empty folder `ai` in Scry's data folder, created when needed. A folder of your own is not empty: project files of the programs in it (such as `AGENTS.md`, `.codex\`, `.claude\`) apply to the questions. A conversation keeps the folder of its first question. |
 | `keep_sessions` | `true` | Let the programs keep their sessions, so follow-ups continue them and "Open in terminal" resumes them. `false`: Claude Code gets `--no-session-persistence`, Codex `--ephemeral`; follow-ups send the earlier exchange along. |
+| `codex_read_files` | `false` | Let Codex read files: it gets its shell in the read-only sandbox. **It can then read any file your account can read, including keys and other programs' credential files, and sends what it reads to the provider.** Off, Codex has no shell and no file access, like Claude Code. |
 
 `[ai.claude]` and `[ai.codex]`:
 
@@ -267,7 +268,7 @@ health check is polled every 60 s and times out after 8 s (no retries).
 | `description` | | Shown under the title. |
 | `aliases` | `[]` | Additional search terms. |
 | `tags` | `[]` | Free tags for grouping and filtering. |
-| `icon` | | Icon slug (Dashboard Icons / Simple Icons) or image URL. |
+| `icon` | | Icon slug (Dashboard Icons / Simple Icons) or image URL (`https://`; fetched by Scry for the launcher, which loads no image from the network itself). |
 | `health.enabled` | `true` | Check the service in the status hub. |
 | `health.path` | `"/"` | Path of the check, relative to `url`. |
 | `health.expect_status` | 200–399 | Status codes that count as healthy; when set, they replace the range. |
