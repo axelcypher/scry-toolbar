@@ -35,6 +35,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 8 | 8.8 | bestanden | [phase-2-attempt-8.md](phase-2-attempt-8.md) |
 | 2 – Launcher shell (Nachtrag) | 9 | 8.9 | bestanden | [phase-2-attempt-9.md](phase-2-attempt-9.md) |
 | 2 – Launcher shell (Nachtrag, UI-Politur) | 10 | 8.3 | nicht bestanden | [phase-2-attempt-10.md](phase-2-attempt-10.md) |
+| 2 – Launcher shell (Nachtrag, UI-Politur) | 11 | 8.8 | bestanden | [phase-2-attempt-11.md](phase-2-attempt-11.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -157,6 +158,41 @@ Offen:
   - `review-tests/phase-2-attempt-10.test.ts` (nach `ui/src/review/`): 7 `befund_`-Tests;
   - `review-tests/phase-2-attempt-10.rs` (nach `crates/config/tests/review_phase2_v10.rs`):
     3 Gegenproben im Backend.
+
+**Phase 2, Nachtrag UI-Politur (Stand nach Versuch 11, Note 8.8):** bestanden. Geprüft wurde
+`a4c98f7` auf `ui-polish` (nach dem Merge von `main` in `ff808d6`).
+
+Behoben:
+
+- P2v10-M1 bis M4, über das Kennzeichen `ProviderInfo.changes` (aus `Kind.actions` und
+  `.changes(true)`);
+- Zahlenlisten;
+- Warnungen des Backends zu Keyword und Symbol der Webanwendungen;
+- N2, N3, N5.
+
+Weitgehend behoben: N1, N4, N6.
+
+Offen (Politur, kein weiterer Nachtrags-Review nötig):
+
+- Niedrig:
+  - Eine ungültige Zahl vor einer gültigen geht still verloren (P2v11-N1).
+  - `PbsConfig.max_backup_age` hat kein `x-range`. Der Bereichstest prüft nur die Abschnitte
+    oben (N2).
+  - Lücke aus 22 Leerzeichen in der englischen Warnung `service-keyword` (N3).
+  - Ausgeschaltete Websuchen werden als Ersatzsuche angeboten (N4).
+  - Die Voreinstellungen eines Integrationstyps sind in den Feldern nicht zu sehen (N5).
+  - Kleinigkeiten (N6):
+    - kein Test für das Zertifikat bei Vault;
+    - ein toter Textschlüssel;
+    - `WITH_ACTIONS` neben `Kind.actions`;
+    - doppelter Bereich in der Hilfe der KI.
+  - Mengen, die nur der Server kennt, bleiben Freitext (Ausbau, aus P2v10-N4).
+- Aus Versuch 9 und 7 unverändert: P2v9-N1 bis N3, P2v7-N1.
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-11.test.ts` (nach `ui/src/review/`): 4 `befund_`-Tests und
+    5 Gegenproben;
+  - `review-tests/phase-2-attempt-11.rs` (nach `crates/core/tests/review_phase2_v11.rs`): 1
+    `befund_`-Test und 3 Gegenproben.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
