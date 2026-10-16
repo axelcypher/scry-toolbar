@@ -51,6 +51,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services | 2 | 8.6 | bestanden | [phase-5-attempt-2.md](phase-5-attempt-2.md) |
 | 5 – Network, home and services (Nachtrag) | 3 | 8.9 | bestanden | [phase-5-attempt-3.md](phase-5-attempt-3.md) |
 | 5 – Network, home and services (Nachtrag) | 4 | 9.0 | bestanden | [phase-5-attempt-4.md](phase-5-attempt-4.md) |
+| 5 – Network, home and services (Nachtrag, Twitch) | 5 | 8.2 | nicht bestanden | [phase-5-attempt-5.md](phase-5-attempt-5.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -315,6 +316,41 @@ Everything-Kappung. Offen (Niedrig): `SECURITY.md` nennt die fünf neu geschütz
 ohne Secret und `CONNECT_MAX` fehlen (P5v4-N2); Kleinigkeiten (P5v4-N3); aus Versuch 3 P5v3-N2,
 die gleichzeitigen Gitea-Besitzer, Komodo prüft gegen den Cache. Reviewer-Tests:
 `review-tests/phase-5-attempt-4.rs` (fünf Tests, alle bestehen).
+
+**Phase 5, Nachtrag Twitch (Stand nach Versuch 5, Note 8.2):** nicht bestanden. Geprüft wurde
+`b28ec42` auf Branch `twitch` (auf `62141b5`).
+
+In Ordnung:
+
+- die Aufrufe der Twitch-API: Gerätecode, Erneuerung, `validate`, `revoke`,
+  `streams/followed`, `users`;
+- die Geheimnisse: `SecretString`, geschwärzt, der Gerätecode bleibt im Backend;
+- die Streamlink-Ausnahme: nur `.exe`, feste Argumente, nur gelistete Kanäle, ohne
+  Konsolenfenster; vertretbar;
+- die Felder: es werden nur wirksame gezeigt.
+
+Offen:
+
+- Mittel:
+  - Ein abgelehntes Refresh-Token geht bei jeder Suche wieder hinaus, auch global; es gibt
+    keinen Guard (P5v5-M1).
+  - Eine abgelaufene Anmeldung zeigt die Karte als „Angemeldet als …“, nur mit „Abmelden“
+    (M2).
+  - `tls` ist ausgeblendet und heißt „no effect“, wirkt aber, auch `insecure_skip_verify`
+    (M3).
+- Niedrig:
+  - Nach dem Abmelden bleibt die Liste bis zu 5 min (N1).
+  - Ein Abmelden während einer Erneuerung wird überschrieben (N2).
+  - Prüfung und Suche erneuern mit demselben Refresh-Token (N3).
+  - Doku (N4):
+    - `SECURITY.md` kennt die Ausnahme nicht;
+    - „most viewers first“ stimmt nicht, die Liste steht alphabetisch;
+    - Twitch fehlt im Roadmap-Inventar.
+  - Ausgabe von Streamlink außerhalb von UTF-8 geht verloren (N5).
+  - Kleinigkeiten (N6).
+- Aus Versuch 4 und 3 unverändert.
+- Reviewer-Tests: `review-tests/phase-5-attempt-5.rs` (nach
+  `crates/integrations/tests/review_phase5_v5.rs`): 2 Gegenproben, 7 `befund_`-Tests.
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
