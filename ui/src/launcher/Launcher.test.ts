@@ -102,6 +102,33 @@ describe('Launcher', () => {
     expect(cmds('execute')[0]!.args).toMatchObject({ itemId: 'px:2', actionId: 'open', confirmation: null, query: 'web' });
   });
 
+  it('keeps the top selected while results arrive; a chosen one is followed', async () => {
+    const input = await setup();
+    await userEvent.type(input, 'web');
+    const selectedId = () => screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.getAttribute('data-id');
+    // Local results first, then remote ones that rank above them.
+    await emit('search-update', update(1, [row('local:1', 'web-local'), row('local:2', 'web-other')]));
+    await screen.findAllByRole('option');
+    // The pointer rests on the first row; then another row slides under it (the browser reports
+    // a move at the same place): that chooses nothing.
+    await fireEvent.mouseMove(screen.getAllByRole('option')[0]!, { clientX: 5, clientY: 10 });
+    await fireEvent.mouseMove(screen.getAllByRole('option')[1]!, { clientX: 5, clientY: 10 });
+    expect(selectedId()).toBe('local:1');
+    await emit('search-update', update(1, [row('px:1', 'web-01'), row('px:2', 'web-02'), row('local:1', 'web-local'), row('local:2', 'web-other')]));
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
+    expect(selectedId()).toBe('px:1');
+    // Chosen with the keys: followed when more results push it down.
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(selectedId()).toBe('px:2');
+    await emit('search-update', update(1, [row('px:0', 'web-00'), row('px:1', 'web-01'), row('px:2', 'web-02')]));
+    await waitFor(() => expect(selectedId()).toBe('px:2'));
+    // Typing on starts at the top again.
+    await userEvent.type(input, 'x');
+    await emit('search-update', update(2, [row('px:2', 'web-02'), row('px:1', 'web-01')], { query: { raw: 'webx', text: 'webx', keyword: null, generation: 2 } }));
+    await waitFor(() => expect(selectedId()).toBe('px:2'));
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('ignores updates of older searches', async () => {
     await setup();
     await emit('search-update', update(5, [row('px:new', 'new result')]));

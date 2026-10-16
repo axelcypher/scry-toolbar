@@ -16,7 +16,8 @@
     query: string;
     selected: boolean;
     index: number;
-    onselect: () => void;
+    /** The pointer moved over the row. */
+    onselect: (e: MouseEvent) => void;
     onrun: () => void;
   } = $props();
 

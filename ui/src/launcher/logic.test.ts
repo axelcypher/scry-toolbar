@@ -6,6 +6,7 @@ import {
   highlight,
   keepSelection,
   keyToCommand,
+  nextSelection,
   normaliseShortcut,
   repeatsWhileHeld,
   type KeyInput,
@@ -60,6 +61,28 @@ describe('keepSelection', () => {
     expect(keepSelection(before, 2, [ranked('x')])).toBe(0);
     expect(keepSelection(before, 1, [])).toBe(0);
     expect(keepSelection([], 5, [ranked('a'), ranked('b')])).toBe(1);
+  });
+});
+
+describe('nextSelection', () => {
+  const of = (raw: string, ids: string[]): SearchUpdate => ({
+    ...update(1),
+    query: { raw, text: raw, keyword: null, generation: 1 },
+    items: ids.map(ranked),
+  });
+
+  it('keeps the top while the same input fills in, unless the user moved', () => {
+    // Remote results arrive and rank above the local ones: the top stays selected.
+    const local = of('immi', ['photos', 'immich-app']);
+    const more = of('immi', ['immich.vm', 'immich.ct', 'photos', 'immich-app']);
+    expect(nextSelection(local, 0, more, false)).toBe(0);
+    // The user chose "immich-app": it is followed down the list.
+    expect(nextSelection(local, 1, more, true)).toBe(3);
+  });
+
+  it('starts at the top for another input, also after moving', () => {
+    expect(nextSelection(of('im', ['a', 'b', 'c']), 2, of('imm', ['c', 'a']), true)).toBe(0);
+    expect(nextSelection(null, 3, of('x', ['a', 'b']), true)).toBe(0);
   });
 });
 

@@ -22,6 +22,17 @@ export function keepSelection(previous: Ranked[], index: number, next: Ranked[])
   return Math.min(Math.max(index, 0), next.length - 1);
 }
 
+/**
+ * Index to select after the list changed. A new input starts at the top, and the top stays
+ * selected while the same input fills in (sources answer one after another, and a result that
+ * ranks higher pushes the others down). Only when the user moved the selection (`moved`) does it
+ * follow the chosen result ([`keepSelection`]); otherwise it would wander down the list with it.
+ */
+export function nextSelection(previous: SearchUpdate | null, index: number, next: SearchUpdate, moved: boolean): number {
+  if (!moved || !previous || previous.query.raw !== next.query.raw) return 0;
+  return keepSelection(previous.items, index, next.items);
+}
+
 /** Pause before a confirmation question accepts Enter (protects against a double press). */
 export const CONFIRM_DELAY_MS = 300;
 

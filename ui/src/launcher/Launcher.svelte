@@ -21,7 +21,7 @@
   } from './answer';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
-  import { applyUpdate, canConfirm, keepSelection, keyToCommand, repeatsWhileHeld } from './logic';
+  import { applyUpdate, canConfirm, keyToCommand, nextSelection, repeatsWhileHeld } from './logic';
 
   /** Width from which the preview is shown next to the results without asking. */
   const WIDE = 900;
@@ -31,6 +31,13 @@
   let query = $state('');
   let update = $state<SearchUpdate | null>(null);
   let selected = $state(0);
+  /** The user moved the selection for the current input (keys or mouse): updates follow the
+   *  chosen result; otherwise the top stays selected (see `nextSelection`). */
+  let moved = false;
+  /** The input of the last search: another one starts at the top again. */
+  let searched = '';
+  /** Where the mouse was last: a row that slides under a resting pointer is not chosen. */
+  let pointer = { x: -1, y: -1 };
   let panelOpen = $state(false);
   let detailsOpen = $state(false);
   let altHeld = $state(false);
@@ -83,6 +90,10 @@
   }
 
   function search(text: string): void {
+    if (text !== searched) {
+      moved = false;
+      searched = text;
+    }
     confirm = null;
     panelOpen = false;
     void api.search(text);
@@ -276,12 +287,24 @@
   function move(by: number): void {
     if (items.length === 0) return;
     selected = (selected + by + items.length) % items.length;
+    moved = true;
     confirm = null;
   }
 
   function page(by: number): void {
     const step = Math.max(1, (ui?.visible_results ?? 8) - 1);
     selected = Math.min(Math.max(selected + by * step, 0), Math.max(items.length - 1, 0));
+    moved = true;
+  }
+
+  /** The mouse chose row `i`, if it really moved (not a row sliding under it). */
+  function pointerSelect(i: number, e: MouseEvent): void {
+    if (e.clientX === pointer.x && e.clientY === pointer.y) return;
+    pointer = { x: e.clientX, y: e.clientY };
+    if (selected !== i) {
+      selected = i;
+      moved = true;
+    }
   }
 
   /** Whether Enter was already down before this key event (seen in the capture phase). */
@@ -398,7 +421,7 @@
       onSearchUpdate((u) => {
         const next = applyUpdate(update, u);
         if (next !== update && next) {
-          selected = keepSelection(update?.items ?? [], selected, next.items);
+          selected = nextSelection(update, selected, next, moved);
           update = next;
         }
       }),
@@ -425,6 +448,7 @@
         if (s.reset) {
           query = s.query ?? '';
           selected = 0;
+          moved = false;
         }
         // Hiding cancelled the last search; results and states may be outdated. The selection is
         // kept when the same results come back.
@@ -568,7 +592,7 @@
               query={update?.query.text ?? ''}
               selected={i === selected}
               index={i}
-              onselect={() => (selected = i)}
+              onselect={(e) => pointerSelect(i, e)}
               onrun={() => runAction(ranked, ranked.item.actions[0])}
             />
           {/each}
