@@ -49,6 +49,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
+| 7 – Status IPC, release | 1 | 7.9 | nicht bestanden | [phase-7-attempt-1.md](phase-7-attempt-1.md) |
 
 ## Offene Punkte
 
@@ -263,3 +264,39 @@ Nachtrag ohne Review (2026-10-16): P6v3-M1 (Erlaubnisliste statt Sperrliste; `mu
 P6v3-N1 (nach `tool-used` keine Sitzung, kein Terminal; Fehlertabelle in `docs/ai.md`) sind
 behoben, die Reviewer-Tests laufen als `crates/ai/tests/review_phase6_v3.rs`. Offen: P6v2-N1
 (Web-Icons) und der echte Lauf.
+
+**Phase 7 (Stand nach Versuch 1, Note 7.9):** nicht bestanden. Geprüft wurde `cc65b9f`,
+Gegenstand der Phase-7-Commit `0dbcf61`. Der Umfang der Roadmap ist erreicht:
+
+- Pipe je Nutzer und Sitzung mit DACL, Label, ohne Remote-Clients, nur die erste Instanz.
+- `scryctl` mit Status für Statusleisten und Secrets nur unter `scry/`.
+- Tessera-Widget, MSI per Maschine mit `PATH`-Eintrag (im Installer geprüft), Signier-Haken,
+  Release-Workflow; die Tag-SHAs der Aktionen stimmen.
+
+Offen:
+
+- Hoch: Neun gleichzeitige Verbindungen beenden den IPC-Server bis zum Neustart von Scry
+  (P7-H1). Die nächste Instanz entsteht vor dem Warten auf einen Platz, `max_instances` ist 9,
+  ein Fehler beim Anlegen beendet `serve_at`. Danach meldet `scryctl` „not running“, das
+  Tessera-Widget verschwindet.
+- Mittel:
+  - Prozesse niedriger Integrität öffnen die Pipe lesend und belegen Instanzen; das Label `NW`
+    sperrt nur das Schreiben, der Server prüft den Client nicht (P7-M1).
+  - Die Klickaktionen des Tessera-Beispiels (`exec scryctl …`) öffnen bei jedem Klick ein
+    Konsolenfenster; `exec scry` und `exec scry --settings` vermeiden das (P7-M2).
+- Niedrig:
+  - Keine Rückfälle wie in Tessera für ein erhöhtes Scry oder einen fremden Namen (P7-N1).
+  - `secrets set`: Echo in mintty, Ctrl+C lässt das Echo aus, Puffer nicht genullt,
+    mehrzeilige Eingabe, ASCII aus PowerShell 5.1 (P7-N2).
+  - Ein mit `scryctl` geschriebenes Vault-Token wirkt erst nach `cache_ttl` (P7-N3).
+  - Die Abfrage aus `show` steht im Debug-Log (P7-N4).
+  - `scryctl status` gibt Steuerzeichen aus Homelab-Daten ins Terminal (P7-N5).
+  - Workflow (P7-N6):
+    - Das Schreib-Token und die Signiergeheimnisse erreichen alle Build-Schritte.
+    - `github.ref_name` steht direkt im Skript.
+    - Keine Prüfung, dass der Tag auf `main` liegt.
+    - Zwei Aktionen auf `node20`.
+  - Kleinigkeiten in Doku und Bedienung (P7-N7).
+- Reviewer-Tests: `review-tests/phase-7-attempt-1.rs` (nach
+  `crates/ipc/tests/review_phase7_v1.rs`). Vier `befund_`-Tests belegen H1 und M1, vier
+  Tests bestehen.
