@@ -52,6 +52,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag) | 3 | 8.9 | bestanden | [phase-5-attempt-3.md](phase-5-attempt-3.md) |
 | 5 – Network, home and services (Nachtrag) | 4 | 9.0 | bestanden | [phase-5-attempt-4.md](phase-5-attempt-4.md) |
 | 5 – Network, home and services (Nachtrag, Twitch) | 5 | 8.2 | nicht bestanden | [phase-5-attempt-5.md](phase-5-attempt-5.md) |
+| 5 – Network, home and services (Nachtrag, Twitch) | 6 | 8.8 | bestanden | [phase-5-attempt-6.md](phase-5-attempt-6.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -351,6 +352,39 @@ Offen:
 - Aus Versuch 4 und 3 unverändert.
 - Reviewer-Tests: `review-tests/phase-5-attempt-5.rs` (nach
   `crates/integrations/tests/review_phase5_v5.rs`): 2 Gegenproben, 7 `befund_`-Tests.
+
+**Phase 5, Nachtrag Twitch (Stand nach Versuch 6, Note 8.8):** bestanden. Geprüft wurde
+`ac60070` auf Branch `twitch`.
+
+Behoben:
+
+- P5v5-M1 bis M3, N1 bis N5;
+- aus N6 Abbrechen, vorübergehende Fehler, `validate`, Widerruf beider Tokens, Texte und der
+  fehlende Streamlink.
+
+Die prozessweite Sperre je Anmeldung verklemmt nicht. Die übernommenen Tests
+`review_phase5_v5.rs` sind 9/9 grün.
+
+Offen (Niedrig):
+
+- Eine falsche `client_id` löscht eine gültige Anmeldung; jede 400/401 der Erneuerung löscht
+  (P5v6-N1).
+- Ein ungespeicherter `streamlink`-Pfad heißt auf der Karte „gibt es nicht“ (N2).
+- Tests fehlen für `validate`, Abfragen nach einem Ausfall, Abbrechen, Widerruf und die
+  Reihenfolge; die Namen der übernommenen Tests beschreiben noch den Fehler (N3).
+- Kleinigkeiten (N4):
+  - „abgelaufen“ erscheint nur bei der ersten Suche;
+  - eine offene Karte aktualisiert sich nicht;
+  - doppeltes `validate` in der Prüfung;
+  - aus v5-N6: `validate` nach der Freigabe, Streamlink nur beim Aufbau, zwei englische
+    Texte, kein Kommentar an `action_allowed`;
+  - nicht umbrochene Zeilen.
+- Aus Versuch 4 und 3 unverändert.
+- Reviewer-Tests:
+  - `review-tests/phase-5-attempt-6.rs` (nach
+    `crates/integrations/tests/review_phase5_v6.rs`): 7 Gegenproben, 1 `befund_`-Test (N1);
+  - `review-tests/phase-5-attempt-6.test.ts` (nach `ui/src/review/`): 1 Gegenprobe,
+    1 `befund_`-Test (N2).
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
