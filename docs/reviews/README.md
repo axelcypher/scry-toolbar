@@ -302,3 +302,11 @@ Offen:
 - Reviewer-Tests: `review-tests/phase-7-attempt-2.rs` (nach
   `crates/ipc/tests/review_phase7_v2.rs`). Vier Tests bestehen, ein `befund_`-Test belegt N1.
   Die Tests aus Versuch 1 laufen als `crates/ipc/tests/review_phase7_v1.rs`.
+
+Nachtrag ohne Review (2026-10-16, `fbba107`): P7v2-M1 (ein Client mit mehr Rechten als Scry wird
+wieder bedient; abgewiesene Clients bekommen einen Fehler statt eines stummen Schlusses),
+P7v2-N1 (eine Frist pro Verbindung ab dem Verbindungsaufbau; Reviewer-Tests als
+`crates/ipc/tests/review_phase7_v2.rs`), aus N2 das überflüssige `git fetch` und aus N3 die
+Formulierungen, der nicht wachsende Puffer und die engere Frist des Flut-Tests sind behoben.
+Offen: Signier-Secrets während des ganzen `release.ps1` (N2), `scryctl settings <unbekannt>`
+meldet Erfolg (N3).
