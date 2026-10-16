@@ -125,7 +125,6 @@ export interface VaultHealth {
   version: string | null;
 }
 
-/** What a connection check of an integration found (`integration_check`). */
 export interface TwitchState {
   login: string | null;
   streamlink: string | null;
@@ -137,6 +136,7 @@ export interface TwitchCode {
   expires_in: number;
 }
 
+/** What a connection check of an integration found (`integration_check`). */
 export interface ConnectionReport {
   /** Checks the system reported. */
   checks: number;

@@ -212,7 +212,13 @@
                 }}
               />
               {#if t.key === 'twitch'}
-                <TwitchAccount {name} {edited} revision={saved} bind:streamlink={streamlinks[name]} />
+                <TwitchAccount
+                  {name}
+                  {edited}
+                  revision={saved}
+                  configured={typeof entry.streamlink === 'string' ? entry.streamlink : null}
+                  bind:streamlink={streamlinks[name]}
+                />
               {/if}
               <div class="row">
                 <button class="ghost" onclick={() => check(t.key, name)} disabled={edited || result === 'checking'}>

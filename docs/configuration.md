@@ -459,7 +459,9 @@ every 300 s.
 The channels a Twitch account follows that are live now. Keyword `tw`; not polled (no status).
 The sign-in is not part of the file: the settings window signs in and keeps the token in the
 Credential Manager under `scry/twitch/<name>` ([Twitch](integrations.md#twitch-twitch)).
-`poll_interval`, `mode` and `tls` have no effect.
+`poll_interval`, `mode` and `tls` are ignored (with a warning): nothing is polled, nothing
+changed, and Twitch's public addresses are always verified against the Windows certificate
+store.
 
 | Key | Default | Description |
 |---|---|---|

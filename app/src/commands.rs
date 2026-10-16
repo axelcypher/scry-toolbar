@@ -389,8 +389,9 @@ pub fn twitch_state(state: S<'_>, name: String) -> Result<TwitchState, CommandEr
 #[tauri::command]
 pub async fn twitch_sign_in(state: S<'_>, name: String) -> Result<TwitchCode, CommandError> {
     let cfg = twitch_entry(&state, &name)?;
+    let ctx = integration_ctx(&state);
     let endpoints = scry_integrations::twitch::Endpoints::twitch()?;
-    let pending = scry_integrations::twitch::start_sign_in(&cfg, &endpoints).await?;
+    let pending = scry_integrations::twitch::start_sign_in(&cfg, &ctx, &endpoints).await?;
     let code = TwitchCode {
         user_code: pending.user_code.clone(),
         verification_uri: pending.verification_uri.clone(),

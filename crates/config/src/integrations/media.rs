@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use super::{EntryCheck, Validate};
+use super::{AccessMode, EntryCheck, Validate};
 use crate::load::Text;
+use crate::types::Tls;
 
 integration! {
     /// Twitch: the channels the signed-in account follows that are live now. Scry signs in with
@@ -27,6 +28,24 @@ pub fn valid_client_id(id: &str) -> bool {
 
 impl Validate for TwitchConfig {
     fn validate(&self, check: &mut EntryCheck<'_, '_>) {
+        // Twitch is not polled, changes nothing and has fixed public addresses.
+        let unused = [
+            ("poll_interval", self.poll_interval.is_some()),
+            ("mode", self.mode != AccessMode::Full),
+            ("tls", self.tls != Tls::default()),
+        ];
+        for (key, set) in unused {
+            if set {
+                check.warn_text(
+                    key,
+                    Text::coded(
+                        "twitch-no-effect",
+                        format!("{key} has no effect for Twitch; it is ignored"),
+                    )
+                    .arg("key", key),
+                );
+            }
+        }
         if !valid_client_id(self.client_id.trim()) {
             check.error_text(
                 "client_id",
@@ -94,6 +113,29 @@ mod tests {
             missing.diagnostics[0].message.contains("`client_id`"),
             "{}",
             missing.diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn fields_without_effect_are_reported() {
+        let l = load_str(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"abc\"\npoll_interval = \"60s\"\n\
+             mode = \"read-only\"\ntls = { insecure_skip_verify = true }\n",
+        );
+        assert_eq!(l.config.integrations.twitch.len(), 1);
+        let d: Vec<_> = l
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == Some("twitch-no-effect"))
+            .map(|d| d.path.as_str())
+            .collect();
+        assert_eq!(
+            d,
+            [
+                "integrations.twitch[0].poll_interval",
+                "integrations.twitch[0].mode",
+                "integrations.twitch[0].tls"
+            ]
         );
     }
 

@@ -12,9 +12,12 @@
     name,
     edited,
     revision,
+    configured = null,
     streamlink = $bindable(),
   }: {
     name: string;
+    /** The `streamlink` path of the entry, if one is set. */
+    configured?: string | null;
     /** The entry has unsaved changes (sign-in uses the saved Client ID). */
     edited: boolean;
     /** Changes with every save: the state is read again. */
@@ -27,6 +30,11 @@
   let known = $state(false);
   let code = $state<string | null>(null);
   let busy = $state(false);
+  /** The user cancelled the waiting sign-in: its end is no error. */
+  let cancelling = $state(false);
+  const given = $derived((configured ?? '').trim());
+  // Set but not found: Scry looks on PATH instead, and says so.
+  const missing = $derived(known && given !== '' && streamlink !== given);
   let message = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
 
   async function refresh(): Promise<void> {
@@ -51,15 +59,17 @@
 
   async function signIn(): Promise<void> {
     busy = true;
+    cancelling = false;
     message = null;
     try {
       const c = await settingsApi.twitchSignIn(name);
       code = c.user_code;
       await settingsApi.twitchSignInWait(name);
     } catch (e) {
-      message = { text: commandErrorText(e), tone: 'error' };
+      if (!cancelling) message = { text: commandErrorText(e), tone: 'error' };
     } finally {
       code = null;
+      cancelling = false;
       busy = false;
       await refresh();
     }
@@ -84,7 +94,13 @@
     <span class="muted">{tx('vault.save-first')}</span>
   {:else if code}
     <span role="status">{tx('twitch.code', { code })}</span>
-    <button class="ghost" onclick={() => void settingsApi.twitchSignInCancel(name)}>{tx('cancel')}</button>
+    <button
+      class="ghost"
+      onclick={() => {
+        cancelling = true;
+        void settingsApi.twitchSignInCancel(name);
+      }}>{tx('cancel')}</button
+    >
   {:else if login}
     <span class="ok">{tx('twitch.signed-in', { login })}</span>
     <button class="ghost" onclick={signOut} disabled={busy}><LogOut size={14} /> {tx('twitch.sign-out')}</button>
@@ -94,3 +110,8 @@
   {/if}
 </div>
 {#if message && !code}<p class="help {message.tone}" role="status">{message.text}</p>{/if}
+{#if missing}
+  <p class="help warning" role="status">
+    {streamlink ? tx('twitch.streamlink.missing', { found: streamlink }) : tx('twitch.streamlink.none')}
+  </p>
+{/if}

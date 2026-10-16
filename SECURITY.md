@@ -18,7 +18,10 @@ Its design rules:
 - **Actions are described by providers and executed by the engine**: the user interface only
   sends an item id and an action id, resolved against the engine's own result list, so a
   compromised web view cannot start arbitrary programs. Results of remote systems may only open
-  web addresses. Read-only modes are enforced in the engine (also when forced by the
+  web addresses. One provider starts a program itself: Twitch's "Open in Streamlink" runs
+  `streamlink.exe` (configured or found on this PC, a full path to an `.exe`, never a script)
+  without a console window, with two arguments only, `https://www.twitch.tv/<channel>` and
+  `best`, for a channel of the current list whose name consists of `a-z`, `0-9` and `_`. Read-only modes are enforced in the engine (also when forced by the
   configuration). Actions that need confirmation run only with a one-time token bound to that
   item and action. Everything that changes a system is written to the audit log before it runs;
   without a writable audit log it does not run. Scry's own commands (settings, reload, quit)

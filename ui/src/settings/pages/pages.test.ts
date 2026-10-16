@@ -177,6 +177,28 @@ describe('Integrations page', () => {
     expect(await screen.findByText('Not signed in to Twitch.')).toBeTruthy();
   });
 
+  it('Twitch: cancelling a sign-in is no error; a Streamlink given but missing is named', async () => {
+    let finish: (e: unknown) => void = () => {};
+    handlers.twitch_state = () => ({ login: null, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe` });
+    handlers.twitch_sign_in = () => ({ user_code: 'WXYZ', verification_uri: 'https://www.twitch.tv/activate', expires_in: 1800 });
+    handlers.twitch_sign_in_wait = () =>
+      new Promise((_, fail) => {
+        finish = fail;
+      });
+    handlers.twitch_sign_in_cancel = () => {
+      finish({ code: 'integration.failed', message: 'Sign-in cancelled' });
+      return null;
+    };
+    const saved = { twitch: [{ name: 'me', client_id: 'abc123', streamlink: String.raw`D:\gone\streamlink.exe` }] };
+    render(Integrations, { props: { schema, value: structuredClone(saved), saved } });
+    await fireEvent.click(screen.getByRole('button', { name: /^\s*me/ }));
+    expect(await screen.findByText(/The Streamlink given does not exist; C:.Streamlink.bin.streamlink\.exe is used/)).toBeTruthy();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Twitch' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Sign in to Twitch' })).toBeTruthy();
+    expect(screen.queryByText('Sign-in cancelled')).toBeNull();
+  });
+
   it('Twitch: an unsaved entry asks to save before signing in', async () => {
     handlers.twitch_state = () => ({ login: null, streamlink: null });
     render(Integrations, { props: { schema, value: {}, saved: {} } });

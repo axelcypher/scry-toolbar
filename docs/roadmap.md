@@ -44,3 +44,4 @@ Taken from the owner's homelab documentation. Concrete hosts live only in the us
 | Traefik | REST (`/api/http/routers`, `/services`) | routers → service catalogue (plain `Host` rules) | open, open dashboard | router errors, failing servers |
 | Gitea / GitHub | REST, token (GitHub: ETag, rate limit) | repositories | open (repository, Actions, issues, PRs), copy clone URL | failed default-branch workflow runs |
 | Service catalogue | HTTP(S) health checks | every bookmarked app | open, copy URL | reachability, TLS expiry |
+| Twitch | Helix API, device code sign-in (`user:read:follows`) | followed channels that are live | open, chat, copy URL, open in Streamlink | none |

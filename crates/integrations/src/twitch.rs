@@ -23,14 +23,14 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use scry_config::integrations::TwitchConfig;
-use scry_config::{CommonFields, HttpUrl, Integration};
+use scry_config::{CommonFields, HttpUrl, Integration, Tls};
 use scry_core::{
     Action, ActionKind, ActionOutcome, Badge, Icon, Item, Preview, Provider, ProviderError,
     ProviderErrorKind, ProviderInfo, Query, Risk, Tone,
@@ -76,6 +76,32 @@ const MAX_AVATARS: usize = 2000;
 const STREAMLINK_GRACE: Duration = Duration::from_secs(5);
 /// Characters of Streamlink's output kept for an error message.
 const STREAMLINK_TAIL: usize = 300;
+/// Twitch asks apps to validate a token when they start and every hour after.
+const VALIDATE_EVERY: Duration = Duration::from_secs(3600);
+/// How often a waiting sign-in looks whether it was cancelled.
+const CANCEL_CHECK: Duration = Duration::from_millis(250);
+
+/// One lock per sign-in (`scry/twitch/<name>`), shared by every instance in the process: the
+/// search, the connection check (an instance of its own), signing in and signing out. A refresh
+/// token is accepted once, so two renewals of one sign-in must never overlap, and a sign-out
+/// must not be undone by a renewal that was under way.
+fn sign_in_lock(target: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    LOCKS.lock().entry(target.to_owned()).or_default().clone()
+}
+
+/// The HTTP client for `base`. Twitch's addresses are public: the TLS options of the entry are
+/// not used (the settings window does not show them, and `insecure_skip_verify` must never
+/// apply to the traffic that carries the tokens).
+fn client(cfg: &TwitchConfig, base: &HttpUrl) -> Result<Http, ProviderError> {
+    let tls = Tls::default();
+    let fields = CommonFields {
+        tls: &tls,
+        ..cfg.common()
+    };
+    common::http(&KIND, &fields, base)
+}
 
 /// The addresses Scry talks to: Twitch's, or a test server's.
 #[derive(Debug, Clone)]
@@ -184,7 +210,13 @@ impl Session {
         let s: StoredIn = serde_json::from_str(raw.expose()).map_err(|_| {
             ProviderError::new(
                 ProviderErrorKind::Unauthorized,
-                format!("{target} is not a Twitch sign-in of Scry; sign in again"),
+                format!(
+                    "{target} {}",
+                    ctx.tr(
+                        "ist keine Twitch-Anmeldung von Scry; bitte neu anmelden",
+                        "is not a Twitch sign-in of Scry; sign in again"
+                    )
+                ),
             )
             .with_code("twitch-signed-out")
         })?;
@@ -424,11 +456,13 @@ pub struct Twitch {
     api: Http,
     id: Http,
     target: String,
-    /// One renewal at a time: a refresh token is accepted once.
-    renewing: tokio::sync::Mutex<()>,
+    /// See [`sign_in_lock`].
+    lock: Arc<tokio::sync::Mutex<()>>,
     cache: Cache<Inventory>,
     /// Profile picture (https address) by user id.
     avatars: Mutex<HashMap<String, String>>,
+    /// When Twitch last confirmed the token (see [`VALIDATE_EVERY`]).
+    validated: Mutex<Option<std::time::Instant>>,
     streamlink: Option<PathBuf>,
 }
 
@@ -454,17 +488,19 @@ impl Twitch {
         endpoints: &Endpoints,
         streamlink: Option<PathBuf>,
     ) -> Result<Arc<Self>, ProviderError> {
-        let api = common::http(&KIND, &cfg.common(), &endpoints.api)?;
-        let id = common::http(&KIND, &cfg.common(), &endpoints.id)?;
+        let api = client(&cfg, &endpoints.api)?;
+        let id = client(&cfg, &endpoints.id)?;
+        let target = credential_target(&cfg.name);
         Ok(Arc::new(Self {
-            target: credential_target(&cfg.name),
+            lock: sign_in_lock(&target),
+            target,
             cfg,
             ctx,
             api,
             id,
-            renewing: tokio::sync::Mutex::new(()),
             cache: Cache::new(KIND.inventory_ttl),
             avatars: Mutex::new(HashMap::new()),
+            validated: Mutex::new(None),
             streamlink,
         }))
     }
@@ -477,15 +513,22 @@ impl Twitch {
         self.cfg.client_id.trim()
     }
 
-    /// The account's id and a valid access token; `renew` renews it even if it looks valid
-    /// (Twitch refused it). The Credential Manager is read every time, so a sign-in or sign-out
-    /// in the settings window counts at once.
-    async fn session(&self, renew: bool) -> Result<(String, SecretString), ProviderError> {
-        let _one = self.renewing.lock().await;
+    /// The account's id and a valid access token. `refused` is a token Twitch did not accept:
+    /// unless the Credential Manager holds another one by now (renewed by another instance, or
+    /// a new sign-in), it is renewed. The Credential Manager is read every time, so a sign-in or
+    /// sign-out in the settings window counts at once.
+    async fn session(
+        &self,
+        refused: Option<&SecretString>,
+    ) -> Result<(String, SecretString), ProviderError> {
+        let _one = self.lock.lock().await;
         let Some(s) = Session::read(&self.ctx, &self.target)? else {
+            // Signed out: the list of the account that was signed in is not shown any more.
+            self.cache.invalidate();
             return Err(signed_out(&self.ctx, false));
         };
-        let s = if renew || s.expires_at - now_secs() < RENEW_BEFORE_SECS {
+        let refused = refused.is_some_and(|r| *r == s.access);
+        let s = if refused || s.expires_at - now_secs() < RENEW_BEFORE_SECS {
             self.renew(&s).await?
         } else {
             s
@@ -493,6 +536,7 @@ impl Twitch {
         Ok((s.user_id, s.access))
     }
 
+    /// Renews the token (the caller holds the lock).
     async fn renew(&self, s: &Session) -> Result<Session, ProviderError> {
         self.id.set_secret("refresh_token", s.refresh.expose());
         let req = self.id.post("token")?.form(&[
@@ -510,11 +554,18 @@ impl Twitch {
                     expires_at: now_secs() + t.expires_in,
                 };
                 next.write(&self.ctx, &self.target)?;
+                *self.validated.lock() = None;
                 Ok(next)
             }
-            // A refresh token that is used up or revoked: only a new sign-in helps.
+            // A refresh token that is used up or revoked: only a new sign-in helps. The entry
+            // goes, so nothing asks Twitch with it again and the settings window offers to sign
+            // in.
             Err(e) if matches!(e.http_status(), Some(400 | 401)) => {
                 tracing::debug!(error = %e, "Twitch refresh token refused");
+                if let Err(e) = self.ctx.secrets.store().delete(&self.target) {
+                    tracing::warn!(error = %e, "expired Twitch sign-in not removed");
+                }
+                self.cache.invalidate();
                 Err(signed_out(&self.ctx, true))
             }
             Err(e) => Err(e.into()),
@@ -536,6 +587,16 @@ impl Twitch {
             .api
             .secret_header(req, "Authorization", bearer.expose())?;
         self.api.json(req).await
+    }
+
+    /// Asks Twitch who the token belongs to.
+    async fn ask_validate(&self, token: &SecretString) -> Result<Validation, NetError> {
+        let value = SecretString::new(format!("OAuth {}", token.expose()));
+        let req = self.id.get("validate")?;
+        let req = self
+            .id
+            .secret_header(req, "Authorization", value.expose())?;
+        self.id.json::<Validation>(req).await
     }
 
     /// The followed channels that are live, page by page.
@@ -607,12 +668,43 @@ impl Twitch {
         }
     }
 
+    /// A token that is valid and that Twitch confirmed within the last hour (`validate`, as
+    /// Twitch asks of every app), with the account's id. A token Twitch refuses is renewed once.
+    async fn checked_session(&self) -> Result<(String, SecretString, Validation), ProviderError> {
+        let (user, token) = self.session(None).await?;
+        match self.ask_validate(&token).await {
+            Ok(v) => Ok((user, token, v)),
+            Err(e) if e.kind() == ErrorKind::Unauthorized => {
+                let (user, token) = self.session(Some(&token)).await?;
+                let v = self.ask_validate(&token).await?;
+                Ok((user, token, v))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
     async fn fetch(&self) -> Result<Inventory, ProviderError> {
-        let (mut user, mut token) = self.session(false).await?;
+        let due = self
+            .validated
+            .lock()
+            .is_none_or(|t| t.elapsed() >= VALIDATE_EVERY);
+        let (mut user, mut token) = self.session(None).await?;
+        if due {
+            match self.ask_validate(&token).await {
+                Ok(_) => *self.validated.lock() = Some(std::time::Instant::now()),
+                // Refused: renewed now (the list below tells whether the new one works).
+                Err(e) if e.kind() == ErrorKind::Unauthorized => {
+                    (user, token) = self.session(Some(&token)).await?;
+                }
+                // The check could not be made this time; the list is read all the same and
+                // the check is tried with the next one.
+                Err(e) => tracing::debug!(error = %e, "Twitch token not validated"),
+            }
+        }
         let streams = match self.followed(&user, &token).await {
             // Refused before its time (revoked, or the clock is off): renewed once.
             Err(e) if e.kind() == ErrorKind::Unauthorized => {
-                (user, token) = self.session(true).await?;
+                (user, token) = self.session(Some(&token)).await?;
                 self.followed(&user, &token).await?
             }
             other => other?,
@@ -626,30 +718,10 @@ impl Twitch {
         self.cache.get(|| self.fetch()).await
     }
 
-    /// Who is signed in, as Twitch confirms it.
-    async fn validate(&self) -> Result<Validation, ProviderError> {
-        let ask = |token: SecretString| async move {
-            let value = SecretString::new(format!("OAuth {}", token.expose()));
-            let req = self.id.get("validate")?;
-            let req = self
-                .id
-                .secret_header(req, "Authorization", value.expose())?;
-            self.id.json::<Validation>(req).await
-        };
-        let (_, token) = self.session(false).await?;
-        match ask(token).await {
-            Err(e) if e.kind() == ErrorKind::Unauthorized => {
-                let (_, token) = self.session(true).await?;
-                Ok(ask(token).await?)
-            }
-            other => Ok(other?),
-        }
-    }
-
     /// The connection check of the settings window: signed in, and the list readable.
     pub async fn check(&self) -> Result<Vec<Check>, ProviderError> {
         let ctx = &self.ctx;
-        let who = self.validate().await?;
+        let (_, _, who) = self.checked_session().await?;
         let inv = self.cache.get_fresh(|| self.fetch()).await?;
         Ok(vec![
             Check::new("sign-in", ctx.tr("Anmeldung", "Sign-in"), Health::Ok).detail(format!(
@@ -755,7 +827,11 @@ impl Twitch {
                 .is_some_and(|inv| inv.streams.iter().any(|s| s.login == login));
         if !listed {
             return Err(ProviderError::invalid(format!(
-                "{login:?} is not a live channel of the list"
+                "{login:?} {}",
+                ctx.tr(
+                    "ist kein Live-Kanal der Liste",
+                    "is not a live channel of the list"
+                )
             )));
         }
         run_streamlink(program, &channel_url(login), ctx).await
@@ -824,13 +900,23 @@ async fn run_streamlink(
     }
 }
 
-/// Reads `from` to its end and keeps the last line that says something.
+/// Reads `from` to its end and keeps the last line that says something. Lines are bytes: a
+/// console program may write in the console's code page, which is no UTF-8 (a German "ö"); such
+/// a line is kept with replacement characters instead of ending the reading.
 async fn keep_tail<R: AsyncRead + Unpin>(from: R, tail: Arc<Mutex<String>>) {
-    let mut lines = BufReader::new(from).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let line = line.trim();
-        if !line.is_empty() {
-            *tail.lock() = scry_common::redact::truncate(line, STREAMLINK_TAIL);
+    let mut reader = BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim();
+                if !text.is_empty() {
+                    *tail.lock() = scry_common::redact::truncate(text, STREAMLINK_TAIL);
+                }
+            }
         }
     }
 }
@@ -852,7 +938,21 @@ impl Provider for TwitchProvider {
         let t = &self.0;
         let inv = t.inventory().await?;
         let now = Utc::now();
-        let items = inv.streams.iter().map(|s| t.item(s, now)).collect();
+        let count = inv.streams.len().max(1) as f32;
+        let items = inv
+            .streams
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut item = t.item(s, now);
+                // Only the keyword: Twitch's order (most viewers first) is kept. With a text,
+                // the usual matching ranks and drops.
+                if query.text.trim().is_empty() {
+                    item.relevance = Some(1.0 - i as f32 / count / 2.0);
+                }
+                item
+            })
+            .collect();
         Ok(common::mark_stale(items, t.cache.stale(), &t.ctx))
     }
 
@@ -865,7 +965,10 @@ impl Provider for TwitchProvider {
         match command {
             "streamlink" => self.0.streamlink(item_id).await,
             _ => Err(ProviderError::unsupported(format!(
-                "Twitch has no action {command:?}"
+                "{} {command:?}",
+                self.0
+                    .ctx
+                    .tr("Twitch kennt die Aktion nicht:", "Twitch has no action")
             ))),
         }
     }
@@ -903,16 +1006,21 @@ pub fn twitch_page(uri: &str) -> bool {
 /// Asks Twitch for a code to sign in with (device code flow).
 pub async fn start_sign_in(
     cfg: &TwitchConfig,
+    ctx: &Ctx,
     endpoints: &Endpoints,
 ) -> Result<PendingSignIn, ProviderError> {
-    let id = common::http(&KIND, &cfg.common(), &endpoints.id)?;
+    let id = client(cfg, &endpoints.id)?;
     let req = id
         .post("device")?
         .form(&[("client_id", cfg.client_id.trim()), ("scopes", SCOPE)]);
     let d: DeviceResponse = id.json(req).await?;
     if !twitch_page(&d.verification_uri) {
         return Err(ProviderError::failed(format!(
-            "Twitch named an unexpected page to confirm the code: {}",
+            "{} {}",
+            ctx.tr(
+                "Twitch nennt eine unerwartete Seite für den Code:",
+                "Twitch named an unexpected page to confirm the code:"
+            ),
             scry_common::redact::truncate(&d.verification_uri, 80)
         )));
     }
@@ -935,19 +1043,23 @@ pub async fn finish_sign_in(
     pending: &PendingSignIn,
     cancelled: impl Fn() -> bool,
 ) -> Result<String, ProviderError> {
-    let id = common::http(&KIND, &cfg.common(), &endpoints.id)?;
+    let id = client(cfg, &endpoints.id)?;
     id.set_secret("device_code", pending.device_code.expose());
     let mut interval = pending.interval;
     let fail =
         |code: &str, de: &str, en: &str| ProviderError::failed(ctx.tr(de, en)).with_code(code);
+    let cancel = || fail("cancelled", "Anmeldung abgebrochen", "Sign-in cancelled");
     loop {
-        tokio::time::sleep(interval).await;
+        // Twitch's interval between two questions, looking for a cancel all the time.
+        let next = Instant::now() + interval;
+        while Instant::now() < next {
+            if cancelled() {
+                return Err(cancel());
+            }
+            tokio::time::sleep(CANCEL_CHECK.min(next - Instant::now())).await;
+        }
         if cancelled() {
-            return Err(fail(
-                "cancelled",
-                "Anmeldung abgebrochen",
-                "Sign-in cancelled",
-            ));
+            return Err(cancel());
         }
         if Instant::now() >= pending.expires_at {
             return Err(fail(
@@ -975,7 +1087,10 @@ pub async fn finish_sign_in(
                     refresh: t.refresh_token,
                     expires_at: now_secs() + t.expires_in,
                 };
-                session.write(ctx, &credential_target(&cfg.name))?;
+                let target = credential_target(&cfg.name);
+                let lock = sign_in_lock(&target);
+                let _one = lock.lock().await;
+                session.write(ctx, &target)?;
                 return Ok(session.login);
             }
             Err(NetError::Status {
@@ -1000,6 +1115,10 @@ pub async fn finish_sign_in(
                     ));
                 }
             },
+            // Twitch did not answer this time: asked again after the interval.
+            Err(e) if e.is_transient() => {
+                tracing::debug!(error = %e, "Twitch sign-in: no answer, asking again");
+            }
             Err(e) => return Err(e.into()),
         }
     }
@@ -1013,15 +1132,21 @@ pub async fn sign_out(
     endpoints: &Endpoints,
 ) -> Result<bool, ProviderError> {
     let target = credential_target(&cfg.name);
+    // Not while a renewal is under way: it would write the sign-in back.
+    let lock = sign_in_lock(&target);
+    let _one = lock.lock().await;
     let Some(s) = Session::read(ctx, &target).ok().flatten() else {
         return Ok(ctx.secrets.store().delete(&target)?);
     };
-    if let Ok(id) = common::http(&KIND, &cfg.common(), &endpoints.id) {
+    if let Ok(id) = client(cfg, &endpoints.id) {
         id.set_secret("token", s.access.expose());
-        if let Ok(req) = id.post("revoke") {
+        id.register_secret(s.refresh.expose());
+        // The access token, then the refresh token (Twitch may ignore the second).
+        for token in [&s.access, &s.refresh] {
+            let Ok(req) = id.post("revoke") else { break };
             let req = req.form(&[
                 ("client_id", cfg.client_id.trim()),
-                ("token", s.access.expose()),
+                ("token", token.expose()),
             ]);
             if let Err(e) = id.send(req).await {
                 tracing::debug!(error = %e, "Twitch token not revoked");
@@ -1338,7 +1463,7 @@ mod tests {
             .mount(&server)
             .await;
         let e = endpoints(&server);
-        let pending = start_sign_in(&cfg(), &e).await.unwrap();
+        let pending = start_sign_in(&cfg(), &ctx, &e).await.unwrap();
         assert_eq!(pending.user_code, "ABCD-EFGH");
         assert!(!format!("{pending:?}").contains("dev-secret"));
         let login = finish_sign_in(&cfg(), &ctx, &e, &pending, || false)
@@ -1405,7 +1530,11 @@ mod tests {
             ))
             .mount(&server)
             .await;
-        assert!(start_sign_in(&cfg(), &endpoints(&server)).await.is_err());
+        assert!(
+            start_sign_in(&cfg(), &ctx(false), &endpoints(&server))
+                .await
+                .is_err()
+        );
         assert!(twitch_page("https://www.twitch.tv/activate?x=1"));
         assert!(twitch_page("https://twitch.tv/activate"));
         assert!(!twitch_page("http://www.twitch.tv/activate"));

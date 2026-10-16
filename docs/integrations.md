@@ -750,13 +750,21 @@ adds nothing to the status line.
 Scry asks only for the permission `user:read:follows` (read the followed channels). The token
 and its refresh token are kept in the Windows Credential Manager under `scry/twitch/<name>`,
 never in `scry.toml`; Scry renews the token by itself (every renewal stores the new pair, as
-Twitch accepts a refresh token once). If Scry is not used for 30 days, Twitch lets the sign-in
-expire: the search then says so, and *Sign in to Twitch* starts again. **Sign out** revokes the
-token at Twitch and deletes the entry.
+Twitch accepts a refresh token once; the search, the connection check, signing in and signing
+out never overlap for one entry). As Twitch asks of every app, Scry has the token confirmed
+(`validate`) before the first list and then hourly. If Twitch no longer accepts the refresh token
+(Scry not used for 30 days, or access removed on twitch.tv), the entry is deleted at once: the
+search says the sign-in has expired, the card offers *Sign in to Twitch* again, and the token is
+not sent again. **Sign out** revokes the tokens at Twitch and deletes the entry; from the next fetch
+(within 30 seconds) the search shows no list of that account any more. Renaming or removing a Twitch entry leaves its
+`scry/twitch/<name>` behind; it can be deleted on the *Credentials* page. `tls`,
+`poll_interval` and `mode` are ignored with a warning: Twitch's addresses are public, nothing is
+polled and nothing changed.
 
 **Streamlink.** Without `streamlink`, Scry looks for `streamlink.exe` on PATH and in
 `%ProgramFiles%\Streamlink\bin` and `%LOCALAPPDATA%\Programs\Streamlink\bin`; the settings
-show what it found. The player and its options come from Streamlink's own configuration (VLC
+show what it found. A `streamlink` that does not exist is looked for the same way, and the card
+says so. The player and its options come from Streamlink's own configuration (VLC
 by default). Scry starts Streamlink without a console window with two arguments, the channel's
 address and the quality `best`, and watches it for five seconds: if it ends in that time (no
 player, stream offline), the launcher shows the end of its output. Results of remote systems may
