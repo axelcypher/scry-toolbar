@@ -33,6 +33,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 6 | 8.9 | bestanden | [phase-2-attempt-6.md](phase-2-attempt-6.md) |
 | 2 – Launcher shell (Nachtrag) | 7 | 8.9 | bestanden | [phase-2-attempt-7.md](phase-2-attempt-7.md) |
 | 2 – Launcher shell (Nachtrag) | 8 | 8.8 | bestanden | [phase-2-attempt-8.md](phase-2-attempt-8.md) |
+| 2 – Launcher shell (Nachtrag, UI-Politur) | 10 | 8.3 | nicht bestanden | [phase-2-attempt-10.md](phase-2-attempt-10.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -111,6 +112,39 @@ Nachtrag ohne Review (2026-10-16): P2v8-N1 (`Engine::set_runtime`, Test), N2 (Te
 in Bytes, Steuerzeichen U+0080–U+009F) und N4 (lokale Quellen und Quellen in Pfaden) sind
 behoben; die Reviewer-Tests laufen als `app/tests/review_phase2_v8.rs` und
 `ui/src/review/phase-2-attempt-8.test.ts`. Offen: P2v7-N1, P2v7-N2.
+
+**Phase 2, Nachtrag UI-Politur (Stand nach Versuch 10, Note 8.3):** nicht bestanden. Geprüft
+wurde `36714ea` auf Branch `ui-polish`, auf `21186dd`. Versuch 9 liegt nur auf `main` und fehlt
+hier.
+
+Gelöst:
+
+- das Aussehen: deckende Felder und Listen in Dunkel und Hell, kein roter Hintergrund mehr;
+- Vault als Quelle des eigenen Tokens;
+- TLS nur bei `https://`;
+- Auswahlen statt Freitext und gefundene Werte;
+- P2v7-N2 durch Wegfall des Knopfs.
+
+Offen:
+
+- Mittel:
+  - Der Nur-Lesen-Modus von `windows` und `scry` gilt als „ohne Wirkung“ (P2v10-M1).
+  - Die Aufbewahrung des Audit-Logs gilt bei ausgeschaltetem Log als „ohne Wirkung“, wirkt
+    aber (M2).
+  - Erwartete Statuscodes werden als Texte gespeichert, das Backend lehnt sie ab (M3).
+  - Keyword und Symbolname einer Webanwendung wirken nicht (M4).
+- Niedrig:
+  - Die Einheit einer leeren Dauer erfindet einen Wert (N1).
+  - „Windows-Akzentfarbe“ zeigt eine gespeicherte eigene Farbe (N2).
+  - Die Felder der Prüfung einer Webanwendung bleiben bei ausgeschalteter Prüfung sichtbar (N3).
+  - Bekannte Werte werden noch eingetippt: Standarddomänen, Serverlisten, Fingerabdruck bei
+    Vault (N4).
+  - Abhängigkeiten auf der Seite KI (N5) und Kleinigkeiten (N6).
+- Aus Versuch 9 und 7 unverändert: P2v9-N1 bis N3, P2v7-N1.
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-10.test.ts` (nach `ui/src/review/`): 7 `befund_`-Tests;
+  - `review-tests/phase-2-attempt-10.rs` (nach `crates/config/tests/review_phase2_v10.rs`):
+    3 Gegenproben im Backend.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
