@@ -35,7 +35,7 @@
   line on where the value comes from.
 - A refused save names the field and the reason in the status line; the list below names fields
   with the labels of the window instead of key paths. Invalid secret references have codes and
-  German texts. Hints no longer point to `scryctl`, which does not exist yet.
+  German texts. Hints point to the settings page "Credentials".
 - After the follow-up reviews (phase 5 attempt 3, phase 6 attempt 3, phase 2 attempt 8):
   - Proxmox VE, PBS, Komodo, Kubernetes and Argo CD no longer send a rejected token on every
     search, action and poll (`SignInGuard`, as the phase 5 systems).
