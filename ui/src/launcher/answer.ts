@@ -156,6 +156,12 @@ export function applyAiEvent(a: Answer, e: AiEvent): Answer {
         exchanges: set({ answer: e.text, status: 'done', error: undefined }),
       };
     case 'failed':
-      return { ...a, exchanges: set({ status: 'failed', error: e.error }) };
+      return {
+        ...a,
+        // After a forbidden tool the backend forgets the session (it may hold what the tool
+        // read): no terminal for it, and a follow-up starts a new one.
+        sessionId: e.error.code === 'tool-used' ? null : a.sessionId,
+        exchanges: set({ status: 'failed', error: e.error }),
+      };
   }
 }

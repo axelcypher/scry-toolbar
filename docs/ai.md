@@ -129,7 +129,11 @@ codex exec resume --json --skip-git-repo-check --ignore-user-config --ignore-rul
 * Always switched off (`-c features.<name>=false`): `apps`, `browser_use`,
   `browser_use_external`, `computer_use`, `in_app_browser`, `in_app_local_automation` (they act
   outside the sandbox), `hooks` (your hooks run commands), `memories` (Codex would keep notes
-  across sessions, also with `--ephemeral`) and `shell_snapshot` (it runs your shell profile).
+  across sessions, also with `--ephemeral`), `shell_snapshot` (it runs your shell profile),
+  `multi_agent` (sub-agents), `daemon_auto_start` (the turn would run in a background app server
+  outside Scry's job object), `plugins`, `remote_plugin`, `plugin_sharing`,
+  `skill_mcp_dependency_install` (they bring tools and MCP servers) and `code_mode_host`.
+  `codex features list` with the same overrides shows all of them as off (codex-cli 0.160.1).
 * **No file access by default:** `shell_tool`, `unified_exec` and `view_image` are switched off
   as well, so that Codex answers like Claude Code, from its own knowledge and its web search.
   This is not proven: `codex features list` with the same overrides shows `shell_tool`,
@@ -137,12 +141,16 @@ codex exec resume --json --skip-git-repo-check --ignore-user-config --ignore-rul
   form of the shell, stays listed as on in 0.160.1 whatever the override says, and the bundled
   models use it as their shell. Whether `shell_tool = false` removes the command tool anyway
   only a real run shows.
-* **The safety net:** without `ai.codex_read_files`, an event for a command
-  (`command_execution`), a file change (`file_change`) or an MCP tool call (`mcp_tool_call`)
-  fails the question with `tool-used`, and Scry ends Codex and everything it started at once
-  (already at `item.started`). The answer is not shown. A command that already ran may have read
-  something; Codex sends that to the provider only with its next request, which ending it should
-  prevent — also this is unchecked against a real run.
+* **The safety net** is an allow list: an answer consists of `agent_message`, `reasoning`,
+  `web_search`, `todo_list` and `error` items. Any other item — a command
+  (`command_execution`), a file change, an MCP tool call, a sub-agent (`collab_tool_call`), a
+  kind a newer Codex adds — fails the question with `tool-used`, and Scry ends Codex and
+  everything it started at once (already at `item.started`); with `ai.codex_read_files`, commands
+  are allowed, the rest still is not. What Codex wrote before stays visible, marked as failed.
+  A command that already ran may have read something; Codex sends that to the provider only with
+  its next request, which ending it should prevent — this is unchecked against a real run. The
+  conversation then forgets Codex's session: a follow-up starts a new one with only the
+  completed exchanges, and "Open in terminal" is not offered for it.
 * With **`ai.codex_read_files = true`** Codex gets its shell back, inside the **read-only
   sandbox**: its commands cannot change files or reach the network, but **they can read any file
   your account can read, including keys (`~/.ssh`), browser profiles and other programs'
@@ -217,6 +225,15 @@ event. Only without these does it look at the text, for specific phrases ("not l
 "run /login", "usage limit", …) and HTTP status codes that stand as whole numbers next to
 "status", "HTTP" or "code" ("unexpected status 429"); a number such as "byte 14290" or an
 address with `/login` in it says nothing.
+
+| Code | Meaning |
+|---|---|
+| `not-found`, `script-only` | The program is not installed, or only its npm script was found (Scry starts no scripts). |
+| `not-logged-in` | Sign in once in a terminal (`claude`, `codex login`). |
+| `rate-limited` | The usage limit of your subscription is reached. |
+| `tool-used` | Codex started a command, a file change or another tool it is not allowed; Scry ended it at once (see [tool policy](#tool-policy)). |
+| `timeout` | No answer within `ai.timeout`; the program was ended. |
+| `failed`, `exit-code`, `bad-output` | The program reported an error, ended with one, or printed something Scry does not understand; the detail says what. |
 
 ## Troubleshooting
 

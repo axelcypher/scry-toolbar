@@ -124,7 +124,7 @@ export const fields: Record<string, Entry> = {
 
   'ProxmoxConfig.url': { label: L('Adresse', 'Address'), help: L('Weboberfläche, z. B. https://pve.example.internal:8006.', 'Web interface, e.g. https://pve.example.internal:8006.') },
   'ProxmoxConfig.token_id': { label: L('Token-ID', 'Token ID'), help: L('„benutzer@realm!token“, angelegt unter Rechenzentrum → Berechtigungen → API-Token.', '"user@realm!token", created under Datacenter → Permissions → API Tokens.') },
-  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens, z. B. im Credential Manager unter scry/proxmox.', 'The token\'s secret, e.g. in the Credential Manager as scry/proxmox.') },
+  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens, z. B. in der Windows-Anmeldeinformationsverwaltung unter scry/proxmox.', 'The token\'s secret, e.g. in the Credential Manager as scry/proxmox.') },
   'ProxmoxConfig.include_templates': { label: L('Vorlagen zeigen', 'Show templates'), help: L('Auch VM- und Container-Vorlagen auflisten.', 'Also list VM and container templates.') },
 
   'PbsConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://pbs.example.internal:8007.', 'e.g. https://pbs.example.internal:8007.') },
@@ -169,7 +169,7 @@ export const fields: Record<string, Entry> = {
 
   'SynologyConfig.url': { label: L('Adresse', 'Address'), help: L('DSM, z. B. https://nas.example.internal:5001.', 'DSM, e.g. https://nas.example.internal:5001.') },
   'SynologyConfig.username': { label: L('Benutzer', 'User name'), help: L('Ein DSM-Konto ohne Zwei-Faktor-Anmeldung; Volumes und Laufwerke sieht nur ein Administrator.', 'A DSM account without two-factor sign-in; only an administrator sees volumes and drives.') },
-  'SynologyConfig.password': { label: L('Passwort', 'Password'), help: L('Das Passwort des Kontos, z. B. im Credential Manager unter scry/nas.', 'The account\'s password, e.g. in the Credential Manager as scry/nas.') },
+  'SynologyConfig.password': { label: L('Passwort', 'Password'), help: L('Das Passwort des Kontos, z. B. in der Windows-Anmeldeinformationsverwaltung unter scry/nas.', 'The account\'s password, e.g. in the Credential Manager as scry/nas.') },
 
   'VaultServerConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://vault.example.internal:8200; der Zustand braucht kein Token.', 'e.g. https://vault.example.internal:8200; the state needs no token.') },
 

@@ -53,6 +53,18 @@ describe('answer state', () => {
     expect(hasAnswer(a)).toBe(true);
   });
 
+  it('forgets the session after a forbidden tool, but not after other failures', () => {
+    let a = assignConversation(startAnswer('codex', 'one', null), 1);
+    a = applyAiEvent(a, { type: 'done', conversation: 1, turn: 0, text: 'first', session_id: 't' });
+    a = addFollowUp(a, 'two');
+    a = applyAiEvent(a, { type: 'failed', conversation: 1, turn: 1, error: { code: 'timeout', message: 'x' } });
+    expect(a.sessionId).toBe('t');
+    a = addFollowUp(a, 'three');
+    a = applyAiEvent(a, { type: 'failed', conversation: 1, turn: 2, error: { code: 'tool-used', message: 'x' } });
+    expect(a.sessionId).toBeNull();
+    expect(a.exchanges[2]!.status).toBe('failed');
+  });
+
   it('follow-ups are further turns; late deltas after the end are ignored', () => {
     let a = assignConversation(startAnswer('codex', 'one', null), 1);
     a = applyAiEvent(a, { type: 'done', conversation: 1, turn: 0, text: 'first', session_id: 't' });

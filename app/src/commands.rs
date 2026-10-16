@@ -67,12 +67,9 @@ pub fn status_get(state: S<'_>) -> crate::status::StatusLine {
 /// Starts a search; updates arrive as `search-update` events on the launcher window.
 #[tauri::command]
 pub fn search(app: AppHandle, state: S<'_>, query: String) {
-    // A synchronous command runs on the main thread, outside the Tokio runtime; the engine
-    // starts the search as a task and needs the runtime's context for that.
-    let mut rx = {
-        let _runtime = tauri::async_runtime::handle().inner().enter();
-        state.engine.search(&query)
-    };
+    // A synchronous command runs on the main thread, outside the Tokio runtime: the engine runs
+    // the search on the runtime it was given at start (`Engine::set_runtime`).
+    let mut rx = state.engine.search(&query);
     tauri::async_runtime::spawn(async move {
         while let Some(update) = rx.recv().await {
             if let Some(w) = launcher::window(&app)

@@ -117,6 +117,9 @@ pub fn check_http(
     client(kind, common, url, RetryPolicy::NONE)
 }
 
+/// The longest time a connection may take to be established, also with a long `timeout`.
+const CONNECT_MAX: Duration = Duration::from_secs(10);
+
 fn client(
     kind: &Kind,
     common: &CommonFields<'_>,
@@ -126,9 +129,10 @@ fn client(
     let timeout = common.timeout.map(|d| d.get());
     let options = HttpOptions {
         timeout: timeout.unwrap_or_else(|| default_timeout(kind)),
-        // An entry with a time limit of its own may also take that long to connect (a system
-        // behind a VPN or a slow link); otherwise connecting gets a few seconds.
-        connect_timeout: timeout.unwrap_or_else(default_connect_timeout),
+        // An entry with a time limit of its own may take longer to connect (a system behind a
+        // VPN or a slow link), up to CONNECT_MAX: a switched-off host must not hold up the
+        // status, an action or the connection check for the whole time limit (once per retry).
+        connect_timeout: timeout.map_or_else(default_connect_timeout, |t| t.min(CONNECT_MAX)),
         tls: common.tls.clone(),
         retry,
         ..HttpOptions::default()
@@ -457,16 +461,25 @@ impl SignInGuard {
         let minutes = left.as_secs().div_ceil(60).max(1);
         let noun = self.credential.noun(ctx.german);
         let mut error = r.error.clone();
-        error.message = if ctx.german {
-            format!(
+        // Nothing was sent (none is configured): the way out is to configure one.
+        let missing = r.credential.is_empty();
+        error.message = match (ctx.german, missing) {
+            (true, false) => format!(
                 "{}; Scry versucht es in {minutes} Min. wieder oder sobald sich {noun} ändert",
                 r.error.message
-            )
-        } else {
-            format!(
+            ),
+            (true, true) => format!(
+                "{}; Scry versucht es in {minutes} Min. wieder oder sobald {noun} eingetragen ist",
+                r.error.message
+            ),
+            (false, false) => format!(
                 "{}; Scry tries again in {minutes} min or as soon as {noun} changes",
                 r.error.message
-            )
+            ),
+            (false, true) => format!(
+                "{}; Scry tries again in {minutes} min or as soon as {noun} is configured",
+                r.error.message
+            ),
         };
         Err(error)
     }

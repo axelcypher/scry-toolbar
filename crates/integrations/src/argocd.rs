@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::common::{self, Cache, Ctx, Kind};
+use crate::common::{self, Cache, Credential, Ctx, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "argocd",
@@ -271,6 +271,8 @@ pub struct ArgoCd {
     check: Http,
     ctx: Ctx,
     cache: Cache<Vec<Application>>,
+    /// A token Argo CD rejected is not sent on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for ArgoCd {
@@ -290,6 +292,7 @@ impl ArgoCd {
             check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
+            guard: SignInGuard::new(Credential::Token),
         }))
     }
 
@@ -297,17 +300,24 @@ impl ArgoCd {
         self.cfg.common()
     }
 
-    /// Adds the API token (`Authorization: Bearer <token>`).
-    async fn auth(&self, builder: RequestBuilder) -> Result<RequestBuilder, ProviderError> {
+    /// Adds the API token (`Authorization: Bearer <token>`); returns it for
+    /// [`SignInGuard::note`]. `Err` with the remembered rejection while Argo CD's last refusal of
+    /// the token is recent.
+    async fn auth(
+        &self,
+        builder: RequestBuilder,
+    ) -> Result<(RequestBuilder, SecretString), ProviderError> {
         let token = self.ctx.secret(&self.cfg.token).await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("argocd-token", token.expose());
+        self.guard.check(&token, &self.ctx)?;
         let value = SecretString::new(format!("Bearer {}", token.expose()));
-        Ok(self.http.secret_header(
+        let builder = self.http.secret_header(
             builder.header(header::ACCEPT, "application/json"),
             "Authorization",
             value.expose(),
-        )?)
+        )?;
+        Ok((builder, token))
     }
 
     /// `<base>/<prefix>/<segments…>`, each segment percent-encoded.
@@ -327,8 +337,8 @@ impl ArgoCd {
     async fn fetch(&self, http: &Http) -> Result<Vec<Application>, ProviderError> {
         let mut url = http.url("api/v1/applications")?;
         url.query_pairs_mut().append_pair("fields", LIST_FIELDS);
-        let req = self.auth(http.request_url(Method::GET, url)).await?;
-        let list: List = http.json(req).await?;
+        let (req, token) = self.auth(http.request_url(Method::GET, url)).await?;
+        let list: List = self.guard.note(&token, http.json(req).await)?;
         Ok(list
             .items
             .unwrap_or_default()
@@ -525,10 +535,10 @@ impl Provider for ArgoCdProvider {
             if let Some(ns) = &app.namespace {
                 body["appNamespace"] = json!(ns);
             }
-            let req = a
+            let (req, token) = a
                 .auth(a.http.request_url(Method::POST, url).json(&body))
                 .await?;
-            a.http.send(req).await?;
+            a.guard.note(&token, a.http.send(req).await)?;
             if de {
                 format!("{}: Sync angefordert", app.name)
             } else {
@@ -543,8 +553,8 @@ impl Provider for ArgoCdProvider {
                     q.append_pair("appNamespace", ns);
                 }
             }
-            let req = a.auth(a.http.request_url(Method::GET, url)).await?;
-            a.http.send(req).await?;
+            let (req, token) = a.auth(a.http.request_url(Method::GET, url)).await?;
+            a.guard.note(&token, a.http.send(req).await)?;
             if de {
                 format!("{}: Aktualisierung angefordert", app.name)
             } else {

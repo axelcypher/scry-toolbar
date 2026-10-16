@@ -26,7 +26,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Kind, nullable, present};
+use crate::common::{
+    self, AnsweredParts, Cache, Credential, Ctx, Kind, SignInGuard, nullable, present,
+};
 
 pub const KIND: Kind = Kind {
     key: "komodo",
@@ -471,6 +473,8 @@ const COMMANDS: &[Command] = &[
 struct Keys {
     key: SecretString,
     secret: SecretString,
+    /// Both, for the sign-in guard.
+    both: SecretString,
 }
 
 /// A Komodo core: search provider and status source.
@@ -481,6 +485,8 @@ pub struct Komodo {
     check: Http,
     ctx: Ctx,
     cache: Cache<Inventory>,
+    /// An API key Komodo rejected is not sent on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Komodo {
@@ -500,6 +506,7 @@ impl Komodo {
             check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
+            guard: SignInGuard::new(Credential::Key),
         }))
     }
 
@@ -507,11 +514,19 @@ impl Komodo {
         self.cfg.common()
     }
 
+    /// Key and secret. `Err` with the remembered rejection while Komodo's last refusal of them
+    /// is recent.
     async fn keys(&self) -> Result<Keys, ProviderError> {
-        Ok(Keys {
-            key: self.ctx.secret(&self.cfg.api_key).await?,
-            secret: self.ctx.secret(&self.cfg.api_secret).await?,
-        })
+        let key = self.ctx.secret(&self.cfg.api_key).await?;
+        let secret = self.ctx.secret(&self.cfg.api_secret).await?;
+        let both = SecretString::new(format!(
+            "{}
+{}",
+            key.expose(),
+            secret.expose()
+        ));
+        self.guard.check(&both, &self.ctx)?;
+        Ok(Keys { key, secret, both })
     }
 
     /// `POST <path>` with the API key and the body `{"type": <request>, "params": <params>}`.
@@ -537,7 +552,7 @@ impl Komodo {
         request: &str,
     ) -> Result<T, ProviderError> {
         let req = self.request(http, keys, "read", request, json!({}))?;
-        Ok(http.json(req).await?)
+        Ok(self.guard.note(&keys.both, http.json(req).await)?)
     }
 
     /// Servers, stacks, deployments and procedures (cached).
@@ -998,7 +1013,7 @@ impl Provider for KomodoProvider {
         params.insert(c.target.key().to_owned(), Value::String(id.to_owned()));
         let keys = k.keys().await?;
         let req = k.request(&k.http, &keys, "execute", c.request, Value::Object(params))?;
-        k.http.send(req).await?;
+        k.guard.note(&keys.both, k.http.send(req).await)?;
         k.cache.invalidate();
         let msg = if k.ctx.german {
             format!("{name}: {} angefordert", c.de)

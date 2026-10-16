@@ -317,6 +317,8 @@ impl Everything {
         max_results: u32,
         timeout: Duration,
     ) -> Result<Vec<Found>, EverythingError> {
+        // A query never waits longer than a minute (and `Instant + Duration::MAX` would panic).
+        let timeout = timeout.min(Duration::from_secs(60));
         let (tx, rx) = mpsc::channel();
         let deadline = Instant::now() + timeout;
         self.jobs

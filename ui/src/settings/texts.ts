@@ -121,8 +121,8 @@ const texts = {
   'secret.env': ['Umgebungsvariable', 'Environment variable'],
   'secret.vault': ['HashiCorp Vault', 'HashiCorp Vault'],
   'secret.about.credman': [
-    'Das Passwort steht in der Windows-Anmeldeinformationsverwaltung unter diesem Namen; hier steht nur der Name. Mit „Wert speichern …“ legt Scry den Eintrag an.',
-    'The password is kept in the Windows Credential Manager under this name; only the name is stored here. "Store value…" creates the entry.',
+    'Der Wert (Passwort, Token oder Schlüssel) steht in der Windows-Anmeldeinformationsverwaltung unter diesem Namen; hier steht nur der Name. Mit „Wert speichern …“ legt Scry den Eintrag an.',
+    'The value (password, token or key) is kept in the Windows Credential Manager under this name; only the name is stored here. "Store value…" creates the entry.',
   ],
   'secret.about.env': [
     'Scry liest den Wert beim Start aus dieser Umgebungsvariable von Windows. Nach einer Änderung der Variable Scry neu starten.',

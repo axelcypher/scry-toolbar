@@ -246,6 +246,9 @@ impl std::fmt::Debug for Engine {
 }
 
 struct Inner {
+    /// Where searches run when the caller is outside a Tokio runtime: the runtime current at
+    /// [`Engine::new`], or the one given with [`Engine::set_runtime`].
+    runtime: Mutex<Option<tokio::runtime::Handle>>,
     providers: RwLock<Vec<Arc<Registered>>>,
     history: Option<Arc<History>>,
     config: RwLock<EngineConfig>,
@@ -267,6 +270,7 @@ impl Engine {
         }
         Self {
             inner: Arc::new(Inner {
+                runtime: Mutex::new(tokio::runtime::Handle::try_current().ok()),
                 providers: RwLock::new(Vec::new()),
                 history,
                 config: RwLock::new(config),
@@ -277,6 +281,12 @@ impl Engine {
                 confirmations: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// The runtime searches run on when [`Engine::search`] is called outside one (a synchronous
+    /// command on the main thread of a window toolkit).
+    pub fn set_runtime(&self, handle: tokio::runtime::Handle) {
+        *self.inner.runtime.lock() = Some(handle);
     }
 
     pub fn set_config(&self, config: EngineConfig) {
@@ -366,7 +376,8 @@ impl Engine {
     }
 
     /// Starts a search and returns its updates. A newer search cancels this one; its receiver
-    /// then simply ends. Must be called within a Tokio runtime.
+    /// then simply ends. It runs on the caller's Tokio runtime, else on the engine's own
+    /// ([`Engine::set_runtime`]); without either the receiver ends at once (logged as an error).
     pub fn search(&self, raw: &str) -> mpsc::UnboundedReceiver<SearchUpdate> {
         let token = CancellationToken::new();
         // Number and token are assigned under one lock: of two concurrent calls, the one with
@@ -382,9 +393,17 @@ impl Engine {
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = self.inner.clone();
         let raw = raw.to_owned();
-        tokio::spawn(async move {
-            run_search(inner, raw, generation, token, tx).await;
-        });
+        let runtime = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| self.inner.runtime.lock().clone());
+        match runtime {
+            Some(rt) => {
+                rt.spawn(async move {
+                    run_search(inner, raw, generation, token, tx).await;
+                });
+            }
+            None => tracing::error!("search called outside a Tokio runtime; no results"),
+        }
         rx
     }
 

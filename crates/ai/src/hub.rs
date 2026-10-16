@@ -682,6 +682,14 @@ impl AiHub {
             {
                 state.running.remove(&tool);
             }
+            // After a forbidden tool the program's session may hold what the tool read; it is
+            // never resumed (nor opened in the terminal): a follow-up starts a new session with
+            // only the completed exchanges.
+            if matches!(&result, Err(e) if e.code == ErrorCode::ToolUsed)
+                && let Some(c) = state.get_mut(id)
+            {
+                c.session = None;
+            }
             let session = state.get_mut(id).and_then(|c| c.session.clone());
             let exchange = state.get_mut(id).and_then(|c| c.exchanges.get_mut(turn));
             match result {

@@ -105,6 +105,11 @@ Offen (Politur, kein weiterer Nachtrags-Review nötig):
   - `review-tests/phase-2-attempt-8.test.ts` (nach `ui/src/review/`), drei `befund_`-Tests für
     N2 bis N4.
 
+Nachtrag ohne Review (2026-10-16): P2v8-N1 (`Engine::set_runtime`, Test), N2 (Texte), N3 (Länge
+in Bytes, Steuerzeichen U+0080–U+009F) und N4 (lokale Quellen und Quellen in Pfaden) sind
+behoben; die Reviewer-Tests laufen als `app/tests/review_phase2_v8.rs` und
+`ui/src/review/phase-2-attempt-8.test.ts`. Offen: P2v7-N1, P2v7-N2.
+
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
 
@@ -209,6 +214,13 @@ Die Reviewer-Tests aus Versuch 1 und 2 laufen als
   `crates/integrations/tests/review_phase5_v3.rs`). Die zwei `befund_`-Tests belegen M1 und
   N1.
 
+Nachtrag ohne Review (2026-10-16): P5v3-M1 (`SignInGuard` in Proxmox VE, PBS, Komodo,
+Kubernetes, Argo CD; Test `crates/integrations/tests/sign_in_guard.rs`), P5v3-N1 (Bereiche mit
+neuem Token sofort), P5v3-N3 (Verbindungsaufbau höchstens 10 s) und aus N4 die Traefik-Meldung
+ohne Passwort und die Obergrenze der Everything-Frist sind behoben; die Reviewer-Tests laufen
+als `crates/integrations/tests/review_phase5_v3.rs`. Offen: P5v3-N2 (Altersgrenze und
+Abfrageintervall), aus N4 die gleichzeitigen Gitea-Besitzer, Komodo prüft gegen den Cache.
+
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
 `4448dc4` behoben. P6v2-M1 ist mit `d3ad31e` weitgehend behoben:
@@ -245,3 +257,9 @@ Release):
 - Reviewer-Tests: `review-tests/phase-6-attempt-3.rs` (nach `crates/ai/tests/review_phase6_v3.rs`).
   Drei Tests bestehen (sofortiges Ende, `exec resume`, Gegenprobe). Vier `befund_`-Tests belegen
   M1 und N1.
+
+Nachtrag ohne Review (2026-10-16): P6v3-M1 (Erlaubnisliste statt Sperrliste; `multi_agent`,
+`daemon_auto_start`, Plugin-Features, `code_mode_host`, `skill_mcp_dependency_install` aus) und
+P6v3-N1 (nach `tool-used` keine Sitzung, kein Terminal; Fehlertabelle in `docs/ai.md`) sind
+behoben, die Reviewer-Tests laufen als `crates/ai/tests/review_phase6_v3.rs`. Offen: P6v2-N1
+(Web-Icons) und der echte Lauf.

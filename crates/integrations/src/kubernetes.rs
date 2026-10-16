@@ -33,7 +33,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Kind};
+use crate::common::{self, AnsweredParts, Cache, Credential, Ctx, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "kubernetes",
@@ -902,6 +902,8 @@ pub struct Kubernetes {
     ctx: Ctx,
     cache: Cache<Inventory>,
     clock: Clock,
+    /// A token the API server rejected is not sent on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Kubernetes {
@@ -939,6 +941,7 @@ impl Kubernetes {
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             clock,
+            guard: SignInGuard::new(Credential::Token),
         }))
     }
 
@@ -951,7 +954,10 @@ impl Kubernetes {
         let token = self.ctx.secret(&self.cfg.token).await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("kubernetes-token", token.expose());
-        Ok(SecretString::new(format!("Bearer {}", token.expose())))
+        let bearer = SecretString::new(format!("Bearer {}", token.expose()));
+        // A 401 rejects the token; a 403 only says that its role lacks a permission.
+        self.guard.check(&bearer, &self.ctx)?;
+        Ok(bearer)
     }
 
     fn authorized(
@@ -995,7 +1001,7 @@ impl Kubernetes {
             url.query_pairs_mut().append_pair(key, value);
         }
         let req = self.authorized(http.request_url(Method::GET, url), bearer)?;
-        let list: List<T> = http.json(req).await?;
+        let list: List<T> = self.guard.note(bearer, http.json(req).await)?;
         Ok(list.items.unwrap_or_default())
     }
 
@@ -1548,7 +1554,10 @@ impl Kubernetes {
             .request_url(Method::PATCH, url)
             .header(header::CONTENT_TYPE, content_type)
             .body(body.to_string());
-        self.http.send(self.authorized(req, &bearer)?).await?;
+        self.guard.note(
+            &bearer,
+            self.http.send(self.authorized(req, &bearer)?).await,
+        )?;
         Ok(())
     }
 
@@ -1616,7 +1625,7 @@ impl Kubernetes {
         let bearer = self.bearer().await?;
         let url = self.api(CORE, Some(&p.namespace), &["pods", &p.name])?;
         let req = self.authorized(self.http.request_url(Method::DELETE, url), &bearer)?;
-        self.http.send(req).await?;
+        self.guard.note(&bearer, self.http.send(req).await)?;
         Ok(if self.ctx.german {
             format!("{}: gelöscht, der Controller startet ihn neu", p.name)
         } else {

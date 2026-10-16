@@ -405,7 +405,9 @@
       onAiEvent((e) => {
         if (!answer) return;
         answer = applyAiEvent(answer, e);
-        if (e.type === 'done' && e.conversation === answer.conversation) {
+        // The backend says whether the terminal is possible: after an answer, and again after a
+        // failure (a forbidden tool drops the session).
+        if ((e.type === 'done' || e.type === 'failed') && e.conversation === answer.conversation) {
           void api
             .aiConversation(e.conversation)
             .then((v) => (answerTerminal = v?.terminal ?? false))

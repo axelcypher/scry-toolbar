@@ -607,6 +607,8 @@ pub struct HomeAssistant {
     /// The token that may not render templates (no administrator): the areas are not asked
     /// with it again.
     no_admin: Mutex<Option<SecretString>>,
+    /// The token the cached areas were read with; a new one reads them again at once.
+    areas_token: Mutex<Option<SecretString>>,
     /// A token Home Assistant rejected: not sent again on every search and poll.
     guard: SignInGuard,
 }
@@ -631,6 +633,7 @@ impl HomeAssistant {
             areas: Cache::new(AREA_TTL),
             areas_failed: Mutex::new(None),
             no_admin: Mutex::new(None),
+            areas_token: Mutex::new(None),
             guard: SignInGuard::new(Credential::Token),
         }))
     }
@@ -715,6 +718,19 @@ impl HomeAssistant {
     /// asks once more). When the areas cannot be read for another reason, they are not asked
     /// again for [`AREA_RETRY`]; the last ones are used meanwhile.
     async fn areas(&self) -> Arc<HashMap<String, String>> {
+        // No token now (a rejected one waits, or the secret cannot be read): the last areas, and
+        // no wait of their own, so a new token brings them back at once.
+        let Ok(token) = self.token().await else {
+            return self.areas.last().unwrap_or_default();
+        };
+        {
+            let mut used = self.areas_token.lock();
+            if used.as_ref() != Some(&token) {
+                self.areas.invalidate();
+                *self.areas_failed.lock() = None;
+                *used = Some(token.clone());
+            }
+        }
         let failed_recently = self
             .areas_failed
             .lock()
@@ -722,14 +738,10 @@ impl HomeAssistant {
         if failed_recently {
             return self.areas.last().unwrap_or_default();
         }
-        let fetched = match self.token().await {
-            Ok(token) if self.no_admin.lock().as_ref() == Some(&token) => {
-                return Arc::new(HashMap::new());
-            }
-            Ok(token) => self.areas.get(|| self.fetch_areas(&token)).await,
-            Err(e) => Err(e),
-        };
-        match fetched {
+        if self.no_admin.lock().as_ref() == Some(&token) {
+            return Arc::new(HashMap::new());
+        }
+        match self.areas.get(|| self.fetch_areas(&token)).await {
             Ok(a) => {
                 *self.areas_failed.lock() = None;
                 a

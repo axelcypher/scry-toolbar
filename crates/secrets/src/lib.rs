@@ -79,7 +79,7 @@ impl Secrets {
                 SecretError::NotFound {
                     reference: reference.to_string(),
                     hint: format!(
-                        " in the Windows Credential Manager (store it as {target} on the                          settings page Credentials)"
+                        " in the Windows Credential Manager (store it as {target} on the settings page Credentials)"
                     ),
                 }
             })?,

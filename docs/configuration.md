@@ -254,7 +254,7 @@ instance. Every entry has these common keys:
 | `keyword` | type default | Keyword for this instance. |
 | `mode` | `"full"` | `"full"` or `"read-only"`. |
 | `poll_interval` | type default | 10s–1d. Status polling. |
-| `timeout` | type default | 1s–120s. Request timeout; when set, also the time a connection may take to be established (otherwise 4 s). |
+| `timeout` | type default | 1s–120s. Request timeout; when set, also the time a connection may take to be established, at most 10 s (otherwise 4 s). |
 | `tls` | | See [TLS](#tls). |
 
 ### `services`

@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::common::{self, AnsweredParts, Cache, Ctx, Envelope, Kind};
+use crate::common::{self, AnsweredParts, Cache, Credential, Ctx, Envelope, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "pbs",
@@ -221,6 +221,8 @@ pub struct Pbs {
     ctx: Ctx,
     cache: Cache<Inventory>,
     clock: Clock,
+    /// A token PBS rejected is not sent on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Pbs {
@@ -246,6 +248,7 @@ impl Pbs {
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
             clock,
+            guard: SignInGuard::new(Credential::Token),
         }))
     }
 
@@ -254,15 +257,18 @@ impl Pbs {
     }
 
     /// The value of the API token header (`PBSAPIToken=<id>:<secret>`), resolved once per fetch.
+    /// `Err` with the remembered rejection while PBS's last refusal of the token is recent.
     async fn token(&self) -> Result<SecretString, ProviderError> {
         let secret = self.ctx.secret(&self.cfg.token_secret).await?;
         // The bare secret is removed from errors too, not only the whole header.
         self.http.set_secret("pbs-token-secret", secret.expose());
-        Ok(SecretString::new(format!(
+        let token = SecretString::new(format!(
             "PBSAPIToken={}:{}",
             self.cfg.token_id,
             secret.expose()
-        )))
+        ));
+        self.guard.check(&token, &self.ctx)?;
+        Ok(token)
     }
 
     /// `GET` an API URL and unwrap its `data`.
@@ -277,7 +283,7 @@ impl Pbs {
             "Authorization",
             token.expose(),
         )?;
-        let env: Envelope<T> = http.json(req).await?;
+        let env: Envelope<T> = self.guard.note(token, http.json(req).await)?;
         Ok(env.data)
     }
 
@@ -374,7 +380,7 @@ impl Pbs {
             "Authorization",
             token.expose(),
         )?;
-        let env: Envelope<Vec<BackupGroup>> = http.json(req).await?;
+        let env: Envelope<Vec<BackupGroup>> = self.guard.note(token, http.json(req).await)?;
         let mut groups = env.data;
         for g in &mut groups {
             g.store = store.to_owned();

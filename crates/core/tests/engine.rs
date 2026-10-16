@@ -940,3 +940,26 @@ async fn remote_results_cannot_point_at_local_files() {
         "local providers keep file icons"
     );
 }
+
+/// A search started on a thread without a Tokio runtime (a synchronous command on the main
+/// thread of the window toolkit) runs on the runtime given with `set_runtime`.
+#[test]
+fn a_search_outside_the_runtime_runs_on_the_engines_own() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let s = setup(
+        vec![Arc::new(Mock::new("a", &["docker-01"]))],
+        config(),
+        IndexMap::new(),
+    );
+    s.engine.set_runtime(rt.handle().clone());
+    let engine = s.engine.clone();
+    let rx = std::thread::spawn(move || engine.search("docker"))
+        .join()
+        .unwrap();
+    let (update, _) = rt.block_on(last(rx));
+    assert_eq!(ids(&update), ["a:docker-01"]);
+}
