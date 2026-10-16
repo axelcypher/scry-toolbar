@@ -20,8 +20,8 @@ result.
 - **Fast and light.** Resident process, window shown instantly; local results on every
   keystroke, remote systems queried concurrently with deadlines and streamed in.
 - **Homelab built in.** Proxmox VE/PBS, Komodo, Docker, Glances, Kubernetes, Argo CD, Home
-  Assistant, OPNsense, UniFi, Synology, Vault, Authentik, Uptime Kuma, Traefik, Gitea/GitHub and
-  a service catalogue with health checks ([inventory](docs/roadmap.md#integration-inventory)).
+  Assistant, OPNsense, UniFi, Synology, Vault, Authentik, Uptime Kuma, Traefik, Gitea/GitHub,
+  Twitch (who is live) and a service catalogue with health checks ([inventory](docs/roadmap.md#integration-inventory)).
 - **Safe actions.** Risk levels with confirmation, read-only mode per integration, audit log.
 - **Secrets done right.** Windows Credential Manager by default, HashiCorp Vault optional;
   nothing secret in the config file or the logs.

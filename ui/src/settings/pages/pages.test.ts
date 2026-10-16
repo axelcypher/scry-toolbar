@@ -134,9 +134,56 @@ describe('Integrations page', () => {
       'Traefik',
       'Gitea / Forgejo',
       'GitHub',
+      'Twitch',
     ]) {
       expect(offered(), system).toContain(system);
     }
+  });
+
+  it('Twitch: signs in with a code confirmed on Twitch, shows the account and the found Streamlink', async () => {
+    let login: string | null = null;
+    let confirm: () => void = () => {};
+    handlers.twitch_state = () => ({ login, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe` });
+    handlers.twitch_sign_in = () => ({ user_code: 'ABCD-EFGH', verification_uri: 'https://www.twitch.tv/activate', expires_in: 1800 });
+    handlers.twitch_sign_in_wait = () =>
+      new Promise((done) => {
+        confirm = () => {
+          login = 'viewer';
+          done('viewer');
+        };
+      });
+    handlers.twitch_sign_out = () => {
+      login = null;
+      return true;
+    };
+    const saved = { twitch: [{ name: 'me', client_id: 'abc123' }] };
+    render(Integrations, { props: { schema, value: structuredClone(saved), saved } });
+    await fireEvent.click(screen.getByRole('button', { name: /^\s*me/ }));
+    // Only what applies: no address, access mode, check interval or TLS.
+    expect(screen.getByLabelText(/^Client ID/)).toBeTruthy();
+    for (const key of ['url', 'mode', 'poll_interval', 'tls']) {
+      expect(document.querySelector(`[id="f-TwitchConfig-${key}"]`), key).toBeNull();
+    }
+    expect(screen.queryByText('TLS')).toBeNull();
+    // Streamlink is found, not asked for.
+    expect((await screen.findAllByText(/Streamlink.bin.streamlink\.exe/)).length).toBeGreaterThan(0);
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Twitch' }));
+    expect(await screen.findByText(/Confirm the code ABCD-EFGH on Twitch/)).toBeTruthy();
+    expect(cmds('twitch_sign_in')[0]!.args).toEqual({ name: 'me' });
+    confirm();
+    expect(await screen.findByText('Signed in as viewer')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByText('Not signed in to Twitch.')).toBeTruthy();
+  });
+
+  it('Twitch: an unsaved entry asks to save before signing in', async () => {
+    handlers.twitch_state = () => ({ login: null, streamlink: null });
+    render(Integrations, { props: { schema, value: {}, saved: {} } });
+    await addSystem('Twitch');
+    expect(screen.queryByLabelText('Address')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in to Twitch' })).toBeNull();
+    expect(screen.getAllByText(/Save first/).length).toBeGreaterThan(0);
   });
 
   it('shows the fields of a new Home Assistant entry with their labels', async () => {

@@ -1101,6 +1101,13 @@
             "$ref": "#/$defs/GithubConfig"
           },
           "description": "GitHub or GitHub Enterprise Server."
+        },
+        "twitch": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TwitchConfig"
+          },
+          "description": "Twitch accounts (followed channels that are live)."
         }
       },
       "description": "All configured integration instances, by type."
@@ -2656,6 +2663,84 @@
         "token"
       ],
       "description": "GitHub, or a GitHub Enterprise Server."
+    },
+    "TwitchConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Client ID of an application of your own on dev.twitch.tv (client type \"Public\")."
+        },
+        "streamlink": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`streamlink.exe` for \"Open in Streamlink\"; found on PATH or in its default install\nfolder when unset.",
+          "x-path": "program"
+        }
+      },
+      "required": [
+        "name",
+        "client_id"
+      ],
+      "description": "Twitch: the channels the signed-in account follows that are live now. Scry signs in with\nthe device code flow (settings window, \"Sign in to Twitch\") and keeps the token in the\nCredential Manager under `scry/twitch/<name>`; the file holds no credential."
     }
   }
 }

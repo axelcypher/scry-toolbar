@@ -55,6 +55,8 @@ const on = (entry: Entry | undefined, key = 'enabled'): boolean => entry?.[key] 
 function never(type: string): string[] {
   // All web applications are one search source: its keyword is set under "Sources".
   if (type === 'ServiceConfig') return ['keyword', 'mode'];
+  // Twitch has a fixed https address, no status to poll and nothing to change.
+  if (type === 'TwitchConfig') return ['mode', 'poll_interval', 'tls'];
   if (isIntegration(type) && !WITH_ACTIONS.has(type)) return ['mode'];
   return [];
 }

@@ -71,6 +71,9 @@ export const diagnosticTexts: Record<string, string> = {
   'health-status-range': 'health.expect_status enthält einen Wert außerhalb von 100–599',
   'empty-aliases': 'Leere Aliase oder Tags werden ignoriert',
   'service-keyword': 'Eine Webanwendung hat kein eigenes Keyword (das der Quelle steht unter [providers.services]); es wird ignoriert',
+  'twitch-client-id': 'client_id muss die Client-ID einer Twitch-Anwendung sein (Buchstaben und Ziffern, von dev.twitch.tv)',
+  'streamlink-path-relative': '{path} ist kein vollständiger Pfad; Streamlink wird im PATH gesucht',
+  'streamlink-path-not-exe': '{path} ist kein Programm (.exe); Streamlink wird im PATH gesucht',
   'service-icon-url': 'Das Symbol „{icon}“ ist keine https://-Bildadresse; angezeigt wird die Weltkugel',
   'integration-setup': '{system} „{name}“ lässt sich nicht einrichten: {detail}',
 };

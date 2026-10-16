@@ -125,8 +125,10 @@ describe('which fields a form shows', () => {
   });
 
   it('the integrations with actions: the module, its Kind and the rules agree', () => {
-    // An integration has actions when its module implements `execute`; its `Kind` must then say
-    // `actions: true` (the backend flag), and the rules must offer the access mode.
+    // An integration has actions that change something when its module (outside its tests)
+    // offers one above "safe"; its `Kind` must then say `actions: true` (the backend flag), and
+    // the rules must offer the access mode. An `execute` alone is not enough: Twitch runs
+    // Streamlink through it, which changes nothing.
     const dir = resolve(repo, 'crates/integrations/src');
     const modules = readdirSync(dir).filter((f) => f.endsWith('.rs') && !['common.rs', 'lib.rs'].includes(f));
     const integrations = def('Integrations').properties as Record<string, { items: { $ref: string } }>;
@@ -136,7 +138,8 @@ describe('which fields a form shows', () => {
       const kind = /const KIND: Kind = Kind \{[\s\S]*?key: "([a-z_]+)"[\s\S]*?actions: (true|false),/.exec(t);
       if (!kind) continue;
       kinds++;
-      const executes = /async fn execute\(/.test(t);
+      const code = t.split('#[cfg(test)]')[0]!;
+      const executes = /Risk::(Change|Dangerous)/.test(code);
       expect(kind[2] === 'true', f).toBe(executes);
       const type = integrations[kind[1]!]!.items.$ref.replace('#/$defs/', '');
       const fields = fieldsOf(def(type), schema);

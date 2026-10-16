@@ -74,6 +74,9 @@ pub struct AppState {
     pub ai: scry_ai::AiHub,
     /// Ends the IPC server when Scry exits.
     pub ipc_shutdown: tokio_util::sync::CancellationToken,
+    /// Twitch sign-ins waiting for the user to confirm the code, by instance name.
+    pub twitch_sign_ins:
+        Mutex<std::collections::HashMap<String, Arc<crate::commands::TwitchSignIn>>>,
 }
 
 impl std::fmt::Debug for AppState {

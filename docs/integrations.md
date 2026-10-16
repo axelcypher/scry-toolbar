@@ -719,3 +719,47 @@ Read** and **Actions: Read**; nothing else is needed. A classic token needs `rep
 repositories (`public_repo` for public ones only). Without **Actions: Read** the status reports
 one check "Actions" instead of the runs. For GitHub Enterprise Server set `url` to its API
 address (`https://<host>/api/v3`).
+
+## Twitch (`twitch`)
+
+```toml
+[[integrations.twitch]]
+name = "me"
+client_id = "abcdefghijklmnopqrstuvwxyz0123"   # from dev.twitch.tv, not a secret
+# streamlink = 'C:\Program Files\Streamlink\bin\streamlink.exe'   # found by itself when unset
+```
+
+The keyword is **`tw`**: it lists the channels you follow that are live now, most viewers first
+(up to 500), with category, title, viewers and profile picture; typing a channel, a game or a
+tag narrows the list, and the channels are also found without the keyword. **Enter** opens the
+channel in the browser. Further actions open its chat in a window of its own, copy its address
+and, when Streamlink is installed, **open it in Streamlink** (the stream plays in Streamlink's
+player, without a browser). The list is kept for 30 seconds. Twitch is no status source: it
+adds nothing to the status line.
+
+**Setting up.**
+
+1. On [dev.twitch.tv/console](https://dev.twitch.tv/console) register an application: any name,
+   OAuth redirect URL `http://localhost` (required by the form, not used), category "Application
+   Integration", client type **Public**. Copy its **Client ID**; a client secret is not needed.
+2. In Scry's settings, *Integrations → Add an integration → Twitch*: enter the Client ID and
+   save.
+3. Click **Sign in to Twitch**. Scry opens twitch.tv/activate with the code filled in and shows
+   the code; confirm it there. The card then says "Signed in as …".
+
+Scry asks only for the permission `user:read:follows` (read the followed channels). The token
+and its refresh token are kept in the Windows Credential Manager under `scry/twitch/<name>`,
+never in `scry.toml`; Scry renews the token by itself (every renewal stores the new pair, as
+Twitch accepts a refresh token once). If Scry is not used for 30 days, Twitch lets the sign-in
+expire: the search then says so, and *Sign in to Twitch* starts again. **Sign out** revokes the
+token at Twitch and deletes the entry.
+
+**Streamlink.** Without `streamlink`, Scry looks for `streamlink.exe` on PATH and in
+`%ProgramFiles%\Streamlink\bin` and `%LOCALAPPDATA%\Programs\Streamlink\bin`; the settings
+show what it found. The player and its options come from Streamlink's own configuration (VLC
+by default). Scry starts Streamlink without a console window with two arguments, the channel's
+address and the quality `best`, and watches it for five seconds: if it ends in that time (no
+player, stream offline), the launcher shows the end of its output. Results of remote systems may
+not start programs; this action is the one exception, and it is narrow: the provider runs it
+itself, the program is the one configured or found on this PC, and the channel must be in the
+current list with a name of the characters Twitch allows (`a-z`, `0-9`, `_`).

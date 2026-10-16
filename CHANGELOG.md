@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Twitch
+
+- New integration `[[integrations.twitch]]` (keyword `tw`): the followed channels that are live,
+  with category, title, viewers and profile picture. Enter opens the channel; further actions
+  open its chat, copy its address and, when Streamlink is installed, play it in Streamlink.
+- Sign-in from the settings window with a code confirmed on twitch.tv (device code flow, scope
+  `user:read:follows` only); the token is kept and renewed in the Credential Manager
+  (`scry/twitch/<name>`), sign-out revokes it.
+
 ### Settings window polish
 
 - A form shows only fields that have an effect for its entry (Vault sign-in, TLS for `https://`,

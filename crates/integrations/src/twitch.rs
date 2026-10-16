@@ -1,0 +1,1507 @@
+//! Twitch: the channels the signed-in account follows that are live now.
+//!
+//! Sign-in: the device code flow of a public client, without a client secret. The settings
+//! window starts it ([`start_sign_in`]): Twitch returns a code that the user confirms on
+//! twitch.tv/activate; Scry asks for the token until it is granted ([`finish_sign_in`]) and keeps
+//! it with its refresh token in the Credential Manager under `scry/twitch/<name>`. An access
+//! token lives about four hours; Scry renews it with the refresh token, which Twitch accepts once
+//! only, so every renewal stores the new pair. Only the scope `user:read:follows` is asked for:
+//! Scry reads, it never changes anything on Twitch.
+//!
+//! Search: `GET helix/streams/followed` (the live channels, most viewers first, up to 500) and
+//! the profile pictures of their owners (`GET helix/users`, kept while the provider lives).
+//! Enter opens the channel in the browser; further actions open its chat, copy its address and,
+//! where Streamlink is installed, play it with Streamlink.
+//!
+//! Streamlink: results of remote systems may not start programs (`action_allowed` in the
+//! engine). "Open in Streamlink" is therefore an `Invoke` action that this provider runs itself:
+//! the program is the one configured or found on this PC, never one named by Twitch, and its
+//! only arguments are the address of a channel in the current list, whose name consists of the
+//! characters Twitch allows (`a-z`, `0-9`, `_`), and the quality `best`.
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
+use scry_config::integrations::TwitchConfig;
+use scry_config::{CommonFields, HttpUrl, Integration};
+use scry_core::{
+    Action, ActionKind, ActionOutcome, Badge, Icon, Item, Preview, Provider, ProviderError,
+    ProviderErrorKind, ProviderInfo, Query, Risk, Tone,
+};
+use scry_net::{ErrorKind, Http, Method, NetError, header};
+use scry_secrets::SecretString;
+use scry_status::{Check, Health};
+use serde::{Deserialize, Deserializer, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::time::Instant;
+use url::Url;
+
+use crate::common::{self, Cache, Ctx, Kind};
+
+pub const KIND: Kind = Kind {
+    key: "twitch",
+    label: "Twitch",
+    keyword: "tw",
+    icon: "stream",
+    timeout: Duration::from_secs(10),
+    // Not polled: Twitch is no status source. The value is unused.
+    poll: Duration::from_secs(60),
+    // Who is live changes slowly; a search within half a minute shows the same list.
+    inventory_ttl: Duration::from_secs(30),
+    actions: false,
+};
+
+/// The only permission Scry asks for: the list of followed channels.
+pub const SCOPE: &str = "user:read:follows";
+/// Twitch's API and its sign-in service.
+pub const API_URL: &str = "https://api.twitch.tv/helix/";
+pub const ID_URL: &str = "https://id.twitch.tv/oauth2/";
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+/// Live channels per request (Twitch's maximum) and the most requests per search.
+const PAGE_SIZE: &str = "100";
+const MAX_PAGES: usize = 5;
+/// An access token this close to its end is renewed first.
+const RENEW_BEFORE_SECS: i64 = 120;
+/// Profile pictures kept at most (the followed channels of one account).
+const MAX_AVATARS: usize = 2000;
+/// How long Streamlink is watched after its start: ending within this time is a failure (no
+/// player, no stream); running longer is a success.
+const STREAMLINK_GRACE: Duration = Duration::from_secs(5);
+/// Characters of Streamlink's output kept for an error message.
+const STREAMLINK_TAIL: usize = 300;
+
+/// The addresses Scry talks to: Twitch's, or a test server's.
+#[derive(Debug, Clone)]
+pub struct Endpoints {
+    pub api: HttpUrl,
+    pub id: HttpUrl,
+}
+
+impl Endpoints {
+    pub fn twitch() -> Result<Self, ProviderError> {
+        let parse = |s: &str| {
+            s.parse::<HttpUrl>()
+                .map_err(|e| ProviderError::config(format!("{s}: {e}")))
+        };
+        Ok(Self {
+            api: parse(API_URL)?,
+            id: parse(ID_URL)?,
+        })
+    }
+}
+
+/// The Credential Manager entry of an instance's sign-in.
+pub fn credential_target(name: &str) -> String {
+    format!("scry/twitch/{name}")
+}
+
+/// Whether `login` is a Twitch channel name: lower-case letters, digits and `_`, at most 25.
+pub fn valid_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 25
+        && login
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The channel in the browser.
+pub fn channel_url(login: &str) -> String {
+    format!("https://www.twitch.tv/{login}")
+}
+
+/// The channel's chat in a window of its own.
+pub fn chat_url(login: &str) -> String {
+    format!("https://www.twitch.tv/popout/{login}/chat?popout=")
+}
+
+fn secret<'de, D: Deserializer<'de>>(d: D) -> Result<SecretString, D::Error> {
+    String::deserialize(d).map(SecretString::new)
+}
+
+fn now_secs() -> i64 {
+    Utc::now().timestamp()
+}
+
+/// "Not signed in" (or no longer): the settings window signs in again.
+fn signed_out(ctx: &Ctx, expired: bool) -> ProviderError {
+    let message = if expired {
+        ctx.tr(
+            "Die Twitch-Anmeldung ist abgelaufen; in den Einstellungen unter Integrationen neu anmelden",
+            "The Twitch sign-in has expired; sign in again in the settings under Integrations",
+        )
+    } else {
+        ctx.tr(
+            "Nicht bei Twitch angemeldet; in den Einstellungen unter Integrationen anmelden",
+            "Not signed in to Twitch; sign in in the settings under Integrations",
+        )
+    };
+    ProviderError::new(ProviderErrorKind::Unauthorized, message).with_code("twitch-signed-out")
+}
+
+/// A sign-in as the Credential Manager keeps it.
+struct Session {
+    user_id: String,
+    login: String,
+    access: SecretString,
+    refresh: SecretString,
+    /// Unix seconds.
+    expires_at: i64,
+}
+
+#[derive(Deserialize)]
+struct StoredIn {
+    user_id: String,
+    login: String,
+    #[serde(deserialize_with = "secret")]
+    access_token: SecretString,
+    #[serde(deserialize_with = "secret")]
+    refresh_token: SecretString,
+    expires_at: i64,
+}
+
+#[derive(Serialize)]
+struct StoredOut<'a> {
+    user_id: &'a str,
+    login: &'a str,
+    access_token: &'a str,
+    refresh_token: &'a str,
+    expires_at: i64,
+}
+
+impl Session {
+    fn read(ctx: &Ctx, target: &str) -> Result<Option<Self>, ProviderError> {
+        let Some(raw) = ctx.secrets.store().read(target)? else {
+            return Ok(None);
+        };
+        // The parser's message could quote a part of the value: it is not passed on.
+        let s: StoredIn = serde_json::from_str(raw.expose()).map_err(|_| {
+            ProviderError::new(
+                ProviderErrorKind::Unauthorized,
+                format!("{target} is not a Twitch sign-in of Scry; sign in again"),
+            )
+            .with_code("twitch-signed-out")
+        })?;
+        Ok(Some(Self {
+            user_id: s.user_id,
+            login: s.login,
+            access: s.access_token,
+            refresh: s.refresh_token,
+            expires_at: s.expires_at,
+        }))
+    }
+
+    fn write(&self, ctx: &Ctx, target: &str) -> Result<(), ProviderError> {
+        let json = serde_json::to_string(&StoredOut {
+            user_id: &self.user_id,
+            login: &self.login,
+            access_token: self.access.expose(),
+            refresh_token: self.refresh.expose(),
+            expires_at: self.expires_at,
+        })
+        .map_err(|e| ProviderError::failed(format!("cannot encode the Twitch sign-in: {e}")))?;
+        ctx.secrets.store().write(
+            target,
+            &SecretString::new(json),
+            Some("Scry: Twitch sign-in"),
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    #[serde(deserialize_with = "secret")]
+    access_token: SecretString,
+    #[serde(deserialize_with = "secret")]
+    refresh_token: SecretString,
+    expires_in: i64,
+}
+
+#[derive(Deserialize)]
+struct Validation {
+    user_id: String,
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct DeviceResponse {
+    #[serde(deserialize_with = "secret")]
+    device_code: SecretString,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    #[serde(default)]
+    interval: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+struct Page<T> {
+    #[serde(default, deserialize_with = "common::nullable")]
+    data: Vec<T>,
+    #[serde(default)]
+    pagination: Option<Pagination>,
+}
+
+#[derive(Deserialize)]
+struct Pagination {
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawStream {
+    #[serde(default)]
+    user_id: String,
+    #[serde(default)]
+    user_login: String,
+    #[serde(default)]
+    user_name: Option<String>,
+    #[serde(default)]
+    game_name: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    viewer_count: u64,
+    #[serde(default)]
+    started_at: Option<String>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default, deserialize_with = "common::nullable")]
+    tags: Vec<String>,
+    #[serde(default)]
+    is_mature: bool,
+}
+
+#[derive(Deserialize)]
+struct RawUser {
+    id: String,
+    #[serde(default)]
+    profile_image_url: Option<String>,
+}
+
+/// A live channel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    pub user_id: String,
+    pub login: String,
+    /// The channel's display name ("SomeStreamer").
+    pub name: String,
+    pub game: Option<String>,
+    pub title: Option<String>,
+    pub viewers: u64,
+    pub started_at: Option<DateTime<Utc>>,
+    pub language: Option<String>,
+    pub tags: Vec<String>,
+    pub mature: bool,
+}
+
+impl Stream {
+    fn from_raw(r: RawStream) -> Option<Self> {
+        let login = r.user_login.trim().to_owned();
+        if !valid_login(&login) {
+            tracing::debug!(login = %scry_common::redact::truncate(&login, 40), "Twitch channel name skipped");
+            return None;
+        }
+        Some(Self {
+            name: common::present(r.user_name.as_deref())
+                .map_or_else(|| login.clone(), str::to_owned),
+            user_id: r.user_id,
+            login,
+            game: common::present(r.game_name.as_deref()).map(str::to_owned),
+            title: common::present(r.title.as_deref()).map(str::to_owned),
+            viewers: r.viewer_count,
+            started_at: r
+                .started_at
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|t| t.with_timezone(&Utc)),
+            language: common::present(r.language.as_deref()).map(str::to_owned),
+            tags: r
+                .tags
+                .into_iter()
+                .filter(|t| !t.trim().is_empty())
+                .collect(),
+            mature: r.is_mature,
+        })
+    }
+}
+
+/// The live channels of the last answer.
+#[derive(Debug, Default)]
+pub struct Inventory {
+    pub streams: Vec<Stream>,
+}
+
+/// `n` with thousands separators ("12.345" or "12,345").
+fn grouped(n: u64, german: bool) -> String {
+    let digits = n.to_string();
+    let sep = if german { '.' } else { ',' };
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(sep);
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn viewers_text(n: u64, ctx: &Ctx) -> String {
+    let unit = if n == 1 {
+        ctx.tr("Zuschauer", "viewer")
+    } else {
+        ctx.tr("Zuschauer", "viewers")
+    };
+    format!("{} {unit}", grouped(n, ctx.german))
+}
+
+/// "2:05 h" or "45 min".
+fn live_for(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let minutes = (now - since).num_minutes().max(0);
+    if minutes < 60 {
+        format!("{minutes} min")
+    } else {
+        format!("{}:{:02} h", minutes / 60, minutes % 60)
+    }
+}
+
+/// The program `streamlink.exe`: the configured one, else the first on PATH, else in its
+/// default install folders.
+pub fn find_streamlink(configured: Option<&str>) -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut folders = Vec::new();
+    for base in [env("ProgramFiles"), env("ProgramFiles(x86)")]
+        .into_iter()
+        .flatten()
+    {
+        folders.push(base.join(r"Streamlink\bin\streamlink.exe"));
+    }
+    if let Some(local) = env("LOCALAPPDATA") {
+        folders.push(local.join(r"Programs\Streamlink\bin\streamlink.exe"));
+    }
+    find_streamlink_in(configured, std::env::var_os("PATH").as_deref(), &folders)
+}
+
+/// [`find_streamlink`] with the PATH and the default locations given (tests).
+pub fn find_streamlink_in(
+    configured: Option<&str>,
+    path_var: Option<&OsStr>,
+    defaults: &[PathBuf],
+) -> Option<PathBuf> {
+    let is_exe = |p: &Path| {
+        p.is_absolute()
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            && p.is_file()
+    };
+    if let Some(c) = configured.map(str::trim).filter(|c| !c.is_empty()) {
+        let p = PathBuf::from(c);
+        if is_exe(&p) {
+            return Some(p);
+        }
+    }
+    path_var
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join("streamlink.exe"))
+        .chain(defaults.iter().cloned())
+        .find(|p| is_exe(p))
+}
+
+/// A Twitch account: search provider (no status source).
+pub struct Twitch {
+    cfg: TwitchConfig,
+    ctx: Ctx,
+    api: Http,
+    id: Http,
+    target: String,
+    /// One renewal at a time: a refresh token is accepted once.
+    renewing: tokio::sync::Mutex<()>,
+    cache: Cache<Inventory>,
+    /// Profile picture (https address) by user id.
+    avatars: Mutex<HashMap<String, String>>,
+    streamlink: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for Twitch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Twitch")
+            .field("name", &self.cfg.name)
+            .field("streamlink", &self.streamlink)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Twitch {
+    pub fn new(cfg: TwitchConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
+        let streamlink = find_streamlink(cfg.streamlink.as_deref());
+        Self::with_endpoints(cfg, ctx, &Endpoints::twitch()?, streamlink)
+    }
+
+    /// With other addresses and a given Streamlink (tests).
+    pub fn with_endpoints(
+        cfg: TwitchConfig,
+        ctx: Ctx,
+        endpoints: &Endpoints,
+        streamlink: Option<PathBuf>,
+    ) -> Result<Arc<Self>, ProviderError> {
+        let api = common::http(&KIND, &cfg.common(), &endpoints.api)?;
+        let id = common::http(&KIND, &cfg.common(), &endpoints.id)?;
+        Ok(Arc::new(Self {
+            target: credential_target(&cfg.name),
+            cfg,
+            ctx,
+            api,
+            id,
+            renewing: tokio::sync::Mutex::new(()),
+            cache: Cache::new(KIND.inventory_ttl),
+            avatars: Mutex::new(HashMap::new()),
+            streamlink,
+        }))
+    }
+
+    fn common(&self) -> CommonFields<'_> {
+        self.cfg.common()
+    }
+
+    fn client_id(&self) -> &str {
+        self.cfg.client_id.trim()
+    }
+
+    /// The account's id and a valid access token; `renew` renews it even if it looks valid
+    /// (Twitch refused it). The Credential Manager is read every time, so a sign-in or sign-out
+    /// in the settings window counts at once.
+    async fn session(&self, renew: bool) -> Result<(String, SecretString), ProviderError> {
+        let _one = self.renewing.lock().await;
+        let Some(s) = Session::read(&self.ctx, &self.target)? else {
+            return Err(signed_out(&self.ctx, false));
+        };
+        let s = if renew || s.expires_at - now_secs() < RENEW_BEFORE_SECS {
+            self.renew(&s).await?
+        } else {
+            s
+        };
+        Ok((s.user_id, s.access))
+    }
+
+    async fn renew(&self, s: &Session) -> Result<Session, ProviderError> {
+        self.id.set_secret("refresh_token", s.refresh.expose());
+        let req = self.id.post("token")?.form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", s.refresh.expose()),
+            ("client_id", self.client_id()),
+        ]);
+        match self.id.json::<TokenResponse>(req).await {
+            Ok(t) => {
+                let next = Session {
+                    user_id: s.user_id.clone(),
+                    login: s.login.clone(),
+                    access: t.access_token,
+                    refresh: t.refresh_token,
+                    expires_at: now_secs() + t.expires_in,
+                };
+                next.write(&self.ctx, &self.target)?;
+                Ok(next)
+            }
+            // A refresh token that is used up or revoked: only a new sign-in helps.
+            Err(e) if matches!(e.http_status(), Some(400 | 401)) => {
+                tracing::debug!(error = %e, "Twitch refresh token refused");
+                Err(signed_out(&self.ctx, true))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(
+        &self,
+        url: Url,
+        token: &SecretString,
+    ) -> Result<T, NetError> {
+        let bearer = SecretString::new(format!("Bearer {}", token.expose()));
+        let req = self
+            .api
+            .request_url(Method::GET, url)
+            .header("Client-Id", self.client_id())
+            .header(header::ACCEPT, "application/json");
+        let req = self
+            .api
+            .secret_header(req, "Authorization", bearer.expose())?;
+        self.api.json(req).await
+    }
+
+    /// The followed channels that are live, page by page.
+    async fn followed(&self, user: &str, token: &SecretString) -> Result<Vec<Stream>, NetError> {
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let mut url = self.api.url("streams/followed")?;
+            {
+                let mut q = url.query_pairs_mut();
+                q.append_pair("user_id", user);
+                q.append_pair("first", PAGE_SIZE);
+                if let Some(a) = &after {
+                    q.append_pair("after", a);
+                }
+            }
+            let page: Page<RawStream> = self.get(url, token).await?;
+            out.extend(page.data.into_iter().filter_map(Stream::from_raw));
+            match page
+                .pagination
+                .and_then(|p| p.cursor)
+                .filter(|c| !c.is_empty())
+            {
+                Some(c) => after = Some(c),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    /// Fetches the profile pictures not known yet; a failure only leaves them out.
+    async fn load_avatars(&self, streams: &[Stream], token: &SecretString) {
+        let missing: Vec<String> = {
+            let known = self.avatars.lock();
+            streams
+                .iter()
+                .map(|s| s.user_id.clone())
+                .filter(|id| !id.is_empty() && !known.contains_key(id))
+                .collect()
+        };
+        for chunk in missing.chunks(100) {
+            let Ok(mut url) = self.api.url("users") else {
+                return;
+            };
+            {
+                let mut q = url.query_pairs_mut();
+                for id in chunk {
+                    q.append_pair("id", id);
+                }
+            }
+            match self.get::<Page<RawUser>>(url, token).await {
+                Ok(page) => {
+                    let mut known = self.avatars.lock();
+                    if known.len() > MAX_AVATARS {
+                        known.clear();
+                    }
+                    for u in page.data {
+                        if let Some(img) = u.profile_image_url.filter(|i| i.starts_with("https://"))
+                        {
+                            known.insert(u.id, img);
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "Twitch profile pictures not readable");
+                    return;
+                }
+            }
+        }
+    }
+
+    async fn fetch(&self) -> Result<Inventory, ProviderError> {
+        let (mut user, mut token) = self.session(false).await?;
+        let streams = match self.followed(&user, &token).await {
+            // Refused before its time (revoked, or the clock is off): renewed once.
+            Err(e) if e.kind() == ErrorKind::Unauthorized => {
+                (user, token) = self.session(true).await?;
+                self.followed(&user, &token).await?
+            }
+            other => other?,
+        };
+        self.load_avatars(&streams, &token).await;
+        Ok(Inventory { streams })
+    }
+
+    /// The live channels (cached).
+    pub async fn inventory(&self) -> Result<Arc<Inventory>, ProviderError> {
+        self.cache.get(|| self.fetch()).await
+    }
+
+    /// Who is signed in, as Twitch confirms it.
+    async fn validate(&self) -> Result<Validation, ProviderError> {
+        let ask = |token: SecretString| async move {
+            let value = SecretString::new(format!("OAuth {}", token.expose()));
+            let req = self.id.get("validate")?;
+            let req = self
+                .id
+                .secret_header(req, "Authorization", value.expose())?;
+            self.id.json::<Validation>(req).await
+        };
+        let (_, token) = self.session(false).await?;
+        match ask(token).await {
+            Err(e) if e.kind() == ErrorKind::Unauthorized => {
+                let (_, token) = self.session(true).await?;
+                Ok(ask(token).await?)
+            }
+            other => Ok(other?),
+        }
+    }
+
+    /// The connection check of the settings window: signed in, and the list readable.
+    pub async fn check(&self) -> Result<Vec<Check>, ProviderError> {
+        let ctx = &self.ctx;
+        let who = self.validate().await?;
+        let inv = self.cache.get_fresh(|| self.fetch()).await?;
+        Ok(vec![
+            Check::new("sign-in", ctx.tr("Anmeldung", "Sign-in"), Health::Ok).detail(format!(
+                "{} {}",
+                ctx.tr("angemeldet als", "signed in as"),
+                who.login
+            )),
+            Check::new(
+                "followed",
+                ctx.tr("Gefolgte Kanäle", "Followed channels"),
+                Health::Ok,
+            )
+            .detail(format!("{} live", inv.streams.len())),
+        ])
+    }
+
+    fn item(&self, s: &Stream, now: DateTime<Utc>) -> Item {
+        let ctx = &self.ctx;
+        let url = channel_url(&s.login);
+        let subtitle = match (&s.game, &s.title) {
+            (Some(g), Some(t)) => format!("{g} · {t}"),
+            (Some(x), None) | (None, Some(x)) => x.clone(),
+            (None, None) => url.clone(),
+        };
+        let icon = self.avatars.lock().get(&s.user_id).map_or_else(
+            || Icon::Builtin(KIND.icon.to_owned()),
+            |u| Icon::Url(u.clone()),
+        );
+        let mut item = Item::new(s.login.clone(), s.name.clone())
+            .subtitle(subtitle)
+            .icon(icon)
+            .badge(Badge::new(viewers_text(s.viewers, ctx), Tone::Neutral))
+            .action(Action::open(url.clone()));
+        if self.streamlink.is_some() {
+            item = item.action(Action::invoke(
+                "streamlink",
+                ctx.tr("In Streamlink öffnen", "Open in Streamlink"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            ));
+        }
+        item = item
+            .action(Action::new(
+                "chat",
+                ctx.tr("Chat öffnen", "Open chat"),
+                Risk::Safe,
+                ActionKind::Open {
+                    target: chat_url(&s.login),
+                },
+            ))
+            .action(Action::copy(
+                "copy-url",
+                ctx.tr("Adresse kopieren", "Copy address"),
+                url.clone(),
+            ));
+        item = item.keyword(s.login.clone());
+        if let Some(g) = &s.game {
+            item = item.keyword(g.clone());
+        }
+        for t in &s.tags {
+            item = item.keyword(t.clone());
+        }
+        let mut rows = vec![(ctx.tr("Kanal", "Channel").to_owned(), url)];
+        let mut row = |k: &str, v: Option<String>| {
+            if let Some(v) = v {
+                rows.push((k.to_owned(), v));
+            }
+        };
+        row(ctx.tr("Kategorie", "Category"), s.game.clone());
+        row(ctx.tr("Titel", "Title"), s.title.clone());
+        row(
+            ctx.tr("Zuschauer", "Viewers"),
+            Some(grouped(s.viewers, ctx.german)),
+        );
+        row(
+            ctx.tr("Live seit", "Live for"),
+            s.started_at.map(|t| live_for(t, now)),
+        );
+        row(ctx.tr("Sprache", "Language"), s.language.clone());
+        row("Tags", (!s.tags.is_empty()).then(|| s.tags.join(", ")));
+        if s.mature {
+            row(
+                ctx.tr("Hinweis", "Note"),
+                Some(ctx.tr("ab 18", "mature content").to_owned()),
+            );
+        }
+        item.preview(Preview::Table(rows))
+    }
+
+    /// Plays a channel of the current list with Streamlink.
+    async fn streamlink(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
+        let ctx = &self.ctx;
+        let Some(program) = &self.streamlink else {
+            return Err(ProviderError::unsupported(ctx.tr(
+                "Streamlink wurde nicht gefunden; installieren oder den Pfad in den Einstellungen angeben",
+                "Streamlink was not found; install it or set its path in the settings",
+            )));
+        };
+        let listed = valid_login(login)
+            && self
+                .cache
+                .last()
+                .is_some_and(|inv| inv.streams.iter().any(|s| s.login == login));
+        if !listed {
+            return Err(ProviderError::invalid(format!(
+                "{login:?} is not a live channel of the list"
+            )));
+        }
+        run_streamlink(program, &channel_url(login), ctx).await
+    }
+}
+
+/// Starts Streamlink without a console window and watches it for [`STREAMLINK_GRACE`]: ending
+/// in that time is reported with the end of its output.
+async fn run_streamlink(
+    program: &Path,
+    url: &str,
+    ctx: &Ctx,
+) -> Result<ActionOutcome, ProviderError> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.arg(url)
+        .arg("best")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(false);
+    #[cfg(windows)]
+    {
+        /// `CREATE_NO_WINDOW`: Streamlink is a console program; its player opens a window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        ProviderError::failed(format!(
+            "{} {}: {e}",
+            ctx.tr("Streamlink startet nicht", "Streamlink does not start"),
+            program.display()
+        ))
+    })?;
+    // Its output is read all the time (a full pipe would stop it); the end is kept.
+    let tail = Arc::new(Mutex::new(String::new()));
+    if let Some(out) = child.stdout.take() {
+        tokio::spawn(keep_tail(out, tail.clone()));
+    }
+    if let Some(err) = child.stderr.take() {
+        tokio::spawn(keep_tail(err, tail.clone()));
+    }
+    match tokio::time::timeout(STREAMLINK_GRACE, child.wait()).await {
+        // Still running: the player is open.
+        Err(_) => Ok(ActionOutcome::closed()),
+        Ok(Ok(status)) if status.success() => Ok(ActionOutcome::closed()),
+        Ok(Ok(status)) => {
+            // Let the readers take the last lines.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let said = tail.lock().trim().to_owned();
+            let code = status
+                .code()
+                .map_or_else(String::new, |c| format!(" ({c})"));
+            Err(ProviderError::failed(if said.is_empty() {
+                format!(
+                    "{}{code}",
+                    ctx.tr("Streamlink hat sich beendet", "Streamlink ended")
+                )
+            } else {
+                format!(
+                    "{}{code}: {said}",
+                    ctx.tr("Streamlink hat sich beendet", "Streamlink ended")
+                )
+            }))
+        }
+        Ok(Err(e)) => Err(ProviderError::failed(format!("Streamlink: {e}"))),
+    }
+}
+
+/// Reads `from` to its end and keeps the last line that says something.
+async fn keep_tail<R: AsyncRead + Unpin>(from: R, tail: Arc<Mutex<String>>) {
+    let mut lines = BufReader::new(from).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let line = line.trim();
+        if !line.is_empty() {
+            *tail.lock() = scry_common::redact::truncate(line, STREAMLINK_TAIL);
+        }
+    }
+}
+
+/// The search provider of a Twitch account.
+#[derive(Debug, Clone)]
+pub struct TwitchProvider(pub Arc<Twitch>);
+
+#[async_trait]
+impl Provider for TwitchProvider {
+    fn info(&self) -> ProviderInfo {
+        common::provider_info(&KIND, &self.0.common())
+    }
+
+    async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
+        if query.is_empty() && query.keyword.is_none() {
+            return Ok(Vec::new());
+        }
+        let t = &self.0;
+        let inv = t.inventory().await?;
+        let now = Utc::now();
+        let items = inv.streams.iter().map(|s| t.item(s, now)).collect();
+        Ok(common::mark_stale(items, t.cache.stale(), &t.ctx))
+    }
+
+    async fn execute(
+        &self,
+        item_id: &str,
+        command: &str,
+        _args: &serde_json::Value,
+    ) -> Result<ActionOutcome, ProviderError> {
+        match command {
+            "streamlink" => self.0.streamlink(item_id).await,
+            _ => Err(ProviderError::unsupported(format!(
+                "Twitch has no action {command:?}"
+            ))),
+        }
+    }
+}
+
+/// A sign-in waiting for the user to confirm the code on Twitch.
+pub struct PendingSignIn {
+    device_code: SecretString,
+    /// The code the user confirms ("ABCD-EFGH").
+    pub user_code: String,
+    /// Where to confirm it (an https address on twitch.tv, with the code filled in).
+    pub verification_uri: String,
+    pub expires_at: Instant,
+    interval: Duration,
+}
+
+impl std::fmt::Debug for PendingSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingSignIn")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whether `uri` is an https address on twitch.tv (the page Scry opens to confirm a code).
+pub fn twitch_page(uri: &str) -> bool {
+    Url::parse(uri).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str()
+                .is_some_and(|h| h == "twitch.tv" || h.ends_with(".twitch.tv"))
+    })
+}
+
+/// Asks Twitch for a code to sign in with (device code flow).
+pub async fn start_sign_in(
+    cfg: &TwitchConfig,
+    endpoints: &Endpoints,
+) -> Result<PendingSignIn, ProviderError> {
+    let id = common::http(&KIND, &cfg.common(), &endpoints.id)?;
+    let req = id
+        .post("device")?
+        .form(&[("client_id", cfg.client_id.trim()), ("scopes", SCOPE)]);
+    let d: DeviceResponse = id.json(req).await?;
+    if !twitch_page(&d.verification_uri) {
+        return Err(ProviderError::failed(format!(
+            "Twitch named an unexpected page to confirm the code: {}",
+            scry_common::redact::truncate(&d.verification_uri, 80)
+        )));
+    }
+    Ok(PendingSignIn {
+        device_code: d.device_code,
+        user_code: d.user_code,
+        verification_uri: d.verification_uri,
+        expires_at: Instant::now() + Duration::from_secs(d.expires_in.clamp(60, 3600)),
+        interval: Duration::from_secs(d.interval.unwrap_or(5).clamp(1, 60)),
+    })
+}
+
+/// Waits until the user confirmed the code (or refused it, or it expired), then stores the
+/// sign-in in the Credential Manager. Returns the account name. `cancelled` is asked before
+/// every request.
+pub async fn finish_sign_in(
+    cfg: &TwitchConfig,
+    ctx: &Ctx,
+    endpoints: &Endpoints,
+    pending: &PendingSignIn,
+    cancelled: impl Fn() -> bool,
+) -> Result<String, ProviderError> {
+    let id = common::http(&KIND, &cfg.common(), &endpoints.id)?;
+    id.set_secret("device_code", pending.device_code.expose());
+    let mut interval = pending.interval;
+    let fail =
+        |code: &str, de: &str, en: &str| ProviderError::failed(ctx.tr(de, en)).with_code(code);
+    loop {
+        tokio::time::sleep(interval).await;
+        if cancelled() {
+            return Err(fail(
+                "cancelled",
+                "Anmeldung abgebrochen",
+                "Sign-in cancelled",
+            ));
+        }
+        if Instant::now() >= pending.expires_at {
+            return Err(fail(
+                "twitch-code-expired",
+                "Der Code ist abgelaufen; bitte erneut anmelden",
+                "The code has expired; please sign in again",
+            ));
+        }
+        let req = id.post("token")?.form(&[
+            ("client_id", cfg.client_id.trim()),
+            ("scopes", SCOPE),
+            ("device_code", pending.device_code.expose()),
+            ("grant_type", DEVICE_GRANT),
+        ]);
+        match id.json::<TokenResponse>(req).await {
+            Ok(t) => {
+                let value = SecretString::new(format!("OAuth {}", t.access_token.expose()));
+                let req = id.get("validate")?;
+                let req = id.secret_header(req, "Authorization", value.expose())?;
+                let who: Validation = id.json(req).await?;
+                let session = Session {
+                    user_id: who.user_id,
+                    login: who.login,
+                    access: t.access_token,
+                    refresh: t.refresh_token,
+                    expires_at: now_secs() + t.expires_in,
+                };
+                session.write(ctx, &credential_target(&cfg.name))?;
+                return Ok(session.login);
+            }
+            Err(NetError::Status {
+                status: 400,
+                detail,
+                ..
+            }) => match detail.as_str() {
+                "authorization_pending" => {}
+                "slow_down" => interval += Duration::from_secs(5),
+                "access_denied" => {
+                    return Err(fail(
+                        "twitch-denied",
+                        "Die Anmeldung wurde auf Twitch abgelehnt",
+                        "The sign-in was declined on Twitch",
+                    ));
+                }
+                _ => {
+                    return Err(fail(
+                        "twitch-code-expired",
+                        "Der Code ist nicht mehr gültig; bitte erneut anmelden",
+                        "The code is no longer valid; please sign in again",
+                    ));
+                }
+            },
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// Signs out: revokes the token at Twitch (if it answers) and deletes the entry. Returns
+/// whether there was one.
+pub async fn sign_out(
+    cfg: &TwitchConfig,
+    ctx: &Ctx,
+    endpoints: &Endpoints,
+) -> Result<bool, ProviderError> {
+    let target = credential_target(&cfg.name);
+    let Some(s) = Session::read(ctx, &target).ok().flatten() else {
+        return Ok(ctx.secrets.store().delete(&target)?);
+    };
+    if let Ok(id) = common::http(&KIND, &cfg.common(), &endpoints.id) {
+        id.set_secret("token", s.access.expose());
+        if let Ok(req) = id.post("revoke") {
+            let req = req.form(&[
+                ("client_id", cfg.client_id.trim()),
+                ("token", s.access.expose()),
+            ]);
+            if let Err(e) = id.send(req).await {
+                tracing::debug!(error = %e, "Twitch token not revoked");
+            }
+        }
+    }
+    Ok(ctx.secrets.store().delete(&target)?)
+}
+
+/// The account an instance is signed in with, from the Credential Manager (no request).
+pub fn signed_in_as(cfg: &TwitchConfig, ctx: &Ctx) -> Option<String> {
+    Session::read(ctx, &credential_target(&cfg.name))
+        .ok()
+        .flatten()
+        .map(|s| s.login)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scry_secrets::{MemoryStore, Secrets};
+    use wiremock::matchers::{
+        body_string_contains, header as has_header, method, path, query_param,
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn ctx(german: bool) -> Ctx {
+        Ctx {
+            secrets: Secrets::new(Arc::new(MemoryStore::default()), None),
+            german,
+        }
+    }
+
+    fn cfg() -> TwitchConfig {
+        scry_config::load_str("[[integrations.twitch]]\nname = \"me\"\nclient_id = \"cid123\"\n")
+            .config
+            .integrations
+            .twitch
+            .remove(0)
+    }
+
+    fn endpoints(server: &MockServer) -> Endpoints {
+        Endpoints {
+            api: format!("{}/helix/", server.uri()).parse().unwrap(),
+            id: format!("{}/oauth2/", server.uri()).parse().unwrap(),
+        }
+    }
+
+    fn json(body: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_raw(body.to_owned(), "application/json")
+    }
+
+    fn store(ctx: &Ctx, access: &str, refresh: &str, expires_in: i64) {
+        Session {
+            user_id: "42".into(),
+            login: "viewer".into(),
+            access: SecretString::new(access),
+            refresh: SecretString::new(refresh),
+            expires_at: now_secs() + expires_in,
+        }
+        .write(ctx, "scry/twitch/me")
+        .unwrap();
+    }
+
+    fn q(text: &str) -> Query {
+        Query {
+            raw: format!("tw {text}"),
+            text: text.into(),
+            keyword: Some("tw".into()),
+            generation: 1,
+        }
+    }
+
+    const STREAMS: &str = r#"{"data":[
+        {"id":"1","user_id":"7","user_login":"somestreamer","user_name":"SomeStreamer","game_id":"1","game_name":"Factorio",
+         "type":"live","title":"Building a megabase","viewer_count":12345,"started_at":"2026-10-16T10:00:00Z","language":"de",
+         "thumbnail_url":"https://x/{width}x{height}.jpg","tags":["Deutsch","Chill"],"is_mature":false},
+        {"id":"2","user_id":"8","user_login":"bad login","user_name":"Bad","viewer_count":1},
+        {"id":"3","user_id":"9","user_login":"quiet_one","user_name":"","game_name":"","title":"Just chatting","viewer_count":1,"tags":null,"is_mature":true}
+      ],"pagination":{}}"#;
+
+    async fn mock_streams(server: &MockServer, token: &str) {
+        Mock::given(method("GET"))
+            .and(path("/helix/streams/followed"))
+            .and(query_param("user_id", "42"))
+            .and(has_header("Client-Id", "cid123"))
+            .and(has_header(
+                "Authorization",
+                format!("Bearer {token}").as_str(),
+            ))
+            .respond_with(json(STREAMS))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/helix/users"))
+            .respond_with(json(
+                r#"{"data":[{"id":"7","profile_image_url":"https://static-cdn.example/7.png"},
+                            {"id":"9","profile_image_url":"javascript:alert(1)"}]}"#,
+            ))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn lists_the_live_followed_channels() {
+        let server = MockServer::start().await;
+        let ctx = ctx(true);
+        store(&ctx, "access-1", "refresh-1", 3600);
+        mock_streams(&server, "access-1").await;
+        let t = Twitch::with_endpoints(cfg(), ctx, &endpoints(&server), None).unwrap();
+        let p = TwitchProvider(t);
+        let items = p.search(&q("")).await.unwrap();
+        // The channel with a name Twitch would never issue is left out.
+        let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["somestreamer", "quiet_one"]);
+        let a = &items[0];
+        assert_eq!(a.title, "SomeStreamer");
+        assert_eq!(
+            a.subtitle.as_deref(),
+            Some("Factorio · Building a megabase")
+        );
+        assert_eq!(a.badges[0].text, "12.345 Zuschauer");
+        assert_eq!(
+            a.icon,
+            Some(Icon::Url("https://static-cdn.example/7.png".into()))
+        );
+        let actions: Vec<_> = a.actions.iter().map(|x| x.id.as_str()).collect();
+        // Without Streamlink no Streamlink action.
+        assert_eq!(actions, ["open", "chat", "copy-url"]);
+        assert_eq!(
+            a.actions[0].kind,
+            ActionKind::Open {
+                target: "https://www.twitch.tv/somestreamer".into()
+            }
+        );
+        assert!(a.keywords.iter().any(|k| k == "Chill"));
+        assert!(a.actions.iter().all(|x| x.risk == Risk::Safe));
+        // No display name: the login; an image that is no https address: the built-in icon.
+        let b = &items[1];
+        assert_eq!(b.title, "quiet_one");
+        assert_eq!(b.icon, Some(Icon::Builtin("stream".into())));
+        let Some(Preview::Table(rows)) = &b.preview else {
+            panic!()
+        };
+        assert!(rows.iter().any(|(k, v)| k == "Hinweis" && v == "ab 18"));
+        // Not a search without keyword and text.
+        let none = p
+            .search(&Query {
+                raw: String::new(),
+                text: String::new(),
+                keyword: None,
+                generation: 1,
+            })
+            .await
+            .unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_expiring_token_is_renewed_and_the_new_pair_stored() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "old-access", "old-refresh", 30);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .and(body_string_contains("grant_type=refresh_token"))
+            .and(body_string_contains("refresh_token=old-refresh"))
+            .and(body_string_contains("client_id=cid123"))
+            .respond_with(json(
+                r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":14000,"scope":["user:read:follows"],"token_type":"bearer"}"#,
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_streams(&server, "new-access").await;
+        let t = Twitch::with_endpoints(cfg(), ctx.clone(), &endpoints(&server), None).unwrap();
+        let inv = t.inventory().await.unwrap();
+        assert_eq!(inv.streams.len(), 2);
+        let s = Session::read(&ctx, "scry/twitch/me").unwrap().unwrap();
+        assert_eq!(s.access.expose(), "new-access");
+        assert_eq!(s.refresh.expose(), "new-refresh");
+        assert!(s.expires_at > now_secs() + 13_000);
+        assert_eq!(s.login, "viewer");
+    }
+
+    #[tokio::test]
+    async fn a_refused_refresh_token_asks_for_a_new_sign_in() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "old-access", "used-refresh", 0);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"status":400,"message":"Invalid refresh token"}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let t = Twitch::with_endpoints(cfg(), ctx, &endpoints(&server), None).unwrap();
+        let e = t.inventory().await.unwrap_err();
+        assert_eq!(e.kind, ProviderErrorKind::Unauthorized);
+        assert_eq!(e.code.as_deref(), Some("twitch-signed-out"));
+        assert!(e.message.contains("expired"), "{}", e.message);
+        assert!(!e.message.contains("used-refresh"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn not_signed_in_is_said_and_a_refused_token_is_renewed_once() {
+        let server = MockServer::start().await;
+        let ctx = ctx(true);
+        let t = Twitch::with_endpoints(cfg(), ctx.clone(), &endpoints(&server), None).unwrap();
+        let e = t.inventory().await.unwrap_err();
+        assert_eq!(e.code.as_deref(), Some("twitch-signed-out"));
+        assert!(
+            e.message.contains("Nicht bei Twitch angemeldet"),
+            "{}",
+            e.message
+        );
+
+        // Signed in meanwhile (settings window): counts at once. Twitch refuses the token
+        // before its time; it is renewed once and the list read with the new one.
+        store(&ctx, "revoked", "refresh-1", 3600);
+        Mock::given(method("GET"))
+            .and(path("/helix/streams/followed"))
+            .and(has_header("Authorization", "Bearer revoked"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(json(
+                r#"{"access_token":"fresh","refresh_token":"refresh-2","expires_in":14000}"#,
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_streams(&server, "fresh").await;
+        assert_eq!(t.inventory().await.unwrap().streams.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn pages_are_followed_up_to_the_limit() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "a", "r", 3600);
+        let page = |login: &str| {
+            json(&format!(
+                r#"{{"data":[{{"user_id":"1","user_login":"{login}","viewer_count":1}}],"pagination":{{"cursor":"next"}}}}"#
+            ))
+        };
+        Mock::given(method("GET"))
+            .and(path("/helix/streams/followed"))
+            .and(query_param("after", "next"))
+            .respond_with(page("later"))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/helix/streams/followed"))
+            .respond_with(page("first"))
+            .with_priority(10)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/helix/users"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let t = Twitch::with_endpoints(cfg(), ctx, &endpoints(&server), None).unwrap();
+        let inv = t.inventory().await.unwrap();
+        // The first page and four more, then the limit; pictures that fail are left out.
+        assert_eq!(inv.streams.len(), MAX_PAGES);
+        assert_eq!(inv.streams[0].login, "first");
+        assert!(inv.streams[1..].iter().all(|s| s.login == "later"));
+    }
+
+    #[tokio::test]
+    async fn sign_in_waits_for_the_confirmation_and_stores_the_account() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/device"))
+            .and(body_string_contains("client_id=cid123"))
+            .and(body_string_contains("scopes=user%3Aread%3Afollows"))
+            .respond_with(json(
+                r#"{"device_code":"dev-secret","expires_in":1800,"interval":1,"user_code":"ABCD-EFGH",
+                    "verification_uri":"https://www.twitch.tv/activate?public=true&device-code=ABCDEFGH"}"#,
+            ))
+            .mount(&server)
+            .await;
+        // Pending once, then granted.
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .and(body_string_contains("device_code=dev-secret"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"status":400,"message":"authorization_pending"}"#,
+                "application/json",
+            ))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(json(
+                r#"{"access_token":"granted","refresh_token":"refresh-0","expires_in":14000}"#,
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/oauth2/validate"))
+            .and(has_header("Authorization", "OAuth granted"))
+            .respond_with(json(r#"{"client_id":"cid123","login":"viewer","user_id":"42","scopes":["user:read:follows"],"expires_in":14000}"#))
+            .mount(&server)
+            .await;
+        let e = endpoints(&server);
+        let pending = start_sign_in(&cfg(), &e).await.unwrap();
+        assert_eq!(pending.user_code, "ABCD-EFGH");
+        assert!(!format!("{pending:?}").contains("dev-secret"));
+        let login = finish_sign_in(&cfg(), &ctx, &e, &pending, || false)
+            .await
+            .unwrap();
+        assert_eq!(login, "viewer");
+        assert_eq!(signed_in_as(&cfg(), &ctx).as_deref(), Some("viewer"));
+        let s = Session::read(&ctx, "scry/twitch/me").unwrap().unwrap();
+        assert_eq!(
+            (s.user_id.as_str(), s.refresh.expose()),
+            ("42", "refresh-0")
+        );
+
+        // Signing out revokes the token and removes the entry.
+        Mock::given(method("POST"))
+            .and(path("/oauth2/revoke"))
+            .and(body_string_contains("token=granted"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(sign_out(&cfg(), &ctx, &e).await.unwrap());
+        assert_eq!(signed_in_as(&cfg(), &ctx), None);
+    }
+
+    #[tokio::test]
+    async fn a_declined_or_cancelled_sign_in_ends() {
+        let server = MockServer::start().await;
+        let ctx = ctx(true);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"status":400,"message":"access_denied"}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let pending = PendingSignIn {
+            device_code: SecretString::new("dev"),
+            user_code: "X".into(),
+            verification_uri: "https://www.twitch.tv/activate".into(),
+            expires_at: Instant::now() + Duration::from_secs(60),
+            interval: Duration::from_millis(10),
+        };
+        let e = endpoints(&server);
+        let declined = finish_sign_in(&cfg(), &ctx, &e, &pending, || false)
+            .await
+            .unwrap_err();
+        assert_eq!(declined.code.as_deref(), Some("twitch-denied"));
+        let cancelled = finish_sign_in(&cfg(), &ctx, &e, &pending, || true)
+            .await
+            .unwrap_err();
+        assert_eq!(cancelled.code.as_deref(), Some("cancelled"));
+        assert_eq!(signed_in_as(&cfg(), &ctx), None);
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_confirmation_page_is_refused() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/device"))
+            .respond_with(json(
+                r#"{"device_code":"d","expires_in":1800,"interval":5,"user_code":"A","verification_uri":"https://evil.example/activate"}"#,
+            ))
+            .mount(&server)
+            .await;
+        assert!(start_sign_in(&cfg(), &endpoints(&server)).await.is_err());
+        assert!(twitch_page("https://www.twitch.tv/activate?x=1"));
+        assert!(twitch_page("https://twitch.tv/activate"));
+        assert!(!twitch_page("http://www.twitch.tv/activate"));
+        assert!(!twitch_page("https://twitch.tv.evil.example/"));
+        assert!(!twitch_page("https://eviltwitch.tv/"));
+    }
+
+    #[tokio::test]
+    async fn streamlink_plays_only_listed_channels() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "access-1", "refresh-1", 3600);
+        mock_streams(&server, "access-1").await;
+        let exe = std::env::temp_dir().join("scry-test-streamlink.exe");
+        let t = Twitch::with_endpoints(cfg(), ctx, &endpoints(&server), Some(exe)).unwrap();
+        let p = TwitchProvider(t.clone());
+        let items = p.search(&q("")).await.unwrap();
+        let actions: Vec<_> = items[0].actions.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(actions, ["open", "streamlink", "chat", "copy-url"]);
+        // Only a channel of the list, with a name Twitch issues.
+        for bad in ["not_listed", "bad login", "x&calc", "../x"] {
+            let e = p
+                .execute(bad, "streamlink", &serde_json::Value::Null)
+                .await
+                .unwrap_err();
+            assert_eq!(e.kind, ProviderErrorKind::InvalidRequest, "{bad}");
+        }
+        assert_eq!(
+            p.execute("somestreamer", "vm.stop", &serde_json::Value::Null)
+                .await
+                .unwrap_err()
+                .kind,
+            ProviderErrorKind::Unsupported
+        );
+        // A listed channel, but the program does not exist: a failure, not a panic.
+        let e = p
+            .execute("somestreamer", "streamlink", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("does not start"), "{}", e.message);
+    }
+
+    #[test]
+    fn streamlink_is_found_where_it_is_installed() {
+        let dir = std::env::temp_dir().join(format!("scry-streamlink-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("streamlink.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let other = dir.join("other.exe");
+        std::fs::write(&other, b"").unwrap();
+        let path = std::env::join_paths([bin.clone()]).unwrap();
+        // Configured and present wins; else PATH; else the default folders.
+        assert_eq!(
+            find_streamlink_in(other.to_str(), Some(&path), &[]),
+            Some(other.clone())
+        );
+        assert_eq!(
+            find_streamlink_in(None, Some(&path), &[]),
+            Some(exe.clone())
+        );
+        assert_eq!(
+            find_streamlink_in(Some("streamlink.exe"), None, std::slice::from_ref(&exe)),
+            Some(exe.clone())
+        );
+        assert_eq!(
+            find_streamlink_in(None, None, &[dir.join("missing.exe")]),
+            None
+        );
+        // A script is no program.
+        let cmd = dir.join("streamlink.cmd");
+        std::fs::write(&cmd, b"").unwrap();
+        assert_eq!(find_streamlink_in(cmd.to_str(), None, &[]), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn names_numbers_and_durations() {
+        assert!(valid_login("some_streamer42"));
+        for bad in ["", "Some", "a b", "a&b", "a/b", &"x".repeat(26)] {
+            assert!(!valid_login(bad), "{bad}");
+        }
+        assert_eq!(grouped(0, true), "0");
+        assert_eq!(grouped(999, true), "999");
+        assert_eq!(grouped(1_234_567, true), "1.234.567");
+        assert_eq!(grouped(12_345, false), "12,345");
+        let t0 = DateTime::parse_from_rfc3339("2026-10-16T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(live_for(t0, t0 + chrono::TimeDelta::minutes(45)), "45 min");
+        assert_eq!(live_for(t0, t0 + chrono::TimeDelta::minutes(125)), "2:05 h");
+        assert_eq!(live_for(t0 + chrono::TimeDelta::minutes(5), t0), "0 min");
+        assert_eq!(credential_target("me"), "scry/twitch/me");
+        assert_eq!(
+            chat_url("a_b"),
+            "https://www.twitch.tv/popout/a_b/chat?popout="
+        );
+    }
+}

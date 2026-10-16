@@ -320,6 +320,142 @@ pub async fn integration_check(
     Ok(scry_integrations::check_connection(&config.integrations, &ctx, &kind, &name).await?)
 }
 
+/// The context of the integrations for a command of the settings window.
+fn integration_ctx(state: &AppState) -> scry_integrations::Ctx {
+    scry_integrations::Ctx {
+        secrets: state.secrets(),
+        german: ui_state(state).language == "de",
+    }
+}
+
+/// The saved Twitch entry `name` (sign-in uses the saved Client ID, like the connection check).
+fn twitch_entry(
+    state: &AppState,
+    name: &str,
+) -> Result<scry_config::integrations::TwitchConfig, CommandError> {
+    state
+        .config()
+        .integrations
+        .twitch
+        .iter()
+        .find(|c| c.name == name)
+        .cloned()
+        .ok_or_else(|| {
+            scry_integrations::ConnectionError::UnknownInstance {
+                kind: "twitch".to_owned(),
+                name: name.to_owned(),
+            }
+            .into()
+        })
+}
+
+/// A Twitch sign-in waiting for the user to confirm the code.
+#[derive(Debug)]
+pub struct TwitchSignIn {
+    pending: scry_integrations::twitch::PendingSignIn,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+/// What the settings window shows of a Twitch entry.
+#[derive(Debug, Serialize)]
+pub struct TwitchState {
+    /// The account signed in with, if any.
+    pub login: Option<String>,
+    /// `streamlink.exe` as found (configured, on PATH or installed).
+    pub streamlink: Option<String>,
+}
+
+/// The code to confirm on Twitch; the device code itself stays in the backend.
+#[derive(Debug, Serialize)]
+pub struct TwitchCode {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+}
+
+#[tauri::command(async)]
+pub fn twitch_state(state: S<'_>, name: String) -> Result<TwitchState, CommandError> {
+    let cfg = twitch_entry(&state, &name)?;
+    let ctx = integration_ctx(&state);
+    Ok(TwitchState {
+        login: scry_integrations::twitch::signed_in_as(&cfg, &ctx),
+        streamlink: scry_integrations::twitch::find_streamlink(cfg.streamlink.as_deref())
+            .map(|p| p.display().to_string()),
+    })
+}
+
+/// Starts signing in to Twitch: asks for a code and opens Twitch's confirmation page (an
+/// https page on twitch.tv, checked) in the browser. [`twitch_sign_in_wait`] waits for it.
+#[tauri::command]
+pub async fn twitch_sign_in(state: S<'_>, name: String) -> Result<TwitchCode, CommandError> {
+    let cfg = twitch_entry(&state, &name)?;
+    let endpoints = scry_integrations::twitch::Endpoints::twitch()?;
+    let pending = scry_integrations::twitch::start_sign_in(&cfg, &endpoints).await?;
+    let code = TwitchCode {
+        user_code: pending.user_code.clone(),
+        verification_uri: pending.verification_uri.clone(),
+        expires_in: pending
+            .expires_at
+            .saturating_duration_since(tokio::time::Instant::now())
+            .as_secs(),
+    };
+    if let Err(e) = state.platform.open(&pending.verification_uri) {
+        tracing::warn!(error = %e, "Twitch confirmation page not opened");
+    }
+    let entry = Arc::new(TwitchSignIn {
+        pending,
+        cancelled: std::sync::atomic::AtomicBool::new(false),
+    });
+    // A sign-in started again replaces the earlier one, which ends.
+    if let Some(old) = state.twitch_sign_ins.lock().insert(name, entry) {
+        old.cancelled.store(true, Ordering::SeqCst);
+    }
+    Ok(code)
+}
+
+/// Waits until the code of [`twitch_sign_in`] is confirmed, declined, expired or cancelled.
+/// Returns the account name.
+#[tauri::command]
+pub async fn twitch_sign_in_wait(state: S<'_>, name: String) -> Result<String, CommandError> {
+    let entry = state
+        .twitch_sign_ins
+        .lock()
+        .get(&name)
+        .cloned()
+        .ok_or_else(|| CommandError::new("twitch.no-sign-in", "no Twitch sign-in was started"))?;
+    let cfg = twitch_entry(&state, &name)?;
+    let ctx = integration_ctx(&state);
+    let endpoints = scry_integrations::twitch::Endpoints::twitch()?;
+    let result =
+        scry_integrations::twitch::finish_sign_in(&cfg, &ctx, &endpoints, &entry.pending, || {
+            entry.cancelled.load(Ordering::SeqCst)
+        })
+        .await;
+    {
+        let mut all = state.twitch_sign_ins.lock();
+        if all.get(&name).is_some_and(|e| Arc::ptr_eq(e, &entry)) {
+            all.remove(&name);
+        }
+    }
+    Ok(result?)
+}
+
+#[tauri::command]
+pub fn twitch_sign_in_cancel(state: S<'_>, name: String) {
+    if let Some(e) = state.twitch_sign_ins.lock().get(&name) {
+        e.cancelled.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Signs out: revokes the token at Twitch and deletes `scry/twitch/<name>`.
+#[tauri::command]
+pub async fn twitch_sign_out(state: S<'_>, name: String) -> Result<bool, CommandError> {
+    let cfg = twitch_entry(&state, &name)?;
+    let ctx = integration_ctx(&state);
+    let endpoints = scry_integrations::twitch::Endpoints::twitch()?;
+    Ok(scry_integrations::twitch::sign_out(&cfg, &ctx, &endpoints).await?)
+}
+
 /// Reads the certificate an https server presents (for "trust this certificate").
 #[tauri::command]
 pub async fn certificate_inspect(url: String) -> Result<scry_net::CertificateInfo, CommandError> {

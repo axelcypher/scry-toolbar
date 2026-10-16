@@ -126,6 +126,17 @@ export interface VaultHealth {
 }
 
 /** What a connection check of an integration found (`integration_check`). */
+export interface TwitchState {
+  login: string | null;
+  streamlink: string | null;
+}
+
+export interface TwitchCode {
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+}
+
 export interface ConnectionReport {
   /** Checks the system reported. */
   checks: number;
@@ -198,6 +209,14 @@ export const settingsApi = {
   /** Asks the saved integration `name` of type `kind` once. */
   checkIntegration: (kind: string, name: string): Promise<ConnectionReport> => invoke('integration_check', { kind, name }),
   inspectCertificate: (url: string): Promise<CertificateInfo> => invoke('certificate_inspect', { url }),
+  /** The saved Twitch entry `name`: who is signed in, and Streamlink as found. */
+  twitchState: (name: string): Promise<TwitchState> => invoke('twitch_state', { name }),
+  /** Asks Twitch for a code and opens its confirmation page in the browser. */
+  twitchSignIn: (name: string): Promise<TwitchCode> => invoke('twitch_sign_in', { name }),
+  /** Waits until the code is confirmed (the account name), declined, expired or cancelled. */
+  twitchSignInWait: (name: string): Promise<string> => invoke('twitch_sign_in_wait', { name }),
+  twitchSignInCancel: (name: string): Promise<void> => invoke('twitch_sign_in_cancel', { name }),
+  twitchSignOut: (name: string): Promise<boolean> => invoke('twitch_sign_out', { name }),
   audit: (limit?: number): Promise<AuditEntry[]> => invoke('audit_entries', { limit: limit ?? null }),
   clearHistory: (): Promise<ActionOutcome> => invoke('history_clear'),
   reload: (): Promise<ActionOutcome> => invoke('config_reload'),

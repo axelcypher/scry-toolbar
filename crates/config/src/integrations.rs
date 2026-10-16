@@ -309,6 +309,7 @@ macro_rules! define_integrations {
 
 pub mod home;
 pub mod infra;
+pub mod media;
 pub mod services;
 
 pub use home::{
@@ -319,6 +320,7 @@ pub use infra::{
     ArgoCdConfig, DockerConfig, GlancesConfig, KomodoConfig, KubernetesConfig, PbsConfig,
     ProxmoxConfig,
 };
+pub use media::TwitchConfig;
 pub use services::{HealthCheck, ServiceConfig};
 
 // The list grows with the phases that implement the integrations (see docs/roadmap.md).
@@ -359,4 +361,6 @@ define_integrations! {
     gitea: GiteaConfig,
     /// GitHub or GitHub Enterprise Server.
     github: GithubConfig,
+    /// Twitch accounts (followed channels that are live).
+    twitch: TwitchConfig,
 }

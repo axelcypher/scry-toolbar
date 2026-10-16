@@ -454,6 +454,18 @@ every 300 s.
 | `token` | required | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`). |
 | `owners` | `[]` | Users or organisations whose repositories are listed; all the token may access when empty. Empty names are ignored (warning). |
 
+### `twitch`
+
+The channels a Twitch account follows that are live now. Keyword `tw`; not polled (no status).
+The sign-in is not part of the file: the settings window signs in and keeps the token in the
+Credential Manager under `scry/twitch/<name>` ([Twitch](integrations.md#twitch-twitch)).
+`poll_interval`, `mode` and `tls` have no effect.
+
+| Key | Default | Description |
+|---|---|---|
+| `client_id` | required | Client ID of an application of your own on dev.twitch.tv (client type "Public"); letters and digits. |
+| `streamlink` | found | Full path of `streamlink.exe` for "Open in Streamlink"; on PATH or in its install folder when unset. |
+
 ## Secrets
 
 Credentials never appear in `scry.toml`. A field that needs one holds a reference:

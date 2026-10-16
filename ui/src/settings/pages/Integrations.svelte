@@ -3,6 +3,7 @@
   import { settingsApi, type CertificateInfo, type ConnectionReport, type JsonSchema } from '../../lib/ipc';
   import type { Diagnostic } from '../../lib/types';
   import SchemaForm from '../SchemaForm.svelte';
+  import TwitchAccount from './TwitchAccount.svelte';
   import { defaultsOf } from '../schema';
   import { equal } from '../diff';
   import { commandErrorText, diagnosticText } from '../messages';
@@ -44,6 +45,7 @@
         ['traefik', 'TraefikConfig', 'Traefik'],
         ['gitea', 'GiteaConfig', 'Gitea / Forgejo'],
         ['github', 'GithubConfig', 'GitHub'],
+        ['twitch', 'TwitchConfig', 'Twitch'],
       ] as const
     ).map(([key, def, label]) => ({
       key,
@@ -65,6 +67,8 @@
   let certs = $state<Record<string, CertificateInfo | string>>({});
   // Connection checks by type and name; a renamed entry shows no result of another one.
   let checks = $state<Record<string, ConnectionReport | string | 'checking'>>({});
+  /** `streamlink.exe` as found, by Twitch entry name (shown under the empty field). */
+  let streamlinks = $state<Record<string, string | null>>({});
   // A save changes what a check asks: results from before it no longer apply, also those of a
   // check that is still running (it asked the old configuration).
   let generation = 0;
@@ -85,8 +89,9 @@
   function add(type: string, def: string): void {
     const list = entries(type);
     const entry: Record<string, unknown> = { ...defaultsOf(schema.$defs![def]!, schema), name: `new-${list.length + 1}`, url: 'https://' };
-    // GitHub needs no address (github.com); one is only for GitHub Enterprise Server.
-    if (type === 'github') delete entry.url;
+    // GitHub needs no address (github.com); one is only for GitHub Enterprise Server. A type
+    // without an address (Twitch) gets none.
+    if (type === 'github' || !('url' in (schema.$defs![def]!.properties ?? {}))) delete entry.url;
     setEntries(type, [...list, entry]);
     open = `${type}:${list.length}`;
   }
@@ -199,12 +204,16 @@
                 schema={schema.$defs![t.def]!}
                 type={t.def}
                 root={schema}
+                detected={t.key === 'twitch' ? { streamlink: streamlinks[name] ?? null } : {}}
                 bind:value={() => entry, (v) => {
                   const list = [...entries(t.key)];
                   list[i] = v;
                   setEntries(t.key, list);
                 }}
               />
+              {#if t.key === 'twitch'}
+                <TwitchAccount {name} {edited} revision={saved} bind:streamlink={streamlinks[name]} />
+              {/if}
               <div class="row">
                 <button class="ghost" onclick={() => check(t.key, name)} disabled={edited || result === 'checking'}>
                   <PlugZap size={14} /> {tx('integration.check')}

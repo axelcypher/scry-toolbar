@@ -94,6 +94,7 @@ export const fields: Record<string, Entry> = {
   'Integrations.uptime_kuma': { label: L('Uptime Kuma', 'Uptime Kuma'), help: L('Monitore öffentlicher Statusseiten.', 'Monitors of public status pages.') },
   'Integrations.traefik': { label: L('Traefik', 'Traefik'), help: L('Router als Dienstkatalog, mit Fehlern von Routern und Diensten.', 'Routers as a catalogue of services, with router and service errors.') },
   'Integrations.gitea': { label: L('Gitea / Forgejo', 'Gitea / Forgejo'), help: L('Repositories und fehlgeschlagene Workflow-Läufe.', 'Repositories and failed workflow runs.') },
+  'Integrations.twitch': { label: L('Twitch', 'Twitch'), help: L('Gefolgte Kanäle, die gerade live sind (Schlüsselwort „tw“).', 'Followed channels that are live (keyword "tw").') },
   'Integrations.github': { label: L('GitHub', 'GitHub'), help: L('Repositories und fehlgeschlagene Workflow-Läufe (Schlüsselwort „ghub“; „gh“ ist die GitHub-Websuche).', 'Repositories and failed workflow runs (keyword "ghub"; "gh" is the GitHub web search).') },
   'Integrations.services': { label: L('Webanwendungen', 'Web applications'), help: L('Lesezeichen mit Erreichbarkeitsprüfung.', 'Bookmarks with a health check.') },
 
@@ -191,6 +192,8 @@ export const fields: Record<string, Entry> = {
   'GithubConfig.url': { label: L('API-Adresse', 'API address'), help: L('Nur für GitHub Enterprise Server, z. B. https://ghe.example.internal/api/v3; leer: github.com.', 'GitHub Enterprise Server only, e.g. https://ghe.example.internal/api/v3; empty: github.com.') },
   'GithubConfig.token': { label: L('Token', 'Token'), help: L('Fine-grained-Token mit Leserecht auf Metadaten und Actions (oder ein klassisches mit „repo“).', 'Fine-grained token with read access to metadata and Actions (or a classic one with "repo").') },
   'GithubConfig.owners': { label: L('Besitzer', 'Owners'), help: L('Benutzer oder Organisationen; leer: alle, auf die das Token zugreifen darf.', 'Users or organisations; empty: all the token may access.') },
+  'TwitchConfig.client_id': { label: L('Client-ID', 'Client ID'), help: L('Von einer eigenen Anwendung auf dev.twitch.tv (Client-Typ „Öffentlich“). Kein Geheimnis; die Anmeldung folgt unten.', 'From an application of your own on dev.twitch.tv (client type "Public"). Not a secret; signing in follows below.') },
+  'TwitchConfig.streamlink': { label: L('Streamlink', 'Streamlink'), help: L('streamlink.exe für „In Streamlink öffnen“; leer: im PATH oder im Installationsordner gesucht.', 'streamlink.exe for "Open in Streamlink"; empty: looked for on PATH or in its install folder.') },
 
   'Tls.ca_file': { label: L('CA-Datei', 'CA file'), help: L('PEM-Datei mit einer zusätzlichen Zertifizierungsstelle (z. B. der eigenen); der Windows-Zertifikatsspeicher gilt immer.', 'PEM file with an additional CA (e.g. your own); the Windows certificate store always applies.') },
   'Tls.fingerprint_sha256': { label: L('Zertifikat-Fingerabdruck', 'Certificate fingerprint'), help: L('Genau diesem Zertifikat vertrauen (auch selbstsigniert).', 'Trust exactly this certificate (also self-signed).') },

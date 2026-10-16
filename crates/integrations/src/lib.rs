@@ -27,8 +27,10 @@
 //! | `traefik` | [`traefik`] | `traefik` |
 //! | `gitea` | [`gitea`] | `git` |
 //! | `github` | [`github`] | `ghub` |
+//! | `twitch` | [`twitch`] | `tw` |
 //!
-//! [`forge`] holds what Gitea and GitHub share.
+//! [`forge`] holds what Gitea and GitHub share. Twitch is a search provider only: it reports
+//! nothing to the status hub.
 
 pub mod argocd;
 pub mod authentik;
@@ -47,6 +49,7 @@ pub mod proxmox;
 pub mod services;
 pub mod synology;
 pub mod traefik;
+pub mod twitch;
 pub mod unifi;
 pub mod uptime_kuma;
 pub mod vault;
@@ -145,6 +148,7 @@ fn system_label(kind: &str) -> &'static str {
         "traefik" => "Traefik",
         "gitea" => "Gitea / Forgejo",
         "github" => "GitHub",
+        "twitch" => "Twitch",
         _ => "Integration",
     }
 }
@@ -270,6 +274,13 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
     }
     instances!(out, ctx, config.gitea, gitea, Gitea, GiteaProvider);
     instances!(out, ctx, config.github, github, Github, GithubProvider);
+    // Twitch: a provider without a status source.
+    for cfg in config.twitch.iter().filter(|c| c.enabled) {
+        match twitch::Twitch::new(cfg.clone(), ctx.clone()) {
+            Ok(system) => out.providers.push(Arc::new(twitch::TwitchProvider(system))),
+            Err(e) => out.failed.push(failure(twitch::KIND.key, &cfg.name, e)),
+        }
+    }
     for f in &out.failed {
         tracing::warn!(id = %f.id(), reason = %f.error, "integration not available");
     }
@@ -385,6 +396,17 @@ pub async fn check_connection(
         "traefik" => poll!(config.traefik, traefik, Traefik),
         "gitea" => poll!(config.gitea, gitea, Gitea),
         "github" => poll!(config.github, github, Github),
+        // Twitch has no status: its check asks who is signed in and reads the list once.
+        "twitch" => {
+            let cfg = config
+                .twitch
+                .iter()
+                .find(|c| c.name == name)
+                .ok_or_else(unknown)?;
+            let system =
+                twitch::Twitch::new(cfg.clone(), ctx.clone()).map_err(ConnectionError::Setup)?;
+            system.check().await.map_err(ConnectionError::Query)?
+        }
         _ => return Err(unknown()),
     };
     Ok(ConnectionReport::from_checks(&checks))
@@ -417,6 +439,7 @@ mod tests {
             "traefik",
             "gitea",
             "github",
+            "twitch",
         ];
         for kind in built {
             assert_ne!(system_label(kind), "Integration", "{kind}");
@@ -521,6 +544,9 @@ token = "credman:scry/gitea"
 [[integrations.github]]
 name = "github"
 token = "credman:scry/github"
+[[integrations.twitch]]
+name = "me"
+client_id = "abc123"
 "#;
         let l = scry_config::load_str(toml);
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
@@ -550,7 +576,8 @@ token = "credman:scry/github"
                 "uptime_kuma.kuma",
                 "traefik.edge",
                 "gitea.git",
-                "github.github"
+                "github.github",
+                "twitch.me"
             ]
         );
         let sources: Vec<String> = built.sources.iter().map(|s| s.id()).collect();
