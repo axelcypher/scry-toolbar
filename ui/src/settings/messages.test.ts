@@ -49,7 +49,7 @@ describe('diagnostics', () => {
     expect(diagnosticText(diagnostic({ code: 'out-of-range', args: { value: '100', min: '480', max: '1600', used: '480' } }))).toBe(
       '100 liegt außerhalb von 480–1600; verwendet wird 480',
     );
-    expect(diagnosticText(diagnostic({ code: 'plaintext-secret' }))).toContain('Credential Manager');
+    expect(diagnosticText(diagnostic({ code: 'plaintext-secret' }))).toContain('Windows-Anmeldeinformationsverwaltung');
   });
 
   it('keep the English text when a translation is missing', () => {

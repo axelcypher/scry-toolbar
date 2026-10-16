@@ -55,10 +55,18 @@ appear in the language of the window; the few messages without a translation sta
 
 ## Credentials in forms
 
-A field that needs a credential holds a reference, never the value: choose the source
-(Credential Manager, Vault or environment variable) and the name. For the Credential Manager,
-**Store value…** saves the secret under that name directly. It appears only for names that start
-with `scry/`: Scry writes no other entries of the Credential Manager.
+A field that needs a credential holds a reference, never the value: choose where the value is
+kept and its name there.
+
+| Source | Name | Where the value comes from |
+|---|---|---|
+| Windows Credential Manager (default) | e.g. `scry/proxmox` | The generic credential of that name in Windows' own credential store. **Store value…** creates it; it appears only for names that start with `scry/`, because Scry writes no other entries. The page "Credentials" lists, replaces and deletes them. |
+| Environment variable | e.g. `SCRY_PROXMOX_TOKEN` (letters, digits, `_`) | A Windows environment variable of the Scry process, read at start; restart Scry after changing it. |
+| HashiCorp Vault | e.g. `kv/scry/proxmox#token` | A field of a KV secret; needs the connection on the page "Vault". The Vault connection's own token and secret ID cannot come from Vault, so the field offers only the other two sources. |
+
+A name that does not fit the source is shown as a problem at the field at once; choosing another
+source does not carry over a name that does not fit it. When saving is refused, the status line
+names the field ("Integrations › Home Assistant › „ha“ › Token") and the reason.
 
 ## Certificates
 

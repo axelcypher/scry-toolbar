@@ -79,7 +79,7 @@ impl Secrets {
                 SecretError::NotFound {
                     reference: reference.to_string(),
                     hint: format!(
-                        " in the Credential Manager (store it with `scryctl secrets set {target}`)"
+                        " in the Windows Credential Manager (store it as {target} on the                          settings page Credentials)"
                     ),
                 }
             })?,
@@ -162,10 +162,7 @@ mod tests {
         assert_eq!(s.resolve(&r("credman:scry/a")).await.unwrap().expose(), "1");
         assert_eq!(s.resolve(&r("env:TOK")).await.unwrap().expose(), "2");
         let e = s.resolve(&r("credman:scry/missing")).await.unwrap_err();
-        assert!(
-            e.to_string().contains("scryctl secrets set scry/missing"),
-            "{e}"
-        );
+        assert!(e.to_string().contains("store it as scry/missing"), "{e}");
         assert_eq!(
             s.resolve(&r("env:NOPE")).await.unwrap_err().code(),
             "not-found"
@@ -268,10 +265,7 @@ mod tests {
         let cfg = vault_config(&server, "token = \"credman:scry/vault\"\n");
         let s = Secrets::with_env(Arc::new(MemoryStore::new()), Some(&cfg), env(&[]));
         let e = s.resolve(&r("vault:kv/x#y")).await.unwrap_err();
-        assert!(
-            e.to_string().contains("scryctl secrets set scry/vault"),
-            "{e}"
-        );
+        assert!(e.to_string().contains("store it as scry/vault"), "{e}");
     }
 
     #[tokio::test]

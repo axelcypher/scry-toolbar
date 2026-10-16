@@ -1,0 +1,52 @@
+// Secret references (`credman:<name>`, `env:<NAME>`, `vault:<mount>/<path>#<field>`): splitting,
+// the sources a field may use, and what is wrong with one. The rules are those of
+// `scry_config::SecretRef`, so a problem shows at the field before saving.
+
+import type { TextKey } from './texts';
+
+export type SecretScheme = 'credman' | 'env' | 'vault';
+
+const SCHEMES: readonly SecretScheme[] = ['credman', 'env', 'vault'];
+
+/** The sources a field of `type` may use: the Vault connection's own sign-in cannot come from Vault. */
+export function secretSchemes(type: string): SecretScheme[] {
+  return type === 'Vault' ? ['credman', 'env'] : [...SCHEMES];
+}
+
+/** Splits a reference; a value without a known source gives `scheme: null`. */
+export function splitSecretRef(value: string): { scheme: SecretScheme | null; rest: string } {
+  const i = value.indexOf(':');
+  if (i < 0) return { scheme: null, rest: '' };
+  const scheme = value.slice(0, i).trim().toLowerCase();
+  return {
+    scheme: (SCHEMES as readonly string[]).includes(scheme) ? (scheme as SecretScheme) : null,
+    rest: value.slice(i + 1).trim(),
+  };
+}
+
+/** What is wrong with `rest` for `scheme` (a text key), or null. */
+export function secretRefProblem(scheme: SecretScheme, rest: string): TextKey | null {
+  const r = rest.trim();
+  switch (scheme) {
+    case 'credman':
+      if (r === '') return 'secret.problem.credman-empty';
+      // eslint-disable-next-line no-control-regex
+      if (r.length > 256 || /[\u0000-\u001f\u007f]/.test(r)) return 'secret.problem.credman-long';
+      return null;
+    case 'env':
+      return /^[A-Za-z_][A-Za-z0-9_]*$/.test(r) ? null : 'secret.problem.env-name';
+    case 'vault': {
+      const hash = r.lastIndexOf('#');
+      if (hash < 0 || r.slice(hash + 1).trim() === '') return 'secret.problem.vault-field';
+      const segments = r
+        .slice(0, hash)
+        .split('/')
+        .filter((s) => s.trim() !== '');
+      // The HTTP API form `kv/data/<path>` names the same secret.
+      const path = segments.length > 2 && segments[1] === 'data' ? segments.slice(2) : segments.slice(1);
+      if (segments.length === 0 || path.length === 0) return 'secret.problem.vault-path';
+      if (path.some((s) => s === '.' || s === '..')) return 'secret.problem.vault-dots';
+      return null;
+    }
+  }
+}

@@ -317,6 +317,28 @@ describe('Vault page', () => {
     expect(screen.queryByRole('button', { name: 'Store value…' })).toBeNull();
   });
 
+  it('takes its own token only from the Credential Manager or a variable', () => {
+    render(Vault, { props: { schema, value: { ...saved }, saved } });
+    const source = screen.getByRole('combobox', { name: 'Token: source' });
+    const options = [...source.querySelectorAll('option')].map((o) => o.textContent);
+    expect(options).toEqual(['Windows Credential Manager', 'Environment variable']);
+  });
+
+  it('keeps a new source, drops a name that does not fit it and says what is wrong', async () => {
+    render(Vault, { props: { schema, value: { ...saved }, saved } });
+    const source = screen.getByRole('combobox', { name: 'Token: source' }) as HTMLSelectElement;
+    await fireEvent.change(source, { target: { value: 'env' } });
+    expect(source.value).toBe('env');
+    const name = screen.getByPlaceholderText('SCRY_NAME_TOKEN') as HTMLInputElement;
+    // "scry/vault" is no variable name: it is not carried over.
+    expect(name.value).toBe('');
+    expect(screen.getByText(/reads the value from this Windows environment variable/)).toBeTruthy();
+    await fireEvent.change(name, { target: { value: 'scry/vault' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('A variable name has only letters, digits and "_"');
+    await fireEvent.change(name, { target: { value: 'SCRY_VAULT_TOKEN' } });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   it('reports a sealed or unreachable Vault', async () => {
     handlers.vault_health = () => ({ initialized: true, sealed: true, standby: false, version: null });
     render(Vault, { props: { schema, value: { ...saved }, saved } });

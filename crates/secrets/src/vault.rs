@@ -344,7 +344,7 @@ impl VaultClient {
                     .read(target)?
                     .ok_or_else(|| SecretError::NotFound {
                         reference: r.to_string(),
-                        hint: format!(" (store it with `scryctl secrets set {target}`)"),
+                        hint: format!(" (store it as {target} on the settings page Credentials)"),
                     })
             }
             SecretRef::Env { name } => {

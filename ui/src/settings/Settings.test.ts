@@ -84,7 +84,8 @@ describe('Settings', () => {
     await fireEvent.input(width, { target: { value: '5000' } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByText('out of range')).toBeTruthy();
-    expect(screen.getByRole('status')).toHaveTextContent('Not saved');
+    // The status names the field in the words of the window, and why.
+    expect(screen.getByRole('status')).toHaveTextContent('Not saved – Appearance › Width: out of range');
   });
 
   it('discards edits', async () => {

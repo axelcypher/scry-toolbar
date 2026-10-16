@@ -26,7 +26,7 @@
     type SaveResult,
     type SettingsSnapshot,
   } from '../lib/ipc';
-  import { setLanguage } from '../lib/i18n';
+  import { language, setLanguage } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
   import type { Diagnostic } from '../lib/types';
   import { diffOps, equal } from './diff';
@@ -42,6 +42,7 @@
   import Secrets from './pages/Secrets.svelte';
   import VaultPage from './pages/Vault.svelte';
   import { tx, type TextKey } from './texts';
+  import { describePath } from './where';
   import './settings.css';
 
   type Section =
@@ -177,6 +178,18 @@
     }
   }
 
+  /** Where a diagnostic points, with the labels of this window. */
+  function where(d: Diagnostic): string {
+    return describePath(d.path, snapshot?.schema ?? null, draft, language());
+  }
+
+  /** The status after a refused save: with one problem, which field and why. */
+  function invalidText(problems: Diagnostic[]): string {
+    const [first] = problems;
+    if (problems.length === 1 && first) return tx('invalid.one', { field: where(first), reason: diagnosticText(first) });
+    return problems.length > 1 ? tx('invalid.many', { count: problems.length }) : tx('invalid');
+  }
+
   /** Saves; returns whether the changes are on disk now. */
   async function save(): Promise<boolean> {
     const ops = diffOps(original, draft);
@@ -195,7 +208,7 @@
           return true;
         case 'invalid':
           invalid = result.diagnostics.filter((d) => d.severity === 'error');
-          status = { text: tx('invalid'), tone: 'error' };
+          status = { text: invalidText(invalid), tone: 'error' };
           return false;
         case 'conflict':
           externalChange = true;
@@ -352,12 +365,12 @@
 
     {#if invalid.length > 0}
       <ul class="invalid">
-        {#each invalid as d, i (i)}<li><code>{d.path}</code> {diagnosticText(d)}</li>{/each}
+        {#each invalid as d, i (i)}<li><strong>{where(d)}</strong>: <span>{diagnosticText(d)}</span></li>{/each}
       </ul>
     {/if}
     {#if warnings.length > 0}
       <ul class="warnings">
-        {#each warnings as d, i (i)}<li><code>{d.path}</code> {diagnosticText(d)}</li>{/each}
+        {#each warnings as d, i (i)}<li><strong>{where(d)}</strong>: <span>{diagnosticText(d)}</span></li>{/each}
       </ul>
     {/if}
     {#if section === 'general' && snapshot?.autostart.error}

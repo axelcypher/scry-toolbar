@@ -9,6 +9,14 @@
 - The settings window opens again: it was built inside an event handler of the main thread,
   which deadlocks on Windows (Scry stopped answering). It is built off the main thread now, one
   window at a time.
+- Credential fields: the chosen source stays, a name that does not fit a new source (such as
+  `scry/proxmox` for an environment variable) is not carried over, and a wrong name is explained
+  at the field. The Vault connection offers no Vault source for its own token. The sources are
+  named "Windows Credential Manager", "Environment variable" and "HashiCorp Vault", each with a
+  line on where the value comes from.
+- A refused save names the field and the reason in the status line; the list below names fields
+  with the labels of the window instead of key paths. Invalid secret references have codes and
+  German texts. Hints no longer point to `scryctl`, which does not exist yet.
 
 ### Phase 6 – AI
 

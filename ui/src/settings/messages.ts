@@ -22,7 +22,14 @@ export const diagnosticTexts: Record<string, string> = {
   'wrong-type': 'Falscher Typ: {found}, erwartet: {expected}',
   'invalid-value': 'Ungültiger Wert: {detail}',
   'plaintext-secret':
-    'Das sieht nach einem Geheimnis aus, das direkt in der Konfiguration steht: bitte im Credential Manager speichern und hier „credman:<Name>“ eintragen',
+    'Das sieht nach einem Geheimnis aus, das direkt in der Konfiguration steht: bitte in der Windows-Anmeldeinformationsverwaltung speichern (Seite „Zugangsdaten“) und hier nur den Namen eintragen',
+  'secret-credman-empty': 'Der Name des Eintrags in der Windows-Anmeldeinformationsverwaltung fehlt',
+  'secret-credman-long': 'Der Name darf höchstens 256 druckbare Zeichen haben',
+  'secret-env-name':
+    'Kein gültiger Name einer Umgebungsvariable: nur Buchstaben, Ziffern und „_“, nicht mit einer Ziffer am Anfang (z. B. „SCRY_PROXMOX_TOKEN“)',
+  'secret-vault-field': 'Beim Vault-Verweis fehlt nach „#“ das Feld, z. B. „kv/scry/proxmox#token“',
+  'secret-vault-path': 'Beim Vault-Verweis fehlt „<Mount>/<Pfad>“, z. B. „kv/scry/proxmox#token“',
+  'secret-vault-dots': '„.“ und „..“ sind im Vault-Pfad nicht erlaubt',
   'not-a-reference': 'Erwartet wird ein Verweis auf ein Geheimnis wie „credman:<Name>“; der Wert wird hier nicht wiederholt',
   'out-of-range': '{value} liegt außerhalb von {min}–{max}; verwendet wird {used}',
   'not-a-number': 'Keine Zahl; verwendet wird {used}',

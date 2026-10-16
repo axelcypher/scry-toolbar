@@ -942,6 +942,9 @@ fn humanize(message: &str) -> Text {
     if m == NOT_A_REFERENCE {
         return Text::coded("not-a-reference", m);
     }
+    if let Some(code) = crate::secret_ref::invalid_code(m) {
+        return Text::coded(code, m);
+    }
     if let Some(rest) = m.strip_prefix("unknown field ") {
         // serde: "unknown field `x`, expected one of `a`, `b`" (or "expected `a`").
         let mut parts = rest.splitn(2, ", expected ");

@@ -45,13 +45,43 @@ impl fmt::Debug for SecretRef {
 pub enum SecretRefError {
     #[error(
         "this looks like a secret written directly into the configuration; store it in the \
-         Credential Manager (`scryctl secrets set <name>`) and write \"credman:<name>\" instead"
+         Windows Credential Manager (settings, page Credentials) and write \"credman:<name>\" \
+         instead"
     )]
     Plaintext,
     #[error("unknown secret source {0:?}: use credman:, vault: or env:")]
     UnknownScheme(String),
     #[error("{0}")]
     Invalid(&'static str),
+}
+
+/// The messages of [`SecretRefError::Invalid`] with a code each, so the user interface can
+/// explain them in its own language.
+const INVALID: &[(&str, &str)] = &[
+    (CREDMAN_EMPTY, "secret-credman-empty"),
+    (CREDMAN_LONG, "secret-credman-long"),
+    (ENV_NAME, "secret-env-name"),
+    (VAULT_NO_FIELD, "secret-vault-field"),
+    (VAULT_FIELD_EMPTY, "secret-vault-field"),
+    (VAULT_NO_MOUNT, "secret-vault-path"),
+    (VAULT_PATH_EMPTY, "secret-vault-path"),
+    (VAULT_DOTS, "secret-vault-dots"),
+];
+const CREDMAN_EMPTY: &str = "credman: needs a target name";
+const CREDMAN_LONG: &str = "credman target must be at most 256 printable characters";
+const ENV_NAME: &str = "env: needs a variable name of letters, digits and underscores";
+const VAULT_NO_FIELD: &str = "vault: needs a field after '#', e.g. vault:kv/app#token";
+const VAULT_FIELD_EMPTY: &str = "vault: the field after '#' is empty";
+const VAULT_NO_MOUNT: &str = "vault: needs <mount>/<path>, e.g. vault:kv/app#token";
+const VAULT_PATH_EMPTY: &str = "vault: the secret path after the mount is empty";
+const VAULT_DOTS: &str = "vault: '.' and '..' are not allowed in the path";
+
+/// The code of an [`SecretRefError::Invalid`] message (`secret-env-name`, …).
+pub(crate) fn invalid_code(message: &str) -> Option<&'static str> {
+    INVALID
+        .iter()
+        .find(|(m, _)| *m == message)
+        .map(|(_, code)| *code)
 }
 
 /// Prefixes that are clearly a mistyped or foreign secret source; only these are quoted back.
@@ -94,12 +124,10 @@ impl FromStr for SecretRef {
         match scheme.trim().to_ascii_lowercase().as_str() {
             "credman" => {
                 if rest.is_empty() {
-                    return Err(SecretRefError::Invalid("credman: needs a target name"));
+                    return Err(SecretRefError::Invalid(CREDMAN_EMPTY));
                 }
                 if rest.len() > 256 || rest.chars().any(char::is_control) {
-                    return Err(SecretRefError::Invalid(
-                        "credman target must be at most 256 printable characters",
-                    ));
+                    return Err(SecretRefError::Invalid(CREDMAN_LONG));
                 }
                 Ok(Self::CredMan {
                     target: rest.to_owned(),
@@ -111,9 +139,7 @@ impl FromStr for SecretRef {
                     && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                     && !rest.starts_with(|c: char| c.is_ascii_digit());
                 if !valid {
-                    return Err(SecretRefError::Invalid(
-                        "env: needs a variable name of letters, digits and underscores",
-                    ));
+                    return Err(SecretRefError::Invalid(ENV_NAME));
                 }
                 Ok(Self::Env {
                     name: rest.to_owned(),
@@ -135,37 +161,31 @@ impl FromStr for SecretRef {
 }
 
 fn parse_vault(rest: &str) -> Result<SecretRef, SecretRefError> {
-    let (path, field) = rest.rsplit_once('#').ok_or(SecretRefError::Invalid(
-        "vault: needs a field after '#', e.g. vault:kv/app#token",
-    ))?;
+    let (path, field) = rest
+        .rsplit_once('#')
+        .ok_or(SecretRefError::Invalid(VAULT_NO_FIELD))?;
     let field = field.trim();
     if field.is_empty() {
-        return Err(SecretRefError::Invalid(
-            "vault: the field after '#' is empty",
-        ));
+        return Err(SecretRefError::Invalid(VAULT_FIELD_EMPTY));
     }
     let mut segments = path
         .trim()
         .trim_matches('/')
         .split('/')
         .filter(|s| !s.is_empty());
-    let mount = segments.next().ok_or(SecretRefError::Invalid(
-        "vault: needs <mount>/<path>, e.g. vault:kv/app#token",
-    ))?;
+    let mount = segments
+        .next()
+        .ok_or(SecretRefError::Invalid(VAULT_NO_MOUNT))?;
     let mut rest: Vec<&str> = segments.collect();
     // Accept the HTTP API form `kv/data/<path>`.
     if rest.len() > 1 && rest[0] == "data" {
         rest.remove(0);
     }
     if rest.is_empty() {
-        return Err(SecretRefError::Invalid(
-            "vault: the secret path after the mount is empty",
-        ));
+        return Err(SecretRefError::Invalid(VAULT_PATH_EMPTY));
     }
     if rest.iter().any(|s| *s == ".." || *s == ".") {
-        return Err(SecretRefError::Invalid(
-            "vault: '.' and '..' are not allowed in the path",
-        ));
+        return Err(SecretRefError::Invalid(VAULT_DOTS));
     }
     Ok(SecretRef::Vault {
         mount: mount.to_owned(),
@@ -366,6 +386,37 @@ mod tests {
     fn display_round_trips() {
         for s in ["credman:scry/x", "vault:kv/a/b#c", "env:X_1"] {
             assert_eq!(s.parse::<SecretRef>().unwrap().to_string(), s);
+        }
+    }
+
+    #[test]
+    fn invalid_references_reach_the_settings_window_with_a_code() {
+        for (value, code) in [
+            ("credman:", "secret-credman-empty"),
+            ("env:scry/proxmox", "secret-env-name"),
+            ("env:", "secret-env-name"),
+            ("vault:kv/app", "secret-vault-field"),
+            ("vault:kv#token", "secret-vault-path"),
+            ("vault:kv/../x#token", "secret-vault-dots"),
+        ] {
+            let text = format!(
+                "[[integrations.homeassistant]]
+name = \"ha\"
+url = \"https://ha.example.internal\"
+token = \"{value}\"
+"
+            );
+            let loaded = crate::load_str(&text);
+            let d = loaded
+                .errors()
+                .next()
+                .unwrap_or_else(|| panic!("{value}: no error"));
+            assert_eq!(d.path, "integrations.homeassistant[0].token", "{value}");
+            assert_eq!(d.code, Some(code), "{value}: {}", d.message);
+        }
+        // Every message of `Invalid` has its code.
+        for (message, _) in INVALID {
+            assert!(invalid_code(message).is_some());
         }
     }
 }

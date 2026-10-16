@@ -7,6 +7,7 @@
   import ObjectList from './ObjectList.svelte';
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
+  import { secretRefProblem, secretSchemes, splitSecretRef, type SecretScheme } from './secretRef';
   import { tx } from './texts';
 
   let {
@@ -63,18 +64,29 @@
     }
   }
 
-  // Secret references: scheme + rest, and storing a value in the Credential Manager.
-  const scheme = $derived(text(value).split(':')[0] || 'credman');
-  const rest = $derived(text(value).includes(':') ? text(value).slice(text(value).indexOf(':') + 1) : '');
+  // Secret references: source + name, and storing a value in the Credential Manager. The chosen
+  // source is kept while the name is still empty (the field then holds no reference).
+  const schemes = $derived(secretSchemes(type));
+  let chosenScheme = $state<SecretScheme | null>(null);
+  const scheme = $derived(splitSecretRef(text(value)).scheme ?? chosenScheme ?? 'credman');
+  const rest = $derived(splitSecretRef(text(value)).rest);
+  const secretProblem = $derived(info.field.kind === 'secret' && rest !== '' ? secretRefProblem(scheme, rest) : null);
   let storing = $state(false);
   let secretValue = $state('');
   let secretMessage = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
   // Scry stores values only under its own prefix (the backend refuses anything else).
   const storable = $derived(scheme === 'credman' && rest.startsWith('scry/') && rest.length > 'scry/'.length);
 
-  function setSecretRef(s: string, r: string): void {
+  function setSecretRef(s: SecretScheme, r: string): void {
     value = r.trim() === '' ? null : `${s}:${r.trim()}`;
     secretMessage = null;
+  }
+
+  /** A new source keeps the name only if it fits there (`scry/proxmox` is no variable name). */
+  function setSecretScheme(s: SecretScheme): void {
+    chosenScheme = s;
+    storing = false;
+    setSecretRef(s, rest !== '' && secretRefProblem(s, rest) === null ? rest : '');
   }
 
   async function storeSecret(): Promise<void> {
@@ -200,16 +212,15 @@
         <input {id} class="short" value={text(value)} placeholder={tx('optional.unset')} onchange={(e) => setText(e.currentTarget.value)} />
         {#if value}<button type="button" class="ghost" onclick={() => (value = null)}>✕</button>{/if}
       {:else if info.field.kind === 'secret'}
-        <select value={scheme} onchange={(e) => setSecretRef(e.currentTarget.value, rest)} aria-label="{label}: {tx('secret.source')}">
-          <option value="credman">{tx('secret.credman')}</option>
-          <option value="vault">Vault</option>
-          <option value="env">{tx('secret.env')}</option>
+        <select value={scheme} onchange={(e) => setSecretScheme(e.currentTarget.value as SecretScheme)} aria-label="{label}: {tx('secret.source')}">
+          {#each schemes as s (s)}<option value={s}>{tx(`secret.${s}`)}</option>{/each}
         </select>
         <input
           {id}
           aria-required={info.required}
+          aria-invalid={secretProblem !== null}
           value={rest}
-          placeholder={scheme === 'vault' ? 'kv/scry/app#field' : scheme === 'env' ? 'NAME' : 'scry/name'}
+          placeholder={scheme === 'vault' ? 'kv/scry/name#token' : scheme === 'env' ? 'SCRY_NAME_TOKEN' : 'scry/name'}
           onchange={(e) => setSecretRef(scheme, e.currentTarget.value)}
         />
         {#if storable}
@@ -259,7 +270,9 @@
       {/if}
     </div>
     {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}
+    {#if secretProblem}<p class="help error" role="alert">{tx(secretProblem)}</p>{/if}
     {#if help}<p class="help">{help}</p>{/if}
+    {#if info.field.kind === 'secret'}<p class="help">{tx(`secret.about.${scheme}`)}</p>{/if}
     {#if storing}
       <div class="store">
         <input type="password" autocomplete="off" bind:value={secretValue} placeholder={tx('secret.value')} aria-label={tx('secret.value')} />
