@@ -39,6 +39,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 12 | 7.9 | nicht bestanden | [phase-2-attempt-12.md](phase-2-attempt-12.md) |
 | 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 13 | 8.6 | bestanden | [phase-2-attempt-13.md](phase-2-attempt-13.md) |
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 14 | 8.4 | nicht bestanden | [phase-2-attempt-14.md](phase-2-attempt-14.md) |
+| 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 15 | 8.8 | bestanden | [phase-2-attempt-15.md](phase-2-attempt-15.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -60,6 +61,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag, Twitch) | 6 | 8.8 | bestanden | [phase-5-attempt-6.md](phase-5-attempt-6.md) |
 | 5 – Network, home and services (Nachtrag, Twitch-Chat) | 7 | 8.7 | bestanden | [phase-5-attempt-7.md](phase-5-attempt-7.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 8 | 8.9 | bestanden | [phase-5-attempt-8.md](phase-5-attempt-8.md) |
+| 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 9 | 8.9 | bestanden | [phase-5-attempt-9.md](phase-5-attempt-9.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -301,6 +303,32 @@ Offen:
     3 Gegenproben, 3 `befund_`-Tests (M1 zweimal, N1);
   - `review-tests/phase-2-attempt-14.test.ts` (nach `ui/src/review/`): 4 Gegenproben,
     1 `befund_`-Test (N2).
+
+**Phase 2, Nachtrag Zuletzt verwendet/Panel (Stand nach Versuch 15, Note 8.8):** bestanden.
+Geprüft wurde `c7d3332` auf Branch `recent-and-panel`, Gegenstand die Behebung `35d014d..c7d3332`.
+
+Behoben:
+
+- P2v14-M1: Suche und Liste „Zuletzt verwendet“ gehen durch dieselbe Funktion `sanitize`
+  (`action_allowed`, Nur-Lesen, `strip_local_references`), die Kennung der Kopie wird nach
+  `refresh` erzwungen. Cache, Ausführen und Verlauf sehen nur die bereinigte Fassung (gemessen).
+- P2v14-N1: Eine Panik in `refresh` lässt nur dieses Ergebnis weg (`catch_unwind`, vertretbar
+  mit `AssertUnwindSafe`); der Provider arbeitet danach weiter. Der Vertrag steht im
+  Doc-Kommentar.
+- P2v14-N2: Schließt sich das Panel von selbst, hat das Suchfeld wieder den Fokus.
+- Die Reviewer-Tests aus Versuch 14 laufen als `crates/core/tests/review_phase2_v14.rs` und
+  `ui/src/review/phase-2-attempt-14.test.ts`.
+
+Offen (Niedrig, kein weiterer Nachtrags-Review nötig):
+
+- Der Doc-Kommentar von `rank_batch` steht jetzt über `sanitize` (P2v15-N1).
+- Eigene Tests des Autors zu Nur-Lesen, Nachrücken von Enter und Panik fehlen (P2v15-N2).
+- P2v14-N3 unverändert: Klick bei offenem Panel nicht beschrieben, Testname `P2v13_N2`, eigene
+  Oberflächentests.
+- Aus P2v13-N4: Die Rückfrage folgt `selected` statt `itemId`. P2v12-N2 bleibt für die bewegte
+  Auswahl offen. Aus Versuch 11, 9 und 7 unverändert.
+- Reviewer-Tests: `review-tests/phase-2-attempt-15.rs` (nach
+  `crates/core/tests/review_phase2_v15.rs`): 5 Gegenproben, kein `befund_`-Test.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
@@ -621,6 +649,31 @@ Offen (Niedrig):
 
 Reviewer-Tests: `review-tests/phase-5-attempt-8.rs` (nach
 `crates/integrations/tests/review_phase5_v8.rs`): 5 Gegenproben, 2 `befund_`-Tests (N1, N2).
+
+**Phase 5, Nachtrag Twitch aus Zuletzt verwendet (Stand nach Versuch 9, Note 8.9):** bestanden.
+Geprüft wurde `c7d3332` auf Branch `recent-and-panel` (Twitch-Teil der Behebung
+`35d014d..c7d3332`).
+
+Behoben:
+
+- P5v8-N1 weitgehend: Keine alte Zuschauerzahl mehr; der Untertitel bleibt vom Tag der Nutzung.
+- P5v8-N2: Ein fehlender Kanal fragt Twitch neu (`get_fresh`); offline bestätigte Kanäle werden
+  30 s gemerkt. Die Merkliste ist begrenzt, hält keinen Guard über `await`, gilt je Kanal, und
+  die geladene Liste geht ihr vor (gemessen).
+- P5v8-N3 teilweise: Die Gegenproben über die Engine und mit Streamlink laufen als
+  `crates/integrations/tests/review_phase5_v8.rs`. `listed` lädt weiter die Profilbilder.
+
+Offen (Niedrig):
+
+- Gleichzeitige Starts desselben Kanals fragen zweimal (gemessen; der Launcher ruft nicht
+  gleichzeitig auf). Die Merkliste übersteht Abmelden und Anmelden (P5v9-N1).
+- `docs/integrations.md:754-756` nennt nicht, dass nur ein fehlender Kanal Twitch fragt. Eigene
+  Tests zur Merkliste fehlen (P5v9-N2).
+- P5v7-N1 bis N5, P5v6-N1, N3, N4 und alles aus Versuch 4 und 3 unverändert. Die
+  Reviewer-Tests aus Versuch 6 und 7 sind weiter nicht übernommen.
+
+Reviewer-Tests: `review-tests/phase-5-attempt-9.rs` (nach
+`crates/integrations/tests/review_phase5_v9.rs`): 4 Gegenproben, 1 Messung (N1).
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
