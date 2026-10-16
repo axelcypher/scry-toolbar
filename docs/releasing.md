@@ -13,9 +13,29 @@ How a release is made, for maintainers. Users find the installer and how to use 
 2. builds `scryctl.exe` and copies it to `app\binaries\scryctl-<target triple>.exe`, where the
    Tauri bundler expects a sidecar,
 3. runs the bundler for the MSI with a configuration overlay: `scryctl` as external binary,
-   `packaging\sign.ps1` as `signCommand`, and the WiX fragment `packaging\wix\path.wxs` that puts
-   the install folder on the system `PATH`,
-4. copies the MSI to `dist\` and writes `dist\SHA256SUMS.txt`.
+   `packaging\sign.ps1` as `signCommand`, the WiX fragment `packaging\wix\path.wxs` that puts
+   the install folder on the system `PATH`, and the MSI version (below),
+4. copies the MSI to `dist\Scry-<version>.<build>-windows-x64.msi` (replacing the one there) and
+   writes `dist\SHA256SUMS.txt`; with `-Out <folder>` (or `SCRY_BUILD_OUT`) also to that folder,
+   with `Scry-<version>.<build>-SHA256SUMS.txt`, where earlier builds stay:
+
+   ```powershell
+   .\scripts\release.ps1 -Out D:\Builds
+   ```
+
+### Version numbers
+
+| Where | Value |
+|---|---|
+| `Cargo.toml`, `app/tauri.conf.json`, `ui/package.json`, `scry --version`, the about page | `0.1.0` (a release may add a suffix such as `-rc.1`) |
+| MSI version (Windows' list of apps), file name | `0.1.0.<build>` |
+
+Windows Installer versions are numeric; the fourth field only tells builds apart. The build
+number is `SCRY_BUILD_NUMBER` when set (the release workflow passes its run number), else the
+next number of `dist\build-number.txt`: local builds count up from 1, and the counter only
+moves when a build succeeded. Windows Installer compares the first three fields only; the
+installer replaces an installed Scry of any version (downgrades included), so every build can
+be installed over the last one.
 
 The overlay exists only in the script, so a normal `cargo build` does not need `scryctl.exe`.
 `CARGO_TARGET_DIR` is honoured. The bundler uses WiX 3.14 (downloaded once into
@@ -58,7 +78,8 @@ compare these services.
    runs `scripts\release.ps1` (signing when the secrets `SCRY_SIGN_PFX_BASE64` and
    `SCRY_SIGN_PASSWORD` exist; only that step sees them, and the certificate file is removed
    right after). The checkout keeps no token. A second job, the only one allowed to write to the
-   repository, publishes the MSI and `SHA256SUMS.txt` as a GitHub release, as a prerelease when
+   repository, publishes the MSI (`Scry-<version>.<run number>-windows-x64.msi`) and
+   `SHA256SUMS.txt` as a GitHub release, as a prerelease when
    the version has a suffix such as `-rc.1`. Started by
    hand (*Actions → Release → Run workflow*), it builds and keeps the files as an artifact
    without publishing anything.

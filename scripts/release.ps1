@@ -1,21 +1,30 @@
 <#
 .SYNOPSIS
-  Builds the Scry installer: dist\Scry_<version>_x64_en-US.msi with scry.exe and scryctl.exe,
-  and dist\SHA256SUMS.txt.
+  Builds the Scry installer: dist\Scry-<version>.<build>-windows-x64.msi with scry.exe and
+  scryctl.exe, and dist\SHA256SUMS.txt.
 
 .DESCRIPTION
   1. builds the user interface (ui\dist, embedded into scry.exe),
   2. builds scryctl.exe and puts it where the bundler expects a sidecar
      (app\binaries\scryctl-<target triple>.exe),
   3. runs the Tauri bundler for the MSI with a configuration overlay: scryctl as external
-     binary, packaging\sign.ps1 as signCommand (signs nothing without SCRY_SIGN_PFX) and the WiX
-     fragment that puts the install folder on PATH,
-  4. copies the MSI to dist\ and writes its SHA-256.
+     binary, packaging\sign.ps1 as signCommand (signs nothing without SCRY_SIGN_PFX), the WiX
+     fragment that puts the install folder on PATH, and the MSI version <version>.<build>,
+  4. copies the MSI to dist\ under a name with that version and writes its SHA-256; with -Out,
+     also to that folder (with Scry-<version>.<build>-SHA256SUMS.txt), where earlier builds stay.
+
+  The build number tells builds of one version apart (Windows Installer versions are numeric:
+  0.1.0.<build>). It is SCRY_BUILD_NUMBER when set (CI: the run number), else the next number of
+  dist\build-number.txt (local builds count up from 1).
 
   The overlay is used only here, so a normal `cargo build` needs no scryctl.exe beforehand.
   Run it from any folder; CARGO_TARGET_DIR is honoured.
 #>
-param([switch]$SkipUi)
+param(
+    [switch]$SkipUi,
+    # A folder that keeps every build (e.g. a share for test builds); SCRY_BUILD_OUT when unset.
+    [string]$Out = $env:SCRY_BUILD_OUT
+)
 # Native programs write warnings to stderr; in Windows PowerShell 5.1 'Stop' would turn them into
 # errors. Steps are checked by their exit code instead, file operations with -ErrorAction Stop.
 $ErrorActionPreference = 'Continue'
@@ -44,6 +53,25 @@ $binaries = Join-Path $root 'app\binaries'
 New-Item -ItemType Directory -Force $binaries -ErrorAction Stop | Out-Null
 Copy-Item -Force -ErrorAction Stop (Join-Path $target 'release\scryctl.exe') (Join-Path $binaries "scryctl-$triple.exe")
 
+# The version of the MSI: the numeric part of the app version and the build number.
+$appVersion = (Get-Content -Raw -ErrorAction Stop (Join-Path $root 'app\tauri.conf.json') | ConvertFrom-Json).version
+if ($appVersion -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "app\tauri.conf.json has no version like 1.2.3: $appVersion" }
+$core = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$dist = Join-Path $root 'dist'
+New-Item -ItemType Directory -Force $dist -ErrorAction Stop | Out-Null
+$counter = Join-Path $dist 'build-number.txt'
+if ($env:SCRY_BUILD_NUMBER) {
+    $build = [int]$env:SCRY_BUILD_NUMBER
+} else {
+    $last = 0
+    if (Test-Path $counter) { [void][int]::TryParse((Get-Content -Raw $counter).Trim(), [ref]$last) }
+    $build = $last + 1
+}
+# The fourth field of a Windows Installer version is at most 65535.
+if ($build -lt 0 -or $build -gt 65535) { throw "the build number must be 0-65535, not $build" }
+$version = "$core.$build"
+Write-Host "== version $appVersion, MSI $version"
+
 $sign = Join-Path $root 'packaging\sign.ps1'
 $overlay = [ordered]@{
     build  = @{ beforeBuildCommand = '' }
@@ -57,6 +85,7 @@ $overlay = [ordered]@{
                 args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sign, '%1')
             }
             wix         = [ordered]@{
+                version       = $version
                 fragmentPaths = @((Join-Path $root 'packaging\wix\path.wxs'))
                 componentRefs = @('ScryOnPath')
             }
@@ -78,10 +107,20 @@ try {
 $msi = Get-ChildItem (Join-Path $target 'release\bundle\msi') -Filter '*.msi' |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $msi) { throw 'the bundler wrote no MSI' }
-$dist = Join-Path $root 'dist'
-New-Item -ItemType Directory -Force $dist -ErrorAction Stop | Out-Null
-Copy-Item -Force -ErrorAction Stop $msi.FullName $dist
-$hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dist $msi.Name)).Hash.ToLowerInvariant()
-[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), "$hash  $($msi.Name)`n")
-Write-Host "== done: $(Join-Path $dist $msi.Name)"
+# The build counts once it is built.
+if (-not $env:SCRY_BUILD_NUMBER) { [IO.File]::WriteAllText($counter, "$build`n") }
+$name = "Scry-$version-windows-x64.msi"
+# dist\ holds the latest build only (CI uploads it as it is).
+Get-ChildItem $dist -Filter '*.msi' | Remove-Item -Force -ErrorAction Stop
+Copy-Item -Force -ErrorAction Stop $msi.FullName (Join-Path $dist $name)
+$hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dist $name)).Hash.ToLowerInvariant()
+$sums = "$hash  $name`n"
+[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), $sums)
+Write-Host "== done: $(Join-Path $dist $name)"
+if ($Out) {
+    New-Item -ItemType Directory -Force $Out -ErrorAction Stop | Out-Null
+    Copy-Item -Force -ErrorAction Stop (Join-Path $dist $name) (Join-Path $Out $name)
+    [IO.File]::WriteAllText((Join-Path $Out "Scry-$version-SHA256SUMS.txt"), $sums)
+    Write-Host "   also: $(Join-Path $Out $name)"
+}
 Write-Host "   sha256 $hash"
