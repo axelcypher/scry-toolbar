@@ -36,6 +36,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 9 | 8.9 | bestanden | [phase-2-attempt-9.md](phase-2-attempt-9.md) |
 | 2 – Launcher shell (Nachtrag, UI-Politur) | 10 | 8.3 | nicht bestanden | [phase-2-attempt-10.md](phase-2-attempt-10.md) |
 | 2 – Launcher shell (Nachtrag, UI-Politur) | 11 | 8.8 | bestanden | [phase-2-attempt-11.md](phase-2-attempt-11.md) |
+| 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 12 | 7.9 | nicht bestanden | [phase-2-attempt-12.md](phase-2-attempt-12.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -198,6 +199,37 @@ Offen (Politur, kein weiterer Nachtrags-Review nötig):
     5 Gegenproben;
   - `review-tests/phase-2-attempt-11.rs` (nach `crates/core/tests/review_phase2_v11.rs`): 1
     `befund_`-Test und 3 Gegenproben.
+
+**Phase 2, Nachtrag Auswahl beim Suchen (Stand nach Versuch 12, Note 7.9):** nicht bestanden.
+Geprüft wurde `51ff6e9` auf Branch `launcher-selection` (auf `7caea4c`). Anlass ist die
+Beschwerde, dass die Auswahl beim Suchen zum Ende der Liste springt.
+
+Behoben ist der Hauptweg:
+
+- Eine neue Eingabe beginnt oben.
+- Bei gleicher Eingabe bleibt oben gewählt, nur eine bewegte Auswahl wird verfolgt.
+- Eine Mausbewegung an derselben Stelle wählt nichts.
+- Der Vergleich über `query.raw` passt zum Backend.
+
+Offen:
+
+- Mittel:
+  - Aktionspanel, `Alt+Zahl` und Rückfrage setzen `moved` nicht. Bei offenem Panel wechselt es
+    still zu einem nachgelieferten besseren Ergebnis, und `Enter` führt dessen Aktion aus
+    (gemessen, Regression gegenüber `main`) (P2v12-M1).
+  - Eine Zeile, die unter einen Zeiger wächst, der nie auf einer Zeile war, wählt sich selbst und
+    wird verfolgt. Das Fenster wächst nach unten. Abgeleitet, im echten Fenster nicht gemessen
+    (M2).
+- Niedrig:
+  - `moved` gilt über die Eingabe hinaus, wenn vor dem ersten Ergebnis eine Taste oder die Maus
+    bewegt wird (N1).
+  - Fehlt das gewählte Ergebnis in einem Zwischenstand, wird über die Stelle ein anderes
+    verfolgt; das war schon vorher so (N2).
+  - `docs/launcher.md` und `CHANGELOG.md` beschreiben das neue Verhalten nicht (N3).
+  - Kleinigkeiten (N4).
+- Aus Versuch 11, 9 und 7 unverändert.
+- Reviewer-Tests: `review-tests/phase-2-attempt-12.test.ts` (nach `ui/src/review/`):
+  6 Gegenproben, 4 `befund_`-Tests (M1 zweimal, M2, N1).
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
