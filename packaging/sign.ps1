@@ -33,7 +33,11 @@ if (-not $signtool) {
 if (-not $signtool) { throw 'sign.ps1: signtool.exe not found (Windows SDK)' }
 
 $timestamp = if ($env:SCRY_SIGN_TIMESTAMP) { $env:SCRY_SIGN_TIMESTAMP } else { 'http://timestamp.digicert.com' }
-& $signtool sign /fd SHA256 /f $env:SCRY_SIGN_PFX /p $env:SCRY_SIGN_PASSWORD /tr $timestamp /td SHA256 /q $Path
+# An empty password is left out: an empty argument would shift the others in Windows PowerShell.
+$arguments = @('sign', '/fd', 'SHA256', '/f', $env:SCRY_SIGN_PFX)
+if ($env:SCRY_SIGN_PASSWORD) { $arguments += @('/p', $env:SCRY_SIGN_PASSWORD) }
+$arguments += @('/tr', $timestamp, '/td', 'SHA256', '/q', $Path)
+& $signtool @arguments
 if ($LASTEXITCODE -ne 0) { throw "sign.ps1: signing failed: $Path" }
 & $signtool verify /pa /q $Path
 if ($LASTEXITCODE -ne 0) { throw "sign.ps1: the signature does not verify: $Path" }

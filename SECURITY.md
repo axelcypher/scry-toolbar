@@ -186,8 +186,10 @@ Its design rules:
 `scry.exe` serves a named pipe for `scryctl` and the Tessera bar ([scryctl › IPC](docs/scryctl.md#ipc)).
 
 - **Only this user reaches it.** The pipe's DACL admits the user and `SYSTEM`; a medium
-  integrity label keeps sandboxed processes (low integrity) out; clients on other computers are
-  rejected; the name contains the session and the user SID.
+  integrity label with "no write up, no read up" keeps sandboxed processes (low integrity) out
+  entirely, so they cannot even hold an instance; clients on other computers are rejected; the
+  name contains the session and the user SID; the server checks every client's user and
+  integrity as well.
 - **No pipe squatting.** Scry creates the first instance of its name only: if another process
   took the name, Scry's server does not start rather than share requests with it. `scryctl`
   connects with the identification level only and talks to the pipe only after checking that
@@ -196,7 +198,9 @@ Its design rules:
   `settings` and `reload`: nothing that runs an action, changes a system or the configuration,
   or returns a secret. A query shown in the launcher only fills the search field; running a
   result still needs Enter. Requests are limited to 64 KiB, answers to 1 MiB, a client has 5 s
-  to send its request, and at most 8 connections are served at once.
+  to send its request; 8 requests are answered at once, up to 32 connections wait at most 5 s
+  for their turn, more are closed at once, and no client can end the server. The log names the
+  kind of a request only, never a query.
 - **Credentials from the command line.** `scryctl secrets set` writes to the Windows Credential
   Manager directly (Scry need not run), only under names starting with `scry/`, reads the value
   without echo or from stdin, and never prints a value; `secrets list` prints names only.

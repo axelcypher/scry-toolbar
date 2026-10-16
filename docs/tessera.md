@@ -13,8 +13,8 @@ command = "scryctl status --bar"
 interval_ms = 30000
 format = "Scry {output}"
 tooltip = "Homelab: {output}"
-on_click = "exec scryctl show"
-on_right_click = "exec scryctl settings"
+on_click = "exec scry"
+on_right_click = "exec scry --settings"
 ```
 
 What the widget shows:
@@ -28,8 +28,13 @@ What the widget shows:
 | Scry is not running | hidden (`scryctl` exits with 3, and Tessera hides a `custom` widget whose command fails) |
 
 The language is Scry's (`appearance.language`). A click shows the launcher, a right click opens
-the settings. The status changes only as often as Scry polls the systems, so an interval of 30 s
-is plenty; `scryctl` answers in a few milliseconds and runs without a console window.
+the settings: a second start of `scry` hands over to the running Scry. (`exec scryctl …` would
+work as well, but Tessera starts console programs with a console window of their own, which
+would flash up on every click; `scry` is a window program.)
+
+The status changes only as often as Scry polls the systems, so an interval of 30 s is plenty;
+`scryctl` answers in a few milliseconds, and Tessera runs `custom` commands without a console
+window.
 
 Notes:
 

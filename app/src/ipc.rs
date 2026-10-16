@@ -33,7 +33,8 @@ impl Handler for AppHandler {
     async fn handle(&self, request: Request) -> Response {
         let state = self.app.state::<Arc<AppState>>().inner().clone();
         let german = crate::appearance::ui_state(&state).language == "de";
-        tracing::debug!(?request, "IPC request");
+        // The kind only: a query given to `show` may be a question to an AI tool.
+        tracing::debug!(request = request.kind(), "IPC request");
         match request {
             Request::Ping => Response::Pong {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -57,6 +58,12 @@ impl Handler for AppHandler {
                     Ok(_) => Response::Ok { message: None },
                     Err(e) => Response::error("failed", e),
                 }
+            }
+            Request::SecretsChanged => {
+                if let Some(vault) = state.secrets().vault() {
+                    vault.clear().await;
+                }
+                Response::Ok { message: None }
             }
             Request::Reload => {
                 let app = self.app.clone();

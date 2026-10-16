@@ -182,3 +182,34 @@ fn the_pipe_name_carries_session_and_user() {
     assert!(name.starts_with(r"\\.\pipe\scry-"), "{name}");
     assert!(name.contains("-S-1-5-"), "{name}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flood_of_silent_clients_does_not_end_the_server() {
+    let (name, cancel) = start(Duration::ZERO);
+    ready(&name).await;
+    // More than the server accepts at once; none of them sends anything.
+    let mut silent = Vec::new();
+    for _ in 0..40 {
+        // Like a client: while every instance is taken, wait a moment and try again.
+        for _ in 0..100 {
+            match ClientOptions::new().open(&name) {
+                Ok(p) => {
+                    silent.push(p);
+                    break;
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    }
+    assert_eq!(silent.len(), 40, "clients connected");
+    // The server still answers, at the latest once the silent ones timed out.
+    let r = request_at(&name, &Request::Ping, Duration::from_secs(15)).await;
+    assert!(matches!(r, Ok(Response::Pong { .. })), "{r:?}");
+    drop(silent);
+    assert!(
+        request_at(&name, &Request::Ping, Duration::from_secs(5))
+            .await
+            .is_ok()
+    );
+    cancel.cancel();
+}

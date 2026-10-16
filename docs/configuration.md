@@ -458,7 +458,7 @@ Credentials never appear in `scry.toml`. A field that needs one holds a referenc
 
 | Reference | Source |
 |---|---|
-| `credman:<name>` | Windows Credential Manager, generic credential `<name>`. Store it in the settings window (page "Credentials") with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. |
+| `credman:<name>` | Windows Credential Manager, generic credential `<name>`. Store it in the settings window (page "Credentials"), with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. |
 | `vault:<mount>/<path>#<field>` | Field of a KV v2 secret in Vault. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. The mount is the first path segment; KV mounts with several segments (`team/kv`) are not supported yet. |
 | `env:<NAME>` | Environment variable of the Scry process. |
 

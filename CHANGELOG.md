@@ -20,6 +20,20 @@
   `.github/workflows/release.yml` checks, builds and publishes a tagged release.
 - The check whether a credential belongs to Scry (`scry/…`) moved to `scry-secrets`, shared by
   the settings window and `scryctl`.
+- After review round 1 (7.9):
+  - No client ends the IPC server any more: the next instance is created again after a failure,
+    8 requests are answered at once, up to 32 connections wait at most 5 s, more are closed;
+    `scryctl` tries again while the server has no room.
+  - The pipe's label forbids reading up as well (`NWNR`): sandboxed processes cannot open it at
+    all; the server checks each client's user and integrity.
+  - Tessera: the clicks start `scry` / `scry --settings`, without a console window.
+  - The log names a request's kind only, never a query; `scryctl status` removes control
+    characters from the systems' texts; `scryctl secrets set` reads the first line of stdin,
+    wipes its buffers, gives the echo back on Ctrl+C, says when a terminal cannot hide the input,
+    and makes a running Scry forget values read from Vault (`secrets-changed`).
+  - Release workflow: the tag must be on `main`, only the installer step sees the signing
+    secrets, the checkout keeps no token, publishing is a job of its own with write access, the
+    actions are on their current releases. `sign.ps1` leaves out an empty password.
 
 ### Fixes
 

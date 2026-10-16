@@ -23,8 +23,9 @@ The overlay exists only in the script, so a normal `cargo build` does not need `
 
 ## Code signing
 
-`packaging\sign.ps1` is called by the bundler once per file in the right order: `scry.exe` and
-`scryctl.exe` before they go into the MSI, the MSI last. It signs with `signtool` (SHA-256, an
+`packaging\sign.ps1` is called by the bundler once per file in the right order: `scryctl.exe`
+and `scry.exe` before they go into the MSI, then the two WiX extension DLLs the bundler uses
+(`WixUIExtension.dll`, `WixUtilExtension.dll`; signing them is harmless), the MSI last. It signs with `signtool` (SHA-256, an
 RFC 3161 timestamp) and verifies the result, when these variables are set:
 
 | Variable | Meaning |
@@ -52,10 +53,12 @@ compare these services.
    git push origin v0.2.0
    ```
 
-3. `.github/workflows/release.yml` checks that the tag matches the three versions, runs every
-   check (`cargo fmt`, `clippy`, `test`, `npm run check`, `npm test`), runs
-   `scripts\release.ps1` (signing when the secrets `SCRY_SIGN_PFX_BASE64` and
-   `SCRY_SIGN_PASSWORD` exist) and publishes a GitHub release with the MSI and
-   `SHA256SUMS.txt`, as a prerelease when the version has a suffix such as `-rc.1`. Started by
+3. `.github/workflows/release.yml` checks that the tag is on `main` and matches the three
+   versions, runs every check (`cargo fmt`, `clippy`, `test`, `npm run check`, `npm test`) and
+   runs `scripts\release.ps1` (signing when the secrets `SCRY_SIGN_PFX_BASE64` and
+   `SCRY_SIGN_PASSWORD` exist; only that step sees them, and the certificate file is removed
+   right after). The checkout keeps no token. A second job, the only one allowed to write to the
+   repository, publishes the MSI and `SHA256SUMS.txt` as a GitHub release, as a prerelease when
+   the version has a suffix such as `-rc.1`. Started by
    hand (*Actions → Release → Run workflow*), it builds and keeps the files as an artifact
    without publishing anything.

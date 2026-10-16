@@ -131,7 +131,8 @@ parameters) of failed requests.
 
 Integrations that implement a status source report health entries (`ok`, `degraded`, `down`,
 `unknown`). The hub polls each source on its own interval, debounces flapping, keeps a short
-history and emits change events to the launcher, the tray and the IPC channel.
+history and emits change events to the launcher and the tray; `scryctl status` asks for the
+current state over the IPC channel.
 
 ## IPC
 

@@ -56,6 +56,23 @@ pub enum Request {
     },
     /// Read the configuration file again.
     Reload,
+    /// A credential changed outside Scry (`scryctl secrets set`): forget values read from Vault
+    /// with the old one.
+    SecretsChanged,
+}
+
+impl Request {
+    /// The kind of request, for logs (a query typed into `show` may be private).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Ping => "ping",
+            Self::Status => "status",
+            Self::Show { .. } => "show",
+            Self::Settings { .. } => "settings",
+            Self::Reload => "reload",
+            Self::SecretsChanged => "secrets-changed",
+        }
+    }
 }
 
 /// The answer to a request.

@@ -7,8 +7,10 @@
    may ask once ("More info" → "Run anyway"). Compare the file with `SHA256SUMS.txt` first:
    `Get-FileHash .\Scry_0.1.0_x64_en-US.msi`.
 2. It installs per machine into `C:\Program Files\Scry` (`scry.exe`, `scryctl.exe`), adds a Start
-   menu entry and puts the folder on the system `PATH`, so `scryctl` works in new consoles and in
-   the Tessera bar.
+   menu entry and a desktop shortcut and puts the folder on the system `PATH`, so `scryctl` works
+   in consoles opened afterwards and in the Tessera bar. Programs that were running during the
+   installation keep their old `PATH`: restart Tessera (or sign out and in) before using the
+   widget.
 3. Start Scry from the Start menu. It stays in the tray; `Alt+Space` opens the launcher. With
    `general.autostart` (on by default) it starts with Windows.
 

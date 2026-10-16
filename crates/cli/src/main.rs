@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use scry_ipc::{ClientError, Request, Response, StatusReport};
 use scry_secrets::{CredentialStore, SecretString};
+use zeroize::Zeroizing;
 
 mod prompt;
 
@@ -147,24 +148,33 @@ async fn ipc_at(_: &str, _: &Request, _: Duration) -> Result<Response, ClientErr
     Err(ClientError::NotRunning)
 }
 
+/// Text from the homelab for a terminal: control characters (and so escape sequences) removed.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 fn status_text(report: &StatusReport, format: StatusFormat) -> String {
     match format {
-        StatusFormat::Bar => format!("{}\n", report.short),
+        StatusFormat::Bar => format!("{}\n", printable(&report.short)),
         StatusFormat::Json => match serde_json::to_string_pretty(report) {
             Ok(json) => format!("{json}\n"),
             Err(e) => format!("{{\"error\":\"{e}\"}}\n"),
         },
         StatusFormat::Text => {
-            let mut out = format!("{}\n", report.text);
+            let mut out = format!("{}\n", printable(&report.text));
             for p in &report.problems {
                 let mark = match p.health {
                     scry_ipc::Health::Down => "✗",
                     scry_ipc::Health::Degraded => "!",
                     _ => "?",
                 };
-                out.push_str(&format!("  {mark} {} › {}", p.source, p.title));
+                out.push_str(&format!(
+                    "  {mark} {} › {}",
+                    printable(&p.source),
+                    printable(&p.title)
+                ));
                 if let Some(d) = &p.detail {
-                    out.push_str(&format!(": {d}"));
+                    out.push_str(&format!(": {}", printable(d)));
                 }
                 out.push('\n');
             }
@@ -222,9 +232,14 @@ async fn run(command: Command, store: &dyn CredentialStore) -> Outcome {
                 return Outcome::fail(1, "no value given; nothing stored");
             }
             match store.write(target, &value, Some("Scry")) {
-                Ok(()) => Outcome::ok(format!(
-                    "stored {target}; refer to it as \"credman:{target}\"\n"
-                )),
+                Ok(()) => {
+                    // A running Scry forgets what it read from Vault with the old value (as
+                    // after storing in the settings window); without Scry nothing is to do.
+                    let _ = ask(Request::SecretsChanged).await;
+                    Outcome::ok(format!(
+                        "stored {target}; refer to it as \"credman:{target}\"\n"
+                    ))
+                }
                 Err(e) => Outcome::fail(1, e.to_string()),
             }
         }
@@ -250,14 +265,15 @@ fn read_value(target: &str) -> Result<SecretString, String> {
     if io::stdin().is_terminal() {
         prompt::hidden(&format!("Value for {target}: ")).map_err(|e| e.to_string())
     } else {
-        let mut text = String::new();
+        // The first line only (a second line or a comment is not stored with it); the buffer is
+        // wiped.
+        let mut text = Zeroizing::new(String::new());
         io::stdin()
             .take(64 * 1024)
             .read_to_string(&mut text)
             .map_err(|e| e.to_string())?;
-        let value = SecretString::new(text.trim_end_matches(['\r', '\n']));
-        text.clear();
-        Ok(value)
+        let first = text.lines().next().unwrap_or_default();
+        Ok(SecretString::new(first.trim_end_matches('\r')))
     }
 }
 
@@ -373,6 +389,19 @@ mod tests {
             text: "Scry – 1 problem".into(),
             short: short.into(),
         }
+    }
+
+    #[test]
+    fn text_from_the_homelab_reaches_the_terminal_without_control_characters() {
+        let mut r = report("1 problem\u{1b}[2J");
+        r.problems[0].detail = Some("down\u{1b}]0;title\u{7}\r\nnext".into());
+        assert_eq!(status_text(&r, StatusFormat::Bar), "1 problem[2J\n");
+        let text = status_text(&r, StatusFormat::Text);
+        assert!(
+            !text.chars().any(|c| c.is_control() && c != '\n'),
+            "{text:?}"
+        );
+        assert!(text.ends_with(": down]0;titlenext\n"), "{text:?}");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 name: Release
 
-# A pushed tag v<version> builds, checks and publishes the installer; started by hand it builds
-# and keeps the files as an artifact only. See docs/releasing.md.
+# A pushed tag v<version> on main builds, checks and publishes the installer; started by hand it
+# builds and keeps the files as an artifact only. See docs/releasing.md.
 
 on:
   push:
@@ -21,14 +21,16 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  release:
+  build:
     name: Build the installer
     runs-on: windows-latest
     timeout-minutes: 90
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history for the check that a tag is on main; no token kept in .git/config.
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -39,16 +41,21 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
 
-      - name: The tag matches the versions
+      - name: The tag is on main and matches the versions
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          $tag = '${{ github.ref_name }}'.Substring(1)
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "tag $env:TAG is not on main" }
+          $version = $env:TAG.Substring(1)
           $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           $tauri = (Get-Content app/tauri.conf.json -Raw | ConvertFrom-Json).version
           $npm = (Get-Content ui/package.json -Raw | ConvertFrom-Json).version
           foreach ($v in @($cargo, $tauri, $npm)) {
-            if ($v -ne $tag) { throw "tag $tag, but Cargo.toml $cargo, tauri.conf.json $tauri, package.json $npm" }
+            if ($v -ne $version) { throw "tag $version, but Cargo.toml $cargo, tauri.conf.json $tauri, package.json $npm" }
           }
 
       - name: User interface (check, test)
@@ -64,39 +71,47 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-fail-fast
 
-      - name: Signing certificate
+      # Only this step sees the certificate and its password; it is removed again at once.
+      - name: Installer
+        shell: pwsh
         env:
           PFX: ${{ secrets.SCRY_SIGN_PFX_BASE64 }}
-        if: env.PFX != ''
-        shell: pwsh
-        run: |
-          $path = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
-          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
-          "SCRY_SIGN_PFX=$path" >> $env:GITHUB_ENV
-
-      - name: Installer
-        env:
           SCRY_SIGN_PASSWORD: ${{ secrets.SCRY_SIGN_PASSWORD }}
-        shell: pwsh
-        run: ./scripts/release.ps1 -SkipUi
+        run: |
+          if ($env:PFX) {
+            $env:SCRY_SIGN_PFX = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
+            [IO.File]::WriteAllBytes($env:SCRY_SIGN_PFX, [Convert]::FromBase64String($env:PFX))
+          }
+          $env:PFX = $null
+          try { ./scripts/release.ps1 -SkipUi }
+          finally { if ($env:SCRY_SIGN_PFX) { Remove-Item -Force -ErrorAction SilentlyContinue $env:SCRY_SIGN_PFX } }
 
-      - name: Remove the certificate
-        if: always()
-        shell: pwsh
-        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'scry-sign.pfx')
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scry-installer
           path: dist/
           if-no-files-found: error
 
-      - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scry-installer
+          path: dist
+      - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          $tag = '${{ github.ref_name }}'
-          $pre = if ($tag -match '-') { '--prerelease' } else { $null }
-          gh release create $tag (Get-ChildItem dist/*.msi).FullName dist/SHA256SUMS.txt --title "Scry $($tag.Substring(1))" --generate-notes $pre
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/*.msi dist/SHA256SUMS.txt \
+            --title "Scry ${TAG#v}" --generate-notes $pre
