@@ -44,6 +44,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 3 – Local sources (Nachtrag) | 6 | 8.9 | bestanden | [phase-3-attempt-6.md](phase-3-attempt-6.md) |
 | 3 – Local sources (Nachtrag) | 7 | 9.0 | bestanden | [phase-3-attempt-7.md](phase-3-attempt-7.md) |
 | 3 – Local sources (Nachtrag, PowerShell/cmd in Warp) | 8 | 7.9 | nicht bestanden | [phase-3-attempt-8.md](phase-3-attempt-8.md) |
+| 3 – Local sources (Nachtrag, PowerShell/cmd in Warp) | 9 | 8.8 | bestanden | [phase-3-attempt-9.md](phase-3-attempt-9.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 | 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
@@ -276,6 +277,40 @@ Offen:
 - Aus Versuch 7 und früher unverändert: P3v7-N1, P3v5-N1, P3v5-N2, Rest von P3v4-N2, P3v3-N4.
 - Reviewer-Tests: `review-tests/phase-3-attempt-8.rs` (nach `app/tests/review_phase3_v8.rs`):
   6 Gegenproben, 6 `befund_`-Tests (M1 zweimal, M2 zweimal, N1, N2).
+
+**Phase 3, Nachtrag PowerShell/cmd in Warp (Stand nach Versuch 9, Note 8.8):** bestanden.
+Geprüft wurde `c5a80a4` auf Branch `warp`, Behebung `d7c18d1..c5a80a4`.
+
+Behoben:
+
+- P3v8-M1: Die ID ist `run/<hash>` aus Shell und Befehl, `execute` prüft sie. Ausführung und
+  Token gelten dem angezeigten Befehl.
+- P3v8-N1, N2, N4, N5, N6.
+
+Weitgehend behoben:
+
+- P3v8-M2: `cmd.exe /d /s /c '<befehl>'` in `powershell.exe` 5.1 gemessen. Treu für `^|`, `|`,
+  `&`, `%VAR%`, Anführungszeichen, `\` am Ende und typografische Zeichen; kein Ausbruch aus der
+  Zeichenkette.
+- P3v8-N3 und P3v8-N7.
+
+Offen (Politur, kein weiterer Nachtrags-Review nötig):
+
+- Niedrig:
+  - Ein cmd-Befehl, der mit `"` beginnt und außerhalb der Anführungszeichen kein Leerzeichen
+    hat (`"…\where.exe"/?`, `"…\a b\t.bat"&ver`), verliert sein erstes und letztes
+    Anführungszeichen. Fix gemessen: das Leerzeichen bei jedem `"` am Anfang anhängen
+    (P3v9-N1).
+  - Testlücken: Warp Preview, Löschen nach der Frist, Verdopplung der typografischen
+    Anführungszeichen (N2).
+  - Kleinigkeiten (N3):
+    - kein Aufräumen beim Start, wenn Scry innerhalb von 30 s endet;
+    - Tab und bidirektionale Steuerzeichen erlaubt;
+    - der Ordner von Warp Preview und das Fehlerbild anderer Shells in Warp fehlen in der Doku;
+    - `pwsh` 7 und ein `\` am Ende sind nicht gemessen.
+- Aus Versuch 7 und früher unverändert: P3v7-N1, P3v5-N1, P3v5-N2, Rest von P3v4-N2, P3v3-N4.
+- Reviewer-Tests: `review-tests/phase-3-attempt-9.rs` (nach `app/tests/review_phase3_v9.rs`):
+  8 Gegenproben, 2 `befund_`-Tests (N1).
 
 **Phase 4 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `495c6b1` auf
 `898d2d6`. Alle Befunde aus Versuch 1 und 2 sind behoben. Aus Versuch 3 sind behoben:
