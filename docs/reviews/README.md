@@ -38,6 +38,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, UI-Politur) | 11 | 8.8 | bestanden | [phase-2-attempt-11.md](phase-2-attempt-11.md) |
 | 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 12 | 7.9 | nicht bestanden | [phase-2-attempt-12.md](phase-2-attempt-12.md) |
 | 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 13 | 8.6 | bestanden | [phase-2-attempt-13.md](phase-2-attempt-13.md) |
+| 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 14 | 8.4 | nicht bestanden | [phase-2-attempt-14.md](phase-2-attempt-14.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -58,6 +59,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag, Twitch) | 5 | 8.2 | nicht bestanden | [phase-5-attempt-5.md](phase-5-attempt-5.md) |
 | 5 – Network, home and services (Nachtrag, Twitch) | 6 | 8.8 | bestanden | [phase-5-attempt-6.md](phase-5-attempt-6.md) |
 | 5 – Network, home and services (Nachtrag, Twitch-Chat) | 7 | 8.7 | bestanden | [phase-5-attempt-7.md](phase-5-attempt-7.md) |
+| 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 8 | 8.9 | bestanden | [phase-5-attempt-8.md](phase-5-attempt-8.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -263,6 +265,42 @@ Offen (vor dem Merge empfohlen):
 - Aus Versuch 11, 9 und 7 unverändert.
 - Reviewer-Tests: `review-tests/phase-2-attempt-13.test.ts` (nach `ui/src/review/`):
   6 Gegenproben, 4 `befund_`-Tests (M1, N1, N2, N3).
+
+**Phase 2, Nachtrag Zuletzt verwendet/Panel (Stand nach Versuch 14, Note 8.4):** nicht
+bestanden. Geprüft wurde `8f9bb6e` auf Branch `recent-and-panel` (auf `69904bb`). Anlass: Aus
+„Zuletzt verwendet“ öffnete Enter bei Twitch den Browser statt Streamlink.
+
+Behoben:
+
+- Die Ursache: `Provider::refresh` frischt die Kopien aus dem Verlauf vor der Anzeige auf,
+  gestartet und gespeichert wird die frische Fassung (Ende zu Ende gemessen).
+- P2v13-M1: Bei offenem Panel oder offener Rückfrage wählt die Maus keine Zeile.
+- P2v13-N1 und N2: Der Zeiger wird beim Verbergen und nach jedem Update vergessen.
+- P2v13-N3: Das Panel schließt, wenn sein Ergebnis herausfällt.
+- Aus P2v13-N4 der Doku-Satz zum Anzeigen. Die Anpassung im übernommenen v12-Test ist
+  vertretbar.
+
+Offen:
+
+- Mittel: `refresh` umgeht die Normalisierung der Suche (P2v14-M1). Die Kennung lässt sich
+  ändern, auch in den Namensraum eines anderen Providers; Cache und Verlauf folgen ihr. Bei
+  entfernten Systemen gelten `action_allowed` und `strip_local_references` nicht. Gefährliche
+  Aktionen werden verworfen. Heute nutzt kein Provider die Lücke aus.
+- Niedrig:
+  - Eine Panik in `refresh` beendet den Suchauftrag ohne Update. Der Vertrag (schnell, ohne
+    E/A, Kennung bleibt) steht nicht im Doc-Kommentar (N1).
+  - Schließt sich das Panel von selbst, hat das Suchfeld keinen Fokus (N2).
+  - Kleinigkeiten: Ein Klick bei offenem Panel ist nicht beschrieben; ein Testname beschreibt
+    den Fehler; eigene Oberflächentests fehlen (N3).
+- Aus P2v13-N4: Die Rückfrage folgt `selected` statt `itemId`. P2v12-N2 bleibt für die bewegte
+  Auswahl offen. Aus Versuch 11, 9 und 7 unverändert.
+- Für 8.5: M1 beheben (Kennung erzwingen, dieselbe Bereinigung wie `rank_batch`), empfohlen N1
+  und N2.
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-14.rs` (nach `crates/core/tests/review_phase2_v14.rs`):
+    3 Gegenproben, 3 `befund_`-Tests (M1 zweimal, N1);
+  - `review-tests/phase-2-attempt-14.test.ts` (nach `ui/src/review/`): 4 Gegenproben,
+    1 `befund_`-Test (N2).
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
@@ -558,6 +596,31 @@ Reviewer-Tests:
   3 Gegenproben, 2 `befund_`-Tests (N1);
 - `review-tests/phase-5-attempt-7.test.ts` (nach `ui/src/review/`): 2 Gegenproben,
   1 `befund_`-Test (N2).
+
+**Phase 5, Nachtrag Twitch aus Zuletzt verwendet (Stand nach Versuch 8, Note 8.9):** bestanden.
+Geprüft wurde `8f9bb6e` auf Branch `recent-and-panel` (Twitch-Teil).
+
+In Ordnung:
+
+- Beide Ursachen sind behoben, Ende zu Ende über Engine, Verlauf und wiremock gemessen. Die
+  alte Kopie bekommt die heutigen Aktionen, mit Streamlink startet Enter Streamlink, nicht den
+  Browser. Ohne vorige Suche lädt Enter die Liste.
+- Gespeichert wird danach die frische Kopie.
+- Ein Offline-Kanal sagt es. Ist die Liste nicht lesbar, öffnet nichts.
+- `listed` hält die Ausnahme eng: nur gefolgte Live-Kanäle mit gültigem Namen.
+- `actions()` beseitigt die Verdopplung.
+
+Offen (Niedrig):
+
+- Ein offline gegangener Kanal zeigt in „Zuletzt verwendet“ die alte Zuschauerzahl (P5v8-N1).
+- Die „frische“ Liste kommt bis 30 s aus dem Cache; Doku und CHANGELOG sagen „fresh“ (N2).
+- Der Test des Autors prüft nur `chat = "browser"`, nicht Streamlink und nicht den Weg über die
+  Engine. `listed` lädt unnötig die Profilbilder mit (N3).
+- P5v7-N1 bis N5, P5v6-N1, N3, N4 und alles aus Versuch 4 und 3 unverändert. Die
+  Reviewer-Tests aus Versuch 6 und 7 sind weiter nicht übernommen.
+
+Reviewer-Tests: `review-tests/phase-5-attempt-8.rs` (nach
+`crates/integrations/tests/review_phase5_v8.rs`): 5 Gegenproben, 2 `befund_`-Tests (N1, N2).
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
