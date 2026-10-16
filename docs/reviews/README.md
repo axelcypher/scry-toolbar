@@ -55,6 +55,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag) | 4 | 9.0 | bestanden | [phase-5-attempt-4.md](phase-5-attempt-4.md) |
 | 5 – Network, home and services (Nachtrag, Twitch) | 5 | 8.2 | nicht bestanden | [phase-5-attempt-5.md](phase-5-attempt-5.md) |
 | 5 – Network, home and services (Nachtrag, Twitch) | 6 | 8.8 | bestanden | [phase-5-attempt-6.md](phase-5-attempt-6.md) |
+| 5 – Network, home and services (Nachtrag, Twitch-Chat) | 7 | 8.7 | bestanden | [phase-5-attempt-7.md](phase-5-attempt-7.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -457,6 +458,41 @@ Offen (Niedrig):
     `crates/integrations/tests/review_phase5_v6.rs`): 7 Gegenproben, 1 `befund_`-Test (N1);
   - `review-tests/phase-5-attempt-6.test.ts` (nach `ui/src/review/`): 1 Gegenprobe,
     1 `befund_`-Test (N2).
+
+**Phase 5, Nachtrag Twitch-Chat (Stand nach Versuch 7, Note 8.7):** bestanden. Geprüft wurde
+`4371b32` auf Branch `twitch-chat` (wählbares Enter, Chat mit Chatterino).
+
+In Ordnung:
+
+- Die Einstellungen sitzen in der Twitch-Karte, als Auswahl, und jede wirkt. Die
+  Launcher-Zeilen sind unverändert.
+- Die erneute Ausnahme ist eng: nur gelistete Kanäle, feste Argumente, nur `https`.
+- Der `unsafe`-Code in `toplevel.rs` hat `SAFETY`-Kommentare, und der Handle wird über `Drop`
+  geschlossen.
+- P5v6-N2 ist behoben.
+
+Offen (Niedrig):
+
+- Ein laufendes Chatterino unter anderer Schreibweise des Pfads (`/`, `.\`) gilt als „läuft
+  nicht“; dann startet ein zweites (P5v7-N1).
+- Gewählt, aber nicht gefunden (Chatterino, Streamlink für Enter): die Karte schweigt (N2).
+- Ablauf (N3):
+  - Der Chat wartet hinter Streamlink 5 s.
+  - Der Hinweis zur Zwischenablage erscheint im sich versteckenden Launcher.
+  - Es kommt das oberste Chatterino-Fenster nach vorn.
+  - Die Reihenfolge Browser/Chatterino ist ungeprüft.
+- Tests (N4): Die Startargumente und Streamlink mit Chat sind ohne Test; die Reviewer-Tests aus
+  Versuch 6 sind nicht übernommen.
+- Doku (N5): das Roadmap-Inventar, der Zweck von `streamlink`, der dauerhafte Tab durch
+  `--activate`.
+- P5v6-N1, N3, N4 und alles aus Versuch 4 und 3 unverändert.
+
+Reviewer-Tests:
+
+- `review-tests/phase-5-attempt-7.rs` (nach `crates/win/tests/review_phase5_v7.rs`):
+  3 Gegenproben, 2 `befund_`-Tests (N1);
+- `review-tests/phase-5-attempt-7.test.ts` (nach `ui/src/review/`): 2 Gegenproben,
+  1 `befund_`-Test (N2).
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
