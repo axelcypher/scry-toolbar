@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Launcher: the selection stays at the top while results arrive
+
+- The selection followed the chosen result on every update, also while typing and while slower
+  sources answered, and with it the list scrolled, often to its end. Now a new input starts at
+  the top and the top stays selected; only a selection you moved (keys, mouse), the open action
+  panel and a pending confirmation keep their result.
+- A row that comes under a resting pointer is no longer selected.
+
 ### Twitch: what Enter does, and a chat with it
 
 - `open_with` ("browser" or "streamlink") sets what Enter does; `chat` ("none", "browser",

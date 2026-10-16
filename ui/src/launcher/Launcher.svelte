@@ -36,8 +36,10 @@
   let moved = false;
   /** The input of the last search: another one starts at the top again. */
   let searched = '';
-  /** Where the mouse was last: a row that slides under a resting pointer is not chosen. */
-  let pointer = { x: -1, y: -1 };
+  /** Where the pointer was last seen in the window; `null` until it moved in it after entering
+   *  the window or the launcher was shown. A row that comes under a pointer that did not move
+   *  (results arrive, the window grows under it) is not chosen. */
+  let pointer: { x: number; y: number } | null = null;
   let panelOpen = $state(false);
   let detailsOpen = $state(false);
   let altHeld = $state(false);
@@ -295,16 +297,28 @@
     const step = Math.max(1, (ui?.visible_results ?? 8) - 1);
     selected = Math.min(Math.max(selected + by * step, 0), Math.max(items.length - 1, 0));
     moved = true;
+    confirm = null;
   }
 
-  /** The mouse chose row `i`, if it really moved (not a row sliding under it). */
+  /** The mouse chose row `i`, if it really moved: a move at the place where the window saw it
+   *  last, or the first one after it entered the window, chooses nothing. The window records
+   *  the position after the row saw the event (`trackPointer`). */
   function pointerSelect(i: number, e: MouseEvent): void {
-    if (e.clientX === pointer.x && e.clientY === pointer.y) return;
-    pointer = { x: e.clientX, y: e.clientY };
+    const last = pointer;
+    if (!last || (e.clientX === last.x && e.clientY === last.y)) return;
     if (selected !== i) {
       selected = i;
       moved = true;
     }
+  }
+
+  function trackPointer(e: MouseEvent): void {
+    pointer = { x: e.clientX, y: e.clientY };
+  }
+
+  /** The pointer left the window: where it comes back in is not known yet. */
+  function leavePointer(e: MouseEvent): void {
+    if (e.relatedTarget === null) pointer = null;
   }
 
   /** Whether Enter was already down before this key event (seen in the capture phase). */
@@ -359,6 +373,7 @@
         const r = items[cmd.index];
         if (r) {
           selected = cmd.index;
+          moved = true;
           void runAction(r, r.item.actions[0]);
         }
         break;
@@ -421,7 +436,11 @@
       onSearchUpdate((u) => {
         const next = applyUpdate(update, u);
         if (next !== update && next) {
-          selected = nextSelection(update, selected, next, moved);
+          // A move made before the results of this input arrived was one on the old list.
+          if (update?.query.raw !== next.query.raw) moved = false;
+          // The open action panel and a pending confirmation belong to their result: it stays
+          // selected wherever it moves.
+          selected = nextSelection(update, selected, next, moved || panelOpen || confirm !== null);
           update = next;
         }
       }),
@@ -450,6 +469,7 @@
           selected = 0;
           moved = false;
         }
+        pointer = null;
         // Hiding cancelled the last search; results and states may be outdated. The selection is
         // kept when the same results come back.
         search(query);
@@ -493,6 +513,8 @@
   onkeydowncapture={trackKeys}
   {onkeydown}
   {onkeyup}
+  onmousemove={trackPointer}
+  onmouseout={leavePointer}
   onblur={() => {
     altHeld = false;
     enterDown = false;

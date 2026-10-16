@@ -33,7 +33,15 @@ Holding a key down repeats only moving the selection (arrows, `PageDown`/`PageUp
 else happens once per press: a held `Alt+1` or action shortcut runs the action once, a held `Tab`
 opens the panel once, a held `Shift+Delete` forgets one result.
 
-The mouse works too: hovering selects, a click runs the default action.
+The mouse works too: moving it over a row selects it, a click runs the default action.
+
+**The selection while results arrive.** Sources answer one after another, and a result that
+ranks higher pushes the others down. A new input starts at the top, and the top stays selected
+while its results come in. Only a selection you chose yourself (arrow keys, page keys, `Alt+1`…,
+moving the mouse) follows its result, and so does the result of an open action panel or a
+pending confirmation. A row that comes under a resting pointer (the list or the window grows
+under it) is not chosen: the pointer has to move, and the first move after it entered the window
+only tells Scry where it is.
 
 ## Keywords
 
