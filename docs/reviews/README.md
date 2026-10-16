@@ -50,6 +50,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
 | 7 – Status IPC, release | 1 | 7.9 | nicht bestanden | [phase-7-attempt-1.md](phase-7-attempt-1.md) |
+| 7 – Status IPC, release | 2 | 8.6 | bestanden | [phase-7-attempt-2.md](phase-7-attempt-2.md) |
 
 ## Offene Punkte
 
@@ -265,38 +266,39 @@ P6v3-N1 (nach `tool-used` keine Sitzung, kein Terminal; Fehlertabelle in `docs/a
 behoben, die Reviewer-Tests laufen als `crates/ai/tests/review_phase6_v3.rs`. Offen: P6v2-N1
 (Web-Icons) und der echte Lauf.
 
-**Phase 7 (Stand nach Versuch 1, Note 7.9):** nicht bestanden. Geprüft wurde `cc65b9f`,
-Gegenstand der Phase-7-Commit `0dbcf61`. Der Umfang der Roadmap ist erreicht:
+**Phase 7 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `0a15ab5`, Gegenstand
+`0dbcf61` und die Behebungen `0a15ab5`. Versuch 1 (7.9) ist in
+[phase-7-attempt-1.md](phase-7-attempt-1.md) beschrieben.
 
-- Pipe je Nutzer und Sitzung mit DACL, Label, ohne Remote-Clients, nur die erste Instanz.
-- `scryctl` mit Status für Statusleisten und Secrets nur unter `scry/`.
-- Tessera-Widget, MSI per Maschine mit `PATH`-Eintrag (im Installer geprüft), Signier-Haken,
-  Release-Workflow; die Tag-SHAs der Aktionen stimmen.
+Behoben, alles gemessen:
+
+- P7-H1: Kein Client beendet den IPC-Server mehr.
+  - Das Anlegen wird wiederholt, `max_instances` ist 40.
+  - 8 Anfragen laufen gleichzeitig, 32 Verbindungen sind offen.
+  - 200 gehaltene Verbindungen halten den Server nicht auf (Reviewer-Test).
+- P7-M1: Label `NWNR` und eine Prüfung jedes Clients.
+- P7-M2: Die Tessera-Klicks nutzen `exec scry` und `exec scry --settings`.
+- Ebenso N2 bis N5. N6 und N7 größtenteils, N1 teilweise (das erhöhte Scry ist dokumentiert).
+- Die Wiederholung im Client hält die Frist und führt keine Anfrage doppelt aus.
 
 Offen:
 
-- Hoch: Neun gleichzeitige Verbindungen beenden den IPC-Server bis zum Neustart von Scry
-  (P7-H1). Die nächste Instanz entsteht vor dem Warten auf einen Platz, `max_instances` ist 9,
-  ein Fehler beim Anlegen beendet `serve_at`. Danach meldet `scryctl` „not running“, das
-  Tessera-Widget verschwindet.
-- Mittel:
-  - Prozesse niedriger Integrität öffnen die Pipe lesend und belegen Instanzen; das Label `NW`
-    sperrt nur das Schreiben, der Server prüft den Client nicht (P7-M1).
-  - Die Klickaktionen des Tessera-Beispiels (`exec scryctl …`) öffnen bei jedem Klick ein
-    Konsolenfenster; `exec scry` und `exec scry --settings` vermeiden das (P7-M2).
+- Mittel: Ein erhöhtes `scryctl` erreicht ein normales Scry nicht mehr (P7v2-M1).
+  `verify_client` kann das Token eines erhöhten Clients nicht öffnen und schließt still.
+  `scryctl` meldet nach 5 s „did not answer in time“. Abgeleitet aus dem Code, nicht gemessen
+  (keine erhöhte Sitzung). Vorschlag: den Client über `ImpersonateNamedPipeClient` prüfen und
+  abgelehnten Clients einen Fehler senden.
 - Niedrig:
-  - Keine Rückfälle wie in Tessera für ein erhöhtes Scry oder einen fremden Namen (P7-N1).
-  - `secrets set`: Echo in mintty, Ctrl+C lässt das Echo aus, Puffer nicht genullt,
-    mehrzeilige Eingabe, ASCII aus PowerShell 5.1 (P7-N2).
-  - Ein mit `scryctl` geschriebenes Vault-Token wirkt erst nach `cache_ttl` (P7-N3).
-  - Die Abfrage aus `show` steht im Debug-Log (P7-N4).
-  - `scryctl status` gibt Steuerzeichen aus Homelab-Daten ins Terminal (P7-N5).
-  - Workflow (P7-N6):
-    - Das Schreib-Token und die Signiergeheimnisse erreichen alle Build-Schritte.
-    - `github.ref_name` steht direkt im Skript.
-    - Keine Prüfung, dass der Tag auf `main` liegt.
-    - Zwei Aktionen auf `node20`.
-  - Kleinigkeiten in Doku und Bedienung (P7-N7).
-- Reviewer-Tests: `review-tests/phase-7-attempt-1.rs` (nach
-  `crates/ipc/tests/review_phase7_v1.rs`). Vier `befund_`-Tests belegen H1 und M1, vier
-  Tests bestehen.
+  - Eine stumme Verbindung belegt bis zu 10 s. 32 davon halten einen Client 9.7 s auf, länger
+    als die 5 s von `scryctl` (P7v2-N1, gemessen).
+  - Workflow: Die Signiergeheimnisse sind beim Release-Build und im Bundler sichtbar.
+    `git fetch` läuft im privaten Repository ohne Anmeldedaten und ist überflüssig (P7v2-N2).
+  - Kleinigkeiten (P7v2-N3):
+    - `SYSTEM` steht in der Doku als zugelassen.
+    - „same conventions as `tessera-ipc`“.
+    - `scryctl settings <unbekannt>`.
+    - Kopien beim Wachsen des stdin-Puffers.
+    - Die Frist im neuen Flut-Test ist zu großzügig.
+- Reviewer-Tests: `review-tests/phase-7-attempt-2.rs` (nach
+  `crates/ipc/tests/review_phase7_v2.rs`). Vier Tests bestehen, ein `befund_`-Test belegt N1.
+  Die Tests aus Versuch 1 laufen als `crates/ipc/tests/review_phase7_v1.rs`.
