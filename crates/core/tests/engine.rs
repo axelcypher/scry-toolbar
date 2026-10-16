@@ -649,6 +649,90 @@ async fn empty_query_shows_recent_results() {
     assert!(u.items.is_empty());
 }
 
+/// A provider whose Enter depends on a setting that changes after a result was used.
+struct Fresh {
+    inner: Mock,
+    /// What Enter does now: `None` keeps the copy, `Some(risk)` an "invoke" of that risk.
+    enter: Mutex<Option<Risk>>,
+}
+
+#[async_trait]
+impl Provider for Fresh {
+    fn info(&self) -> ProviderInfo {
+        self.inner.info.clone()
+    }
+
+    async fn search(&self, query: &Query) -> Result<Vec<Item>, ProviderError> {
+        self.inner.search(query).await
+    }
+
+    async fn execute(
+        &self,
+        item_id: &str,
+        command: &str,
+        args: &serde_json::Value,
+    ) -> Result<ActionOutcome, ProviderError> {
+        self.inner.execute(item_id, command, args).await
+    }
+
+    fn refresh(&self, item_id: &str, mut item: Item) -> Item {
+        if let Some(risk) = *self.enter.lock() {
+            item.actions.insert(
+                0,
+                Action::invoke(
+                    "watch",
+                    format!("Watch {item_id}"),
+                    risk,
+                    serde_json::Value::Null,
+                ),
+            );
+        }
+        item
+    }
+}
+
+#[tokio::test]
+async fn recent_results_are_refreshed_by_their_provider() {
+    let p = Arc::new(Fresh {
+        inner: Mock::new("p", &["alpha"]),
+        enter: Mutex::new(None),
+    });
+    let s = setup(vec![p.clone()], config(), IndexMap::new());
+    let _ = last(s.engine.search("alpha")).await;
+    s.engine
+        .execute("p:alpha", "open", None, "alpha")
+        .await
+        .unwrap();
+    // The setting changed since: the recent list shows the result as the provider offers it now,
+    // and Enter runs that (the copy in the history had "open" first).
+    *p.enter.lock() = Some(Risk::Safe);
+    let (u, _) = last(s.engine.search("")).await;
+    let actions: Vec<_> = u.items[0]
+        .item
+        .actions
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(actions, ["watch", "open"]);
+    assert_eq!(u.items[0].item.actions[0].title, "Watch alpha");
+    s.engine
+        .execute("p:alpha", "watch", None, "")
+        .await
+        .unwrap();
+    assert_eq!(
+        p.inner
+            .executed
+            .lock()
+            .last()
+            .map(|(i, c, _)| (i.as_str(), c.as_str())),
+        Some(("alpha", "watch"))
+    );
+    // A refreshed result whose Enter is no longer safe is not offered as recent at all.
+    *p.enter.lock() = Some(Risk::Change);
+    let (u, _) = last(s.engine.search("")).await;
+    assert!(u.items.is_empty(), "{:?}", ids(&u));
+}
+
 #[tokio::test]
 async fn overrides_disable_rekey_and_weigh() {
     let a = Arc::new(Mock::new("a", &["same"]));

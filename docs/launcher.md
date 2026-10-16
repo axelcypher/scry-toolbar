@@ -40,8 +40,14 @@ ranks higher pushes the others down. A new input starts at the top, and the top 
 while its results come in. Only a selection you chose yourself (arrow keys, page keys, `Alt+1`…,
 moving the mouse) follows its result, and so does the result of an open action panel or a
 pending confirmation. A row that comes under a resting pointer (the list or the window grows
-under it) is not chosen: the pointer has to move, and the first move after it entered the window
-only tells Scry where it is.
+under it) is not chosen: the pointer has to move, and the first move after it entered the window,
+after the launcher was shown and after new results only tells Scry where it is. While the action
+panel or a confirmation is open, the mouse selects no other row; when the panel's result drops
+out of the list, the panel closes.
+
+**Recently used.** The empty launcher lists results you used recently. They are copies kept
+from when you used them; before they are shown, their source may bring them up to date (Twitch
+gives a channel the actions its entry sets now, so Enter does what *Enter opens* says).
 
 ## Keywords
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Recently used results follow today's settings
+
+- A source can bring a result of the recent list up to date before it is shown
+  (`Provider::refresh`); Twitch gives a channel the actions its entry sets now. Started from the
+  recent list, Enter opened the browser although Streamlink was chosen, as the copy was older.
+- Twitch: a channel not in the loaded list is looked up in a fresh one; an offline channel says
+  "is not live right now".
+- Launcher: with the action panel or a confirmation open, the mouse selects no other row; the
+  panel closes when its result drops out of the list; the pointer is forgotten when the launcher
+  hides and after new results.
+
 ### Launcher: the selection stays at the top while results arrive
 
 - The selection followed the chosen result on every update, also while typing and while slower

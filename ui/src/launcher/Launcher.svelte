@@ -41,6 +41,8 @@
    *  (results arrive, the window grows under it) is not chosen. */
   let pointer: { x: number; y: number } | null = null;
   let panelOpen = $state(false);
+  /** The result whose actions the open panel shows. */
+  let panelFor: string | null = null;
   let detailsOpen = $state(false);
   let altHeld = $state(false);
   let toast = $state<{ text: string; tone: 'info' | 'error' } | null>(null);
@@ -306,6 +308,9 @@
   function pointerSelect(i: number, e: MouseEvent): void {
     const last = pointer;
     if (!last || (e.clientX === last.x && e.clientY === last.y)) return;
+    // The open action panel and a confirmation belong to their result: crossing other rows on
+    // the way to the panel changes nothing.
+    if (panelOpen || confirm !== null) return;
     if (selected !== i) {
       selected = i;
       moved = true;
@@ -380,6 +385,7 @@
       }
       case 'toggle-actions':
         if (current && current.item.actions.length > 0) panelOpen = !panelOpen;
+        panelFor = panelOpen ? (current?.item.id ?? null) : null;
         break;
       case 'escape':
         if (query !== '') {
@@ -438,6 +444,10 @@
         if (next !== update && next) {
           // A move made before the results of this input arrived was one on the old list.
           if (update?.query.raw !== next.query.raw) moved = false;
+          // The panel's result is gone: its actions would apply to another one.
+          if (panelOpen && !next.items.some((r) => r.item.id === panelFor)) panelOpen = false;
+          // Rows move: a pointer that rests where one comes now does not choose it.
+          pointer = null;
           // The open action panel and a pending confirmation belong to their result: it stays
           // selected wherever it moves.
           selected = nextSelection(update, selected, next, moved || panelOpen || confirm !== null);
@@ -480,6 +490,7 @@
       }),
       onHidden(() => {
         panelOpen = false;
+        pointer = null;
         confirm = null;
         altHeld = false;
         enterDown = false;

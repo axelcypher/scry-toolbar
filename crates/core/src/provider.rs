@@ -268,4 +268,13 @@ pub trait Provider: Send + Sync {
             self.info().name
         )))
     }
+
+    /// A result of this provider kept for the "recent" list, brought up to date before it is
+    /// shown again. The history keeps a copy of the result as it was used; a provider whose
+    /// actions depend on settings (what Enter does) returns them as it would offer them now.
+    /// `item_id` is the provider's own id. The default keeps the copy as it is.
+    fn refresh(&self, item_id: &str, item: Item) -> Item {
+        let _ = item_id;
+        item
+    }
 }

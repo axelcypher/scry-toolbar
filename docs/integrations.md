@@ -750,7 +750,9 @@ which opens the channel as a tab. `chatterino.exe` is found on PATH, in
 `%LOCALAPPDATA%\Programs\Chatterino` or `%ProgramFiles%\Chatterino`, or set in `chatterino`
 (shown only when Chatterino is the chat). With either choice, Enter runs in the provider; the
 channel page alone stays in the action menu (*Open in browser*), and *Open chat* opens the chat
-of the chosen kind.
+of the chosen kind. A channel in the launcher's *recently used* list gets these actions as the
+entry sets them now; started from there, it is looked up in a fresh list of live channels
+first, and one that is offline says so.
 
 **Setting up.**
 

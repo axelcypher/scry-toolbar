@@ -1208,6 +1208,14 @@ fn recent_items(inner: &Inner, generation: u64, providers: &[Arc<Registered>]) -
         else {
             continue;
         };
+        // As the provider would offer it now; like the copy itself, only with safe actions, and
+        // only if the default one is safe (the recent list never runs anything else on Enter).
+        let native = item.id[provider_id.len() + 1..].to_owned();
+        let mut item = r.provider.refresh(&native, item);
+        if item.actions.first().is_none_or(|a| a.risk != Risk::Safe) {
+            continue;
+        }
+        item.actions.retain(|a| a.risk == Risk::Safe);
         out.push(Ranked {
             provider: r.info.id.clone(),
             provider_name: r.info.name.clone(),

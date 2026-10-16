@@ -853,55 +853,9 @@ impl Twitch {
             .subtitle(subtitle)
             .icon(icon)
             .badge(Badge::new(viewers_text(s.viewers, ctx), Tone::Neutral));
-        // Enter as set in the entry; the page alone stays one action away.
-        item = if self.combined() {
-            item.action(Action::invoke(
-                "watch",
-                ctx.tr("Öffnen", "Open"),
-                Risk::Safe,
-                serde_json::Value::Null,
-            ))
-            .action(Action::new(
-                "browser",
-                ctx.tr("Im Browser öffnen", "Open in browser"),
-                Risk::Safe,
-                ActionKind::Open {
-                    target: url.clone(),
-                },
-            ))
-        } else {
-            item.action(Action::open(url.clone()))
-        };
-        if self.streamlink.is_some() {
-            item = item.action(Action::invoke(
-                "streamlink",
-                ctx.tr("In Streamlink öffnen", "Open in Streamlink"),
-                Risk::Safe,
-                serde_json::Value::Null,
-            ));
+        for a in self.actions(&s.login) {
+            item = item.action(a);
         }
-        item = if self.cfg.chat == TwitchChat::Chatterino {
-            item.action(Action::invoke(
-                "chat",
-                ctx.tr("Chat in Chatterino öffnen", "Open chat in Chatterino"),
-                Risk::Safe,
-                serde_json::Value::Null,
-            ))
-        } else {
-            item.action(Action::new(
-                "chat",
-                ctx.tr("Chat öffnen", "Open chat"),
-                Risk::Safe,
-                ActionKind::Open {
-                    target: chat_url(&s.login),
-                },
-            ))
-        };
-        item = item.action(Action::copy(
-            "copy-url",
-            ctx.tr("Adresse kopieren", "Copy address"),
-            url.clone(),
-        ));
         item = item.keyword(s.login.clone());
         if let Some(g) = &s.game {
             item = item.keyword(g.clone());
@@ -936,22 +890,84 @@ impl Twitch {
         item.preview(Preview::Table(rows))
     }
 
-    /// Only channels of the current list, with a name Twitch issues, are handed on.
-    fn listed(&self, login: &str) -> Result<(), ProviderError> {
-        let listed = valid_login(login)
-            && self
-                .cache
-                .last()
-                .is_some_and(|inv| inv.streams.iter().any(|s| s.login == login));
-        if listed {
+    /// The actions of a channel, as the entry sets them now: Enter first, the page alone one
+    /// action away. Used by the search and for results of the recent list ([`Provider::refresh`]).
+    fn actions(&self, login: &str) -> Vec<Action> {
+        let ctx = &self.ctx;
+        let url = channel_url(login);
+        let mut out = Vec::new();
+        if self.combined() {
+            out.push(Action::invoke(
+                "watch",
+                ctx.tr("Öffnen", "Open"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            ));
+            out.push(Action::new(
+                "browser",
+                ctx.tr("Im Browser öffnen", "Open in browser"),
+                Risk::Safe,
+                ActionKind::Open {
+                    target: url.clone(),
+                },
+            ));
+        } else {
+            out.push(Action::open(url.clone()));
+        }
+        if self.streamlink.is_some() {
+            out.push(Action::invoke(
+                "streamlink",
+                ctx.tr("In Streamlink öffnen", "Open in Streamlink"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            ));
+        }
+        out.push(if self.cfg.chat == TwitchChat::Chatterino {
+            Action::invoke(
+                "chat",
+                ctx.tr("Chat in Chatterino öffnen", "Open chat in Chatterino"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            )
+        } else {
+            Action::new(
+                "chat",
+                ctx.tr("Chat öffnen", "Open chat"),
+                Risk::Safe,
+                ActionKind::Open {
+                    target: chat_url(login),
+                },
+            )
+        });
+        out.push(Action::copy(
+            "copy-url",
+            ctx.tr("Adresse kopieren", "Copy address"),
+            url,
+        ));
+        out
+    }
+
+    /// Only channels that are live, with a name Twitch issues, are handed on. A channel missing
+    /// from the list Scry has (a result of the recent list, or the list is older) is looked for
+    /// in a fresh one.
+    async fn listed(&self, login: &str) -> Result<(), ProviderError> {
+        let ctx = &self.ctx;
+        if !valid_login(login) {
+            return Err(ProviderError::invalid(format!(
+                "{login:?} {}",
+                ctx.tr("ist kein Twitch-Kanal", "is no Twitch channel")
+            )));
+        }
+        let live = |inv: &Inventory| inv.streams.iter().any(|s| s.login == login);
+        if self.cache.last().is_some_and(|inv| live(&inv)) {
+            return Ok(());
+        }
+        if live(&*self.inventory().await?) {
             Ok(())
         } else {
             Err(ProviderError::invalid(format!(
-                "{login:?} {}",
-                self.ctx.tr(
-                    "ist kein Live-Kanal der Liste",
-                    "is not a live channel of the list"
-                )
+                "{login} {}",
+                ctx.tr("ist gerade nicht live", "is not live right now")
             )))
         }
     }
@@ -965,13 +981,13 @@ impl Twitch {
                 "Streamlink was not found; install it or set its path in the settings",
             )));
         };
-        self.listed(login)?;
+        self.listed(login).await?;
         run_streamlink(program, &channel_url(login), ctx).await
     }
 
     /// Enter as set in the entry: the channel (browser or Streamlink), then the chat.
     async fn watch(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
-        self.listed(login)?;
+        self.listed(login).await?;
         let ctx = &self.ctx;
         let desktop = self.desktop()?;
         let opened = match (self.cfg.open_with, &self.streamlink) {
@@ -995,7 +1011,7 @@ impl Twitch {
 
     /// The chat of a listed channel in Chatterino.
     async fn chat(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
-        self.listed(login)?;
+        self.listed(login).await?;
         let desktop = self.desktop()?;
         self.open_chatterino(login, &desktop).await
     }
@@ -1195,6 +1211,15 @@ impl Provider for TwitchProvider {
                     .tr("Twitch kennt die Aktion nicht:", "Twitch has no action")
             ))),
         }
+    }
+
+    /// A channel of the recent list gets the actions the entry sets now (what Enter does may
+    /// have changed since it was used).
+    fn refresh(&self, item_id: &str, mut item: Item) -> Item {
+        if valid_login(item_id) {
+            item.actions = self.0.actions(item_id);
+        }
+        item
     }
 }
 
@@ -1993,6 +2018,49 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[tokio::test]
+    async fn a_recent_channel_gets_todays_actions_and_works_without_a_search() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "access-1", "refresh-1", 3600);
+        mock_streams(&server, "access-1").await;
+        let cfg = scry_config::load_str(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"cid123\"\nchat = \"browser\"\n",
+        )
+        .config
+        .integrations
+        .twitch
+        .remove(0);
+        let t = Twitch::with_programs(cfg, ctx, &endpoints(&server), None, None).unwrap();
+        let desktop = Arc::new(FakeDesktop::default());
+        t.set_desktop(desktop.clone());
+        let p = TwitchProvider(t);
+        // The copy in the history was made when Enter opened the page.
+        let old = Item::new("twitch.me:somestreamer", "SomeStreamer")
+            .action(Action::open(channel_url("somestreamer")));
+        let fresh = p.refresh("somestreamer", old);
+        let ids: Vec<_> = fresh.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["watch", "browser", "chat", "copy-url"]);
+        assert_eq!(fresh.title, "SomeStreamer");
+        // Enter right away, without a search since Scry started: the list is read for it.
+        p.execute("somestreamer", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(
+            desktop.calls.lock().first().map(String::as_str),
+            Some("open https://www.twitch.tv/somestreamer")
+        );
+        // A channel that went offline says so.
+        let e = p
+            .execute("gone_offline", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("is not live right now"), "{}", e.message);
+        // Something that is no channel name keeps its copy and is refused.
+        let odd = Item::new("twitch.me:a b", "x").action(Action::open("https://www.twitch.tv/"));
+        assert_eq!(p.refresh("a b", odd.clone()), odd);
     }
 
     #[tokio::test]

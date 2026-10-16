@@ -4,7 +4,8 @@
 // geprüfter Stand 51ff6e9. Die Tests zu den Befunden (vorher mit dem Präfix `befund_`:
 // P2v12-M1, M2, N1) bestehen nach der Behebung; die übrigen sind Gegenproben.
 //
-// Angepasst: Im Test zu P2v12-M2 verlässt der Zeiger vorher das Fenster (siehe dort).
+// Angepasst: Im Test zu P2v12-M2 verlässt der Zeiger vorher das Fenster (siehe dort). Seit
+// P2v13-N2 zeichnet nach einem Update das erste Mausereignis nur auf (Mausgegenprobe).
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
@@ -150,6 +151,9 @@ describe('Gegenproben', () => {
 
   it('Maus: echte Bewegung wählt, Bewegung an derselben Stelle nach Scrollen nicht', async () => {
     await typed('web', 1, ['a', 'b', 'c']);
+    // Angepasst (P2v13-N2): nach einem Update zeichnet das erste Mausereignis nur auf; eine echte
+    // Bewegung besteht aus vielen.
+    await fireEvent.mouseMove(options()[2]!, { clientX: 9, clientY: 200 });
     await fireEvent.mouseMove(options()[2]!, { clientX: 10, clientY: 200 });
     expect(selectedId()).toBe('c');
     await fireEvent.keyDown(window, { key: 'ArrowUp' });
