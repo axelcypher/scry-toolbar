@@ -727,6 +727,8 @@ address (`https://<host>/api/v3`).
 name = "me"
 client_id = "abcdefghijklmnopqrstuvwxyz0123"   # from dev.twitch.tv, not a secret
 # streamlink = 'C:\Program Files\Streamlink\bin\streamlink.exe'   # found by itself when unset
+# open_with = "streamlink"   # what Enter does: "browser" (default) or "streamlink"
+# chat = "chatterino"        # opened with the channel: "none" (default), "browser", "chatterino"
 ```
 
 The keyword is **`tw`**: it lists the channels you follow that are live now, most viewers first
@@ -736,6 +738,19 @@ channel in the browser. Further actions open its chat in a window of its own, co
 and, when Streamlink is installed, **open it in Streamlink** (the stream plays in Streamlink's
 player, without a browser). The list is kept for 30 seconds. Twitch is no status source: it
 adds nothing to the status line.
+
+**What Enter does** is set in the Twitch card of the settings: *Enter opens* the channel in the
+browser (default) or in Streamlink (the browser while Streamlink is not found), and *Open the
+chat too* opens a chat with it: none (default), Twitch's chat window in the browser, or
+**Chatterino**. Chatterino takes no channel from outside while it runs, and starting it again
+would start a second Chatterino; so when it runs, Scry brings its window to the front (or, when
+it sits in the notification area, leaves it there) and puts the channel name on the clipboard,
+and the launcher says so; when it does not run, Scry starts it with `--activate t:<channel>`,
+which opens the channel as a tab. `chatterino.exe` is found on PATH, in
+`%LOCALAPPDATA%\Programs\Chatterino` or `%ProgramFiles%\Chatterino`, or set in `chatterino`
+(shown only when Chatterino is the chat). With either choice, Enter runs in the provider; the
+channel page alone stays in the action menu (*Open in browser*), and *Open chat* opens the chat
+of the chosen kind.
 
 **Setting up.**
 

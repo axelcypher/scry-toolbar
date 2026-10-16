@@ -5,6 +5,7 @@ mod autostart;
 mod builtin;
 mod commands;
 mod commands_app;
+mod desktop;
 mod errors;
 mod icons;
 mod ipc;

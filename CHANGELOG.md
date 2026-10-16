@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Twitch: what Enter does, and a chat with it
+
+- `open_with` ("browser" or "streamlink") sets what Enter does; `chat` ("none", "browser",
+  "chatterino") opens a chat with the channel. Chatterino is started with `--activate
+  t:<channel>`; when it runs already, its window comes to the front and the channel name goes
+  to the clipboard (it takes no channel from outside). Both are chosen in the Twitch card;
+  `chatterino.exe` is found by itself.
+
 ### PowerShell and cmd in Warp
 
 - New sources `powershell` (keyword `ps`) and `cmd` (keyword `cmd`): the rest of the input runs

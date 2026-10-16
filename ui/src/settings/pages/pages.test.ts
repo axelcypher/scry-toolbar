@@ -143,7 +143,7 @@ describe('Integrations page', () => {
   it('Twitch: signs in with a code confirmed on Twitch, shows the account and the found Streamlink', async () => {
     let login: string | null = null;
     let confirm: () => void = () => {};
-    handlers.twitch_state = () => ({ login, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe` });
+    handlers.twitch_state = () => ({ login, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe`, chatterino: null });
     handlers.twitch_sign_in = () => ({ user_code: 'ABCD-EFGH', verification_uri: 'https://www.twitch.tv/activate', expires_in: 1800 });
     handlers.twitch_sign_in_wait = () =>
       new Promise((done) => {
@@ -179,7 +179,7 @@ describe('Integrations page', () => {
 
   it('Twitch: cancelling a sign-in is no error; a Streamlink given but missing is named', async () => {
     let finish: (e: unknown) => void = () => {};
-    handlers.twitch_state = () => ({ login: null, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe` });
+    handlers.twitch_state = () => ({ login: null, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe`, chatterino: null });
     handlers.twitch_sign_in = () => ({ user_code: 'WXYZ', verification_uri: 'https://www.twitch.tv/activate', expires_in: 1800 });
     handlers.twitch_sign_in_wait = () =>
       new Promise((_, fail) => {
@@ -192,11 +192,28 @@ describe('Integrations page', () => {
     const saved = { twitch: [{ name: 'me', client_id: 'abc123', streamlink: String.raw`D:\gone\streamlink.exe` }] };
     render(Integrations, { props: { schema, value: structuredClone(saved), saved } });
     await fireEvent.click(screen.getByRole('button', { name: /^\s*me/ }));
-    expect(await screen.findByText(/The Streamlink given does not exist; C:.Streamlink.bin.streamlink\.exe is used/)).toBeTruthy();
+    expect(await screen.findByText(/Streamlink: The path given does not exist; C:.Streamlink.bin.streamlink\.exe is used/)).toBeTruthy();
     await fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Twitch' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'Sign in to Twitch' })).toBeTruthy();
     expect(screen.queryByText('Sign-in cancelled')).toBeNull();
+  });
+
+  it('Twitch: Enter and the chat are chosen; Chatterino is found and asked for only when chosen', async () => {
+    handlers.twitch_state = () => ({ login: 'viewer', streamlink: null, chatterino: String.raw`C:\Users\me\AppData\Local\Programs\Chatterino\chatterino.exe` });
+    const saved = { twitch: [{ name: 'me', client_id: 'abc123' }] };
+    render(Integrations, { props: { schema, value: structuredClone(saved), saved } });
+    await fireEvent.click(screen.getByRole('button', { name: /^\s*me/ }));
+    const enter = screen.getByLabelText('Enter opens') as HTMLSelectElement;
+    expect([...enter.options].map((o) => o.textContent?.trim())).toEqual(['Browser', 'Streamlink']);
+    const chat = screen.getByLabelText('Open the chat too') as HTMLSelectElement;
+    expect([...chat.options].map((o) => o.textContent?.trim())).toEqual(['None', "Twitch's chat in the browser", 'Chatterino']);
+    // No chat in Chatterino: no field for its program.
+    expect(document.querySelector('[id="f-TwitchConfig-chatterino"]')).toBeNull();
+    await fireEvent.change(chat, { target: { value: 'chatterino' } });
+    expect(document.querySelector('[id="f-TwitchConfig-chatterino"]')).toBeTruthy();
+    // Found by itself, shown rather than asked for.
+    expect((await screen.findAllByText(/Programs.Chatterino.chatterino\.exe/)).length).toBeGreaterThan(0);
   });
 
   it('Twitch: an unsaved entry asks to save before signing in', async () => {

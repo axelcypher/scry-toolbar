@@ -52,13 +52,13 @@ const texts = {
   'twitch.signed-out': ['Nicht bei Twitch angemeldet.', 'Not signed in to Twitch.'],
   'twitch.sign-in': ['Bei Twitch anmelden', 'Sign in to Twitch'],
   'twitch.sign-out': ['Abmelden', 'Sign out'],
-  'twitch.streamlink.missing': [
-    'Den angegebenen Streamlink gibt es nicht; verwendet wird {found}.',
-    'The Streamlink given does not exist; {found} is used.',
+  'twitch.program.missing': [
+    '{program}: Den angegebenen Pfad gibt es nicht; verwendet wird {found}.',
+    '{program}: The path given does not exist; {found} is used.',
   ],
-  'twitch.streamlink.none': [
-    'Den angegebenen Streamlink gibt es nicht, und kein anderer wurde gefunden.',
-    'The Streamlink given does not exist, and no other was found.',
+  'twitch.program.none': [
+    '{program}: Den angegebenen Pfad gibt es nicht, und kein anderes wurde gefunden.',
+    '{program}: The path given does not exist, and no other was found.',
   ],
   'twitch.code': [
     'Code {code} auf Twitch bestätigen; die Seite ist im Browser geöffnet.',

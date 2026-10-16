@@ -1,10 +1,13 @@
 //! The open application windows (what Alt+Tab shows) for the window switcher.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
@@ -223,9 +226,83 @@ pub fn switch_to(hwnd: isize, pid: u32) -> Result<(), String> {
     }
 }
 
+/// Whether two program paths name the same file (Windows paths ignore case).
+fn same_program(a: &Path, b: &Path) -> bool {
+    a.as_os_str()
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+}
+
+/// Whether a process of the program `exe` runs, with or without a window (an app that sits in
+/// the notification area has none the switcher lists). Compares the full path, so another
+/// program of the same file name does not count.
+pub fn is_running(exe: &Path) -> bool {
+    struct Snapshot(HANDLE);
+    impl Drop for Snapshot {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from CreateToolhelp32Snapshot and is closed once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+    let Some(name) = exe.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return false;
+    };
+    // SAFETY: a snapshot of all processes; the handle is owned by `Snapshot`.
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }).map(Snapshot)
+    else {
+        return false;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>()).unwrap_or(u32::MAX),
+        ..PROCESSENTRY32W::default()
+    };
+    // SAFETY: `entry` is a PROCESSENTRY32W with `dwSize` set, the snapshot handle is valid.
+    let mut more = unsafe { Process32FirstW(snapshot.0, &raw mut entry) }.is_ok();
+    while more {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let file = String::from_utf16_lossy(&entry.szExeFile[..len]);
+        if file.eq_ignore_ascii_case(&name)
+            && process_path(entry.th32ProcessID).is_some_and(|p| same_program(&p, exe))
+        {
+            return true;
+        }
+        // SAFETY: as for `Process32FirstW`.
+        more = unsafe { Process32NextW(snapshot.0, &raw mut entry) }.is_ok();
+    }
+    false
+}
+
+/// Brings the first window of the program `exe` to the front. `Ok(false)`: it shows none.
+pub fn bring_to_front(exe: &Path) -> Result<bool, String> {
+    let Some(w) = list()
+        .into_iter()
+        .find(|w| w.exe.as_deref().is_some_and(|p| same_program(p, exe)))
+    else {
+        return Ok(false);
+    };
+    switch_to(w.hwnd, w.pid).map(|()| true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_running_programs_by_their_path() {
+        let me = std::env::current_exe().unwrap();
+        assert!(is_running(&me));
+        // Same file name elsewhere, or no such program: not running.
+        let elsewhere = std::env::temp_dir().join(me.file_name().unwrap());
+        assert!(!is_running(&elsewhere));
+        assert!(!is_running(Path::new(
+            r"C:\nowhere\scry-no-such-program.exe"
+        )));
+        assert!(!is_running(Path::new("")));
+    }
 
     #[test]
     fn lists_windows_without_crashing() {

@@ -67,8 +67,8 @@
   let certs = $state<Record<string, CertificateInfo | string>>({});
   // Connection checks by type and name; a renamed entry shows no result of another one.
   let checks = $state<Record<string, ConnectionReport | string | 'checking'>>({});
-  /** `streamlink.exe` as found, by Twitch entry name (shown under the empty field). */
-  let streamlinks = $state<Record<string, string | null>>({});
+  /** Streamlink and Chatterino as found, by Twitch entry name (shown under the empty fields). */
+  let programs = $state<Record<string, { streamlink: string | null; chatterino: string | null }>>({});
   // A save changes what a check asks: results from before it no longer apply, also those of a
   // check that is still running (it asked the old configuration).
   let generation = 0;
@@ -204,7 +204,7 @@
                 schema={schema.$defs![t.def]!}
                 type={t.def}
                 root={schema}
-                detected={t.key === 'twitch' ? { streamlink: streamlinks[name] ?? null } : {}}
+                detected={t.key === 'twitch' ? { ...programs[name] } : {}}
                 bind:value={() => entry, (v) => {
                   const list = [...entries(t.key)];
                   list[i] = v;
@@ -216,8 +216,8 @@
                   {name}
                   {edited}
                   revision={saved}
-                  configured={typeof entry.streamlink === 'string' ? entry.streamlink : null}
-                  bind:streamlink={streamlinks[name]}
+                  saved={((saved.twitch ?? []) as Record<string, unknown>[]).find((e) => e.name === name) ?? null}
+                  bind:found={programs[name]}
                 />
               {/if}
               <div class="row">

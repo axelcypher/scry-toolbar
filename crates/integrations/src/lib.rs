@@ -182,6 +182,16 @@ macro_rules! instances {
 /// Sets up every enabled instance of `config`. `hub` lets results show the health their
 /// checks reported.
 pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
+    build_with(config, ctx, hub, None)
+}
+
+/// [`build`] with the desktop that Twitch's combined Enter and Chatterino use.
+pub fn build_with(
+    config: &Integrations,
+    ctx: &Ctx,
+    hub: Option<Arc<Hub>>,
+    desktop: Option<Arc<dyn twitch::Desktop>>,
+) -> Built {
     let mut out = Built::default();
     if !config.services.is_empty() {
         out.providers.push(Arc::new(services::Services::new(
@@ -277,7 +287,12 @@ pub fn build(config: &Integrations, ctx: &Ctx, hub: Option<Arc<Hub>>) -> Built {
     // Twitch: a provider without a status source.
     for cfg in config.twitch.iter().filter(|c| c.enabled) {
         match twitch::Twitch::new(cfg.clone(), ctx.clone()) {
-            Ok(system) => out.providers.push(Arc::new(twitch::TwitchProvider(system))),
+            Ok(system) => {
+                if let Some(d) = &desktop {
+                    system.set_desktop(d.clone());
+                }
+                out.providers.push(Arc::new(twitch::TwitchProvider(system)));
+            }
             Err(e) => out.failed.push(failure(twitch::KIND.key, &cfg.name, e)),
         }
     }

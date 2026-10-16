@@ -156,7 +156,14 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
         secrets: state.secrets(),
         german,
     };
-    let built = scry_integrations::build(&config.integrations, &ctx, Some(state.status.clone()));
+    let desktop: Arc<dyn scry_integrations::twitch::Desktop> =
+        Arc::new(crate::desktop::AppDesktop::new(state.platform.clone()));
+    let built = scry_integrations::build_with(
+        &config.integrations,
+        &ctx,
+        Some(state.status.clone()),
+        Some(desktop),
+    );
     providers.extend(built.providers);
     providers.push(Arc::new(scry_status::StatusProvider::new(
         (*state.status).clone(),

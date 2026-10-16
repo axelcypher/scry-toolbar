@@ -2,9 +2,37 @@
 
 use std::path::Path;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use super::{AccessMode, EntryCheck, Validate};
 use crate::load::Text;
 use crate::types::Tls;
+
+/// What Enter does with a live channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TwitchPlayer {
+    /// The channel's page in the browser.
+    #[default]
+    Browser,
+    /// Streamlink, in its player (the browser when Streamlink is not found).
+    Streamlink,
+}
+
+/// The chat opened together with a channel (and by the action "Open chat").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TwitchChat {
+    /// None with Enter; "Open chat" opens Twitch's chat window in the browser.
+    #[default]
+    None,
+    /// Twitch's chat window in the browser.
+    Browser,
+    /// Chatterino: started with the channel; when it runs already, brought to the front with
+    /// the channel name on the clipboard (it takes no channel from outside while it runs).
+    Chatterino,
+}
 
 integration! {
     /// Twitch: the channels the signed-in account follows that are live now. Scry signs in with
@@ -18,6 +46,64 @@ integration! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("x-path" = "program"))]
         pub streamlink: Option<String>,
+        /// What Enter opens: the browser or Streamlink.
+        #[serde(default, skip_serializing_if = "crate::integrations::media::is_default")]
+        #[schemars(extend("default" = "browser"))]
+        pub open_with: TwitchPlayer,
+        /// The chat opened together with the channel.
+        #[serde(default, skip_serializing_if = "crate::integrations::media::is_default")]
+        #[schemars(extend("default" = "none"))]
+        pub chat: TwitchChat,
+        /// `chatterino.exe`; found on PATH or in its default install folder when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("x-path" = "program"))]
+        pub chatterino: Option<String>,
+    }
+}
+
+pub(crate) fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// Warns about a program path that is not a full path to an `.exe` (it is then looked for).
+fn check_program(check: &mut EntryCheck<'_, '_>, key: &'static str, program: Option<&str>) {
+    let Some(program) = program.map(str::trim).filter(|p| !p.is_empty()) else {
+        return;
+    };
+    let (relative, not_exe, name) = match key {
+        "chatterino" => (
+            "chatterino-path-relative",
+            "chatterino-path-not-exe",
+            "Chatterino",
+        ),
+        _ => (
+            "streamlink-path-relative",
+            "streamlink-path-not-exe",
+            "Streamlink",
+        ),
+    };
+    let path = Path::new(program);
+    let exe = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !path.is_absolute() {
+        check.warn_text(
+            key,
+            Text::coded(
+                relative,
+                format!("{program} is not a full path; {name} is looked for on PATH"),
+            )
+            .arg("path", program),
+        );
+    } else if !exe {
+        check.warn_text(
+            key,
+            Text::coded(
+                not_exe,
+                format!("{program} is not a program (.exe); {name} is looked for on PATH"),
+            )
+            .arg("path", program),
+        );
     }
 }
 
@@ -56,35 +142,8 @@ impl Validate for TwitchConfig {
                 ),
             );
         }
-        if let Some(program) = self.streamlink.as_deref().map(str::trim)
-            && !program.is_empty()
-        {
-            let path = Path::new(program);
-            let exe = path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
-            if !path.is_absolute() {
-                check.warn_text(
-                    "streamlink",
-                    Text::coded(
-                        "streamlink-path-relative",
-                        format!("{program} is not a full path; Streamlink is looked for on PATH"),
-                    )
-                    .arg("path", program),
-                );
-            } else if !exe {
-                check.warn_text(
-                    "streamlink",
-                    Text::coded(
-                        "streamlink-path-not-exe",
-                        format!(
-                            "{program} is not a program (.exe); Streamlink is looked for on PATH"
-                        ),
-                    )
-                    .arg("path", program),
-                );
-            }
-        }
+        check_program(check, "streamlink", self.streamlink.as_deref());
+        check_program(check, "chatterino", self.chatterino.as_deref());
     }
 }
 
@@ -113,6 +172,55 @@ mod tests {
             missing.diagnostics[0].message.contains("`client_id`"),
             "{}",
             missing.diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn enter_and_the_chat_are_chosen() {
+        let l = load_str(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"abc\"\nopen_with = \"streamlink\"\n\
+             chat = \"chatterino\"\nchatterino = \"chatterino.cmd\"\n",
+        );
+        let t = &l.config.integrations.twitch[0];
+        assert_eq!(t.open_with, super::TwitchPlayer::Streamlink);
+        assert_eq!(t.chat, super::TwitchChat::Chatterino);
+        let codes: Vec<_> = l.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, [Some("chatterino-path-relative")]);
+        // The defaults: the browser, no chat, nothing written.
+        let d = load_str("[[integrations.twitch]]\nname = \"me\"\nclient_id = \"abc\"\n");
+        let t = &d.config.integrations.twitch[0];
+        assert_eq!(
+            (t.open_with, t.chat),
+            (super::TwitchPlayer::Browser, super::TwitchChat::None)
+        );
+        let toml = toml::to_string(t).unwrap();
+        assert!(
+            !toml.contains("open_with") && !toml.contains("chat"),
+            "{toml}"
+        );
+        let bad = load_str(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"abc\"\nchat = \"irc\"\n",
+        );
+        assert!(
+            bad.config.integrations.twitch.is_empty(),
+            "{:#?}",
+            bad.diagnostics
+        );
+    }
+
+    /// The defaults written into the schema by hand (`skip_serializing_if` hides them from
+    /// schemars) are the model's.
+    #[test]
+    fn the_schema_names_the_defaults() {
+        let schema = serde_json::to_value(crate::json_schema()).unwrap();
+        let props = &schema["$defs"]["TwitchConfig"]["properties"];
+        assert_eq!(
+            props["open_with"]["default"],
+            serde_json::to_value(super::TwitchPlayer::default()).unwrap()
+        );
+        assert_eq!(
+            props["chat"]["default"],
+            serde_json::to_value(super::TwitchChat::default()).unwrap()
         );
     }
 

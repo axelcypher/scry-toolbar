@@ -13,6 +13,14 @@
 //! Enter opens the channel in the browser; further actions open its chat, copy its address and,
 //! where Streamlink is installed, play it with Streamlink.
 //!
+//! What Enter does is set in the entry: the channel in the browser (default) or in Streamlink,
+//! and a chat opened with it (`chat`): Twitch's chat window in the browser, or Chatterino. As
+//! Chatterino takes no channel from outside while it runs (a second start would be a second
+//! Chatterino), a running one is brought to the front with the channel name on the clipboard;
+//! one that does not run is started with `--activate t:<channel>`. Such a combined Enter, and
+//! the chat in Chatterino, run in the provider through a [`Desktop`] the app hands it (open an
+//! https address, copy, bring a program to the front).
+//!
 //! Streamlink: results of remote systems may not start programs (`action_allowed` in the
 //! engine). "Open in Streamlink" is therefore an `Invoke` action that this provider runs itself:
 //! the program is the one configured or found on this PC, never one named by Twitch, and its
@@ -29,7 +37,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
-use scry_config::integrations::TwitchConfig;
+use scry_config::integrations::{TwitchChat, TwitchConfig, TwitchPlayer};
 use scry_config::{CommonFields, HttpUrl, Integration, Tls};
 use scry_core::{
     Action, ActionKind, ActionOutcome, Badge, Icon, Item, Preview, Provider, ProviderError,
@@ -405,6 +413,50 @@ fn live_for(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
+/// Whether a program runs, as [`Desktop::bring_to_front`] found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Running {
+    /// A window of it is in front now.
+    Front,
+    /// It runs, but no window of it could be brought to the front (it sits in the
+    /// notification area, or Windows refused).
+    Hidden,
+    No,
+}
+
+/// What the provider asks of the desktop for a combined Enter and for Chatterino. Results of
+/// remote systems may only open web addresses through the engine; these actions run in the
+/// provider, which checks what it hands over (an https address of a listed channel, its name).
+pub trait Desktop: Send + Sync + std::fmt::Debug {
+    /// Opens an https address in the browser.
+    fn open(&self, url: &str) -> Result<(), String>;
+    fn copy(&self, text: &str) -> Result<(), String>;
+    /// Brings a window of the program `exe` to the front.
+    fn bring_to_front(&self, exe: &Path) -> Result<Running, String>;
+}
+
+/// The program `chatterino.exe`: the configured one, else the first on PATH, else in its
+/// default install folders.
+pub fn find_chatterino(configured: Option<&str>) -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut folders = Vec::new();
+    if let Some(local) = env("LOCALAPPDATA") {
+        folders.push(local.join(r"Programs\Chatterino\chatterino.exe"));
+    }
+    for base in [env("ProgramFiles"), env("ProgramFiles(x86)")]
+        .into_iter()
+        .flatten()
+    {
+        folders.push(base.join(r"Chatterino\chatterino.exe"));
+    }
+    find_program_in(
+        "chatterino.exe",
+        configured,
+        std::env::var_os("PATH").as_deref(),
+        &folders,
+    )
+}
+
 /// The program `streamlink.exe`: the configured one, else the first on PATH, else in its
 /// default install folders.
 pub fn find_streamlink(configured: Option<&str>) -> Option<PathBuf> {
@@ -428,6 +480,17 @@ pub fn find_streamlink_in(
     path_var: Option<&OsStr>,
     defaults: &[PathBuf],
 ) -> Option<PathBuf> {
+    find_program_in("streamlink.exe", configured, path_var, defaults)
+}
+
+/// The program `file`: `configured` if it is a full path to an existing `.exe`, else the first
+/// on PATH, else the first of `defaults` that exists.
+pub fn find_program_in(
+    file: &str,
+    configured: Option<&str>,
+    path_var: Option<&OsStr>,
+    defaults: &[PathBuf],
+) -> Option<PathBuf> {
     let is_exe = |p: &Path| {
         p.is_absolute()
             && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
@@ -444,7 +507,7 @@ pub fn find_streamlink_in(
         .into_iter()
         .flatten()
         .filter(|d| d.is_absolute())
-        .map(|d| d.join("streamlink.exe"))
+        .map(|d| d.join(file))
         .chain(defaults.iter().cloned())
         .find(|p| is_exe(p))
 }
@@ -464,6 +527,9 @@ pub struct Twitch {
     /// When Twitch last confirmed the token (see [`VALIDATE_EVERY`]).
     validated: Mutex<Option<std::time::Instant>>,
     streamlink: Option<PathBuf>,
+    chatterino: Option<PathBuf>,
+    /// Set by the app ([`Twitch::set_desktop`]); without it only the engine's actions work.
+    desktop: Mutex<Option<Arc<dyn Desktop>>>,
 }
 
 impl std::fmt::Debug for Twitch {
@@ -481,12 +547,24 @@ impl Twitch {
         Self::with_endpoints(cfg, ctx, &Endpoints::twitch()?, streamlink)
     }
 
-    /// With other addresses and a given Streamlink (tests).
+    /// With other addresses and a given Streamlink (tests); Chatterino is looked for.
     pub fn with_endpoints(
         cfg: TwitchConfig,
         ctx: Ctx,
         endpoints: &Endpoints,
         streamlink: Option<PathBuf>,
+    ) -> Result<Arc<Self>, ProviderError> {
+        let chatterino = find_chatterino(cfg.chatterino.as_deref());
+        Self::with_programs(cfg, ctx, endpoints, streamlink, chatterino)
+    }
+
+    /// With other addresses and given programs (tests).
+    pub fn with_programs(
+        cfg: TwitchConfig,
+        ctx: Ctx,
+        endpoints: &Endpoints,
+        streamlink: Option<PathBuf>,
+        chatterino: Option<PathBuf>,
     ) -> Result<Arc<Self>, ProviderError> {
         let api = client(&cfg, &endpoints.api)?;
         let id = client(&cfg, &endpoints.id)?;
@@ -502,7 +580,28 @@ impl Twitch {
             avatars: Mutex::new(HashMap::new()),
             validated: Mutex::new(None),
             streamlink,
+            chatterino,
+            desktop: Mutex::new(None),
         }))
+    }
+
+    /// Hands the provider the desktop for a combined Enter and Chatterino.
+    pub fn set_desktop(&self, desktop: Arc<dyn Desktop>) {
+        *self.desktop.lock() = Some(desktop);
+    }
+
+    fn desktop(&self) -> Result<Arc<dyn Desktop>, ProviderError> {
+        self.desktop
+            .lock()
+            .clone()
+            .ok_or_else(|| ProviderError::unsupported("Twitch: no desktop to open things with"))
+    }
+
+    /// Whether Enter does more than open the page (Streamlink, a chat): then the provider runs
+    /// it ("watch").
+    fn combined(&self) -> bool {
+        (self.cfg.open_with == TwitchPlayer::Streamlink && self.streamlink.is_some())
+            || self.cfg.chat != TwitchChat::None
     }
 
     fn common(&self) -> CommonFields<'_> {
@@ -753,8 +852,26 @@ impl Twitch {
         let mut item = Item::new(s.login.clone(), s.name.clone())
             .subtitle(subtitle)
             .icon(icon)
-            .badge(Badge::new(viewers_text(s.viewers, ctx), Tone::Neutral))
-            .action(Action::open(url.clone()));
+            .badge(Badge::new(viewers_text(s.viewers, ctx), Tone::Neutral));
+        // Enter as set in the entry; the page alone stays one action away.
+        item = if self.combined() {
+            item.action(Action::invoke(
+                "watch",
+                ctx.tr("Öffnen", "Open"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            ))
+            .action(Action::new(
+                "browser",
+                ctx.tr("Im Browser öffnen", "Open in browser"),
+                Risk::Safe,
+                ActionKind::Open {
+                    target: url.clone(),
+                },
+            ))
+        } else {
+            item.action(Action::open(url.clone()))
+        };
         if self.streamlink.is_some() {
             item = item.action(Action::invoke(
                 "streamlink",
@@ -763,8 +880,15 @@ impl Twitch {
                 serde_json::Value::Null,
             ));
         }
-        item = item
-            .action(Action::new(
+        item = if self.cfg.chat == TwitchChat::Chatterino {
+            item.action(Action::invoke(
+                "chat",
+                ctx.tr("Chat in Chatterino öffnen", "Open chat in Chatterino"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            ))
+        } else {
+            item.action(Action::new(
                 "chat",
                 ctx.tr("Chat öffnen", "Open chat"),
                 Risk::Safe,
@@ -772,11 +896,12 @@ impl Twitch {
                     target: chat_url(&s.login),
                 },
             ))
-            .action(Action::copy(
-                "copy-url",
-                ctx.tr("Adresse kopieren", "Copy address"),
-                url.clone(),
-            ));
+        };
+        item = item.action(Action::copy(
+            "copy-url",
+            ctx.tr("Adresse kopieren", "Copy address"),
+            url.clone(),
+        ));
         item = item.keyword(s.login.clone());
         if let Some(g) = &s.game {
             item = item.keyword(g.clone());
@@ -811,6 +936,26 @@ impl Twitch {
         item.preview(Preview::Table(rows))
     }
 
+    /// Only channels of the current list, with a name Twitch issues, are handed on.
+    fn listed(&self, login: &str) -> Result<(), ProviderError> {
+        let listed = valid_login(login)
+            && self
+                .cache
+                .last()
+                .is_some_and(|inv| inv.streams.iter().any(|s| s.login == login));
+        if listed {
+            Ok(())
+        } else {
+            Err(ProviderError::invalid(format!(
+                "{login:?} {}",
+                self.ctx.tr(
+                    "ist kein Live-Kanal der Liste",
+                    "is not a live channel of the list"
+                )
+            )))
+        }
+    }
+
     /// Plays a channel of the current list with Streamlink.
     async fn streamlink(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
         let ctx = &self.ctx;
@@ -820,21 +965,98 @@ impl Twitch {
                 "Streamlink was not found; install it or set its path in the settings",
             )));
         };
-        let listed = valid_login(login)
-            && self
-                .cache
-                .last()
-                .is_some_and(|inv| inv.streams.iter().any(|s| s.login == login));
-        if !listed {
-            return Err(ProviderError::invalid(format!(
-                "{login:?} {}",
-                ctx.tr(
-                    "ist kein Live-Kanal der Liste",
-                    "is not a live channel of the list"
-                )
-            )));
-        }
+        self.listed(login)?;
         run_streamlink(program, &channel_url(login), ctx).await
+    }
+
+    /// Enter as set in the entry: the channel (browser or Streamlink), then the chat.
+    async fn watch(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
+        self.listed(login)?;
+        let ctx = &self.ctx;
+        let desktop = self.desktop()?;
+        let opened = match (self.cfg.open_with, &self.streamlink) {
+            (TwitchPlayer::Streamlink, Some(program)) => {
+                run_streamlink(program, &channel_url(login), ctx).await
+            }
+            _ => desktop
+                .open(&channel_url(login))
+                .map(|()| ActionOutcome::closed())
+                .map_err(ProviderError::failed),
+        }?;
+        match self.cfg.chat {
+            TwitchChat::None => Ok(opened),
+            TwitchChat::Browser => desktop
+                .open(&chat_url(login))
+                .map(|()| opened)
+                .map_err(|e| ProviderError::failed(format!("{}: {e}", ctx.tr("Chat", "Chat")))),
+            TwitchChat::Chatterino => self.open_chatterino(login, &desktop).await,
+        }
+    }
+
+    /// The chat of a listed channel in Chatterino.
+    async fn chat(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
+        self.listed(login)?;
+        let desktop = self.desktop()?;
+        self.open_chatterino(login, &desktop).await
+    }
+
+    /// Starts Chatterino with the channel; a running one is brought to the front and the
+    /// channel name put on the clipboard (Chatterino takes no channel from outside while it
+    /// runs, and a second start would be a second Chatterino).
+    async fn open_chatterino(
+        &self,
+        login: &str,
+        desktop: &Arc<dyn Desktop>,
+    ) -> Result<ActionOutcome, ProviderError> {
+        let ctx = &self.ctx;
+        let Some(program) = self.chatterino.clone() else {
+            return Err(ProviderError::unsupported(ctx.tr(
+                "Chatterino wurde nicht gefunden; installieren oder den Pfad in den Einstellungen angeben",
+                "Chatterino was not found; install it or set its path in the settings",
+            )));
+        };
+        let d = Arc::clone(desktop);
+        let probe = program.clone();
+        let running = tokio::task::spawn_blocking(move || d.bring_to_front(&probe))
+            .await
+            .map_err(|e| ProviderError::failed(format!("Chatterino: {e}")))?
+            .map_err(|e| ProviderError::failed(format!("Chatterino: {e}")))?;
+        if running == Running::No {
+            let mut cmd = std::process::Command::new(&program);
+            cmd.arg("--activate")
+                .arg(format!("t:{login}"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd.spawn().map_err(|e| {
+                ProviderError::failed(format!(
+                    "{} {}: {e}",
+                    ctx.tr("Chatterino startet nicht", "Chatterino does not start"),
+                    program.display()
+                ))
+            })?;
+            return Ok(ActionOutcome::closed());
+        }
+        desktop
+            .copy(login)
+            .map_err(|e| ProviderError::failed(format!("Chatterino: {e}")))?;
+        Ok(ActionOutcome {
+            message: Some(
+                if running == Running::Front {
+                    ctx.tr(
+                        "Chatterino ist vorn; der Kanalname liegt in der Zwischenablage",
+                        "Chatterino is in front; the channel name is on the clipboard",
+                    )
+                } else {
+                    ctx.tr(
+                        "Chatterino läuft; der Kanalname liegt in der Zwischenablage",
+                        "Chatterino is running; the channel name is on the clipboard",
+                    )
+                }
+                .to_owned(),
+            ),
+            ..ActionOutcome::closed()
+        })
     }
 }
 
@@ -964,6 +1186,8 @@ impl Provider for TwitchProvider {
     ) -> Result<ActionOutcome, ProviderError> {
         match command {
             "streamlink" => self.0.streamlink(item_id).await,
+            "watch" => self.0.watch(item_id).await,
+            "chat" => self.0.chat(item_id).await,
             _ => Err(ProviderError::unsupported(format!(
                 "{} {command:?}",
                 self.0
@@ -1609,6 +1833,190 @@ mod tests {
         std::fs::write(&cmd, b"").unwrap();
         assert_eq!(find_streamlink_in(cmd.to_str(), None, &[]), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Records what the provider asks of the desktop; Chatterino runs as set.
+    #[derive(Debug, Default)]
+    struct FakeDesktop {
+        calls: Mutex<Vec<String>>,
+        running: Mutex<Option<Running>>,
+    }
+
+    impl Desktop for FakeDesktop {
+        fn open(&self, url: &str) -> Result<(), String> {
+            self.calls.lock().push(format!("open {url}"));
+            Ok(())
+        }
+        fn copy(&self, text: &str) -> Result<(), String> {
+            self.calls.lock().push(format!("copy {text}"));
+            Ok(())
+        }
+        fn bring_to_front(&self, exe: &Path) -> Result<Running, String> {
+            self.calls.lock().push(format!("front {}", exe.display()));
+            Ok(self.running.lock().unwrap_or(Running::No))
+        }
+    }
+
+    /// A provider with `extra` in its entry, its list read, and a fake desktop.
+    async fn watching(
+        extra: &str,
+        streamlink: Option<PathBuf>,
+        chatterino: Option<PathBuf>,
+    ) -> (MockServer, TwitchProvider, Arc<FakeDesktop>) {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "access-1", "refresh-1", 3600);
+        mock_streams(&server, "access-1").await;
+        let cfg = scry_config::load_str(&format!(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"cid123\"\n{extra}"
+        ))
+        .config
+        .integrations
+        .twitch
+        .remove(0);
+        let t =
+            Twitch::with_programs(cfg, ctx, &endpoints(&server), streamlink, chatterino).unwrap();
+        let desktop = Arc::new(FakeDesktop::default());
+        t.set_desktop(desktop.clone());
+        let p = TwitchProvider(t);
+        p.search(&q("")).await.unwrap();
+        (server, p, desktop)
+    }
+
+    fn ids(p: &[Item]) -> Vec<&str> {
+        p[0].actions.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn enter_opens_the_page_unless_more_is_set() {
+        // Defaults: the page, the chat window in the browser one action away.
+        let (_s, p, desktop) = watching("", None, None).await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(ids(&items), ["open", "chat", "copy-url"]);
+        assert!(desktop.calls.lock().is_empty());
+        // Streamlink chosen but not found: still the page.
+        let (_s, p, _) = watching("open_with = \"streamlink\"\n", None, None).await;
+        assert_eq!(
+            ids(&p.search(&q("")).await.unwrap()),
+            ["open", "chat", "copy-url"]
+        );
+    }
+
+    #[tokio::test]
+    async fn enter_opens_the_page_and_the_chat_in_the_browser() {
+        let (_s, p, desktop) = watching("chat = \"browser\"\n", None, None).await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(ids(&items), ["watch", "browser", "chat", "copy-url"]);
+        p.execute("somestreamer", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(
+            *desktop.calls.lock(),
+            [
+                "open https://www.twitch.tv/somestreamer",
+                "open https://www.twitch.tv/popout/somestreamer/chat?popout="
+            ]
+        );
+        // Only channels of the list.
+        let e = p
+            .execute("not_listed", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ProviderErrorKind::InvalidRequest);
+        assert_eq!(desktop.calls.lock().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_running_chatterino_is_brought_to_the_front_with_the_name_on_the_clipboard() {
+        let exe = PathBuf::from(r"C:\Programs\Chatterino\chatterino.exe");
+        let (_s, p, desktop) = watching("chat = \"chatterino\"\n", None, Some(exe.clone())).await;
+        *desktop.running.lock() = Some(Running::Front);
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(ids(&items), ["watch", "browser", "chat", "copy-url"]);
+        assert_eq!(items[0].actions[2].title, "Open chat in Chatterino");
+        let done = p
+            .execute("somestreamer", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap();
+        assert!(
+            done.message.as_deref().unwrap_or("").contains("in front"),
+            "{done:?}"
+        );
+        assert_eq!(
+            *desktop.calls.lock(),
+            [
+                "open https://www.twitch.tv/somestreamer".to_owned(),
+                format!("front {}", exe.display()),
+                "copy somestreamer".to_owned()
+            ]
+        );
+        // Running without a window: the name is copied all the same, nothing is started.
+        *desktop.running.lock() = Some(Running::Hidden);
+        let done = p
+            .execute("somestreamer", "chat", &serde_json::Value::Null)
+            .await
+            .unwrap();
+        assert!(
+            done.message.as_deref().unwrap_or("").contains("is running"),
+            "{done:?}"
+        );
+        assert_eq!(
+            desktop.calls.lock().last().map(String::as_str),
+            Some("copy somestreamer")
+        );
+    }
+
+    #[tokio::test]
+    async fn chatterino_that_does_not_run_is_started_with_the_channel() {
+        // A program that is no Chatterino: starting it is all that is checked here.
+        let missing = PathBuf::from(r"C:\nowhere\chatterino.exe");
+        let (_s, p, desktop) = watching("chat = \"chatterino\"\n", None, Some(missing)).await;
+        let e = p
+            .execute("somestreamer", "chat", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(
+            e.message.contains("Chatterino does not start"),
+            "{}",
+            e.message
+        );
+        // Asked whether it runs, nothing copied.
+        assert!(desktop.calls.lock().iter().all(|c| c.starts_with("front ")));
+        // Not found at all: said so.
+        let (_s, p, _) = watching("chat = \"chatterino\"\n", None, None).await;
+        let e = p
+            .execute("somestreamer", "chat", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(
+            e.message.contains("Chatterino was not found"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_desktop_enter_says_so() {
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "access-1", "refresh-1", 3600);
+        mock_streams(&server, "access-1").await;
+        let cfg = scry_config::load_str(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"cid123\"\nchat = \"browser\"\n",
+        )
+        .config
+        .integrations
+        .twitch
+        .remove(0);
+        let p = TwitchProvider(
+            Twitch::with_programs(cfg, ctx, &endpoints(&server), None, None).unwrap(),
+        );
+        p.search(&q("")).await.unwrap();
+        let e = p
+            .execute("somestreamer", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ProviderErrorKind::Unsupported);
     }
 
     #[test]

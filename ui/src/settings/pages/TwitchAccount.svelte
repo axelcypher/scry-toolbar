@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Twitch account of an entry: who is signed in, signing in with a code confirmed on
   // twitch.tv (the backend opens the page and keeps the token in the Credential Manager), and
-  // signing out. Works on the saved entry, like the connection check.
+  // signing out. Works on the saved entry, like the connection check; so does what it says
+  // about the programs (Streamlink, Chatterino) the backend found.
   import { untrack } from 'svelte';
   import { LogIn, LogOut } from '@lucide/svelte';
   import { settingsApi } from '../../lib/ipc';
@@ -12,18 +13,18 @@
     name,
     edited,
     revision,
-    configured = null,
-    streamlink = $bindable(),
+    saved = null,
+    found = $bindable(),
   }: {
     name: string;
-    /** The `streamlink` path of the entry, if one is set. */
-    configured?: string | null;
     /** The entry has unsaved changes (sign-in uses the saved Client ID). */
     edited: boolean;
     /** Changes with every save: the state is read again. */
     revision: unknown;
-    /** `streamlink.exe` as the backend found it. */
-    streamlink?: string | null | undefined;
+    /** The entry as saved (the backend found its programs from these paths). */
+    saved?: Record<string, unknown> | null;
+    /** The programs the backend found, by field of the entry. */
+    found?: { streamlink: string | null; chatterino: string | null } | undefined;
   } = $props();
 
   let login = $state<string | null>(null);
@@ -32,21 +33,33 @@
   let busy = $state(false);
   /** The user cancelled the waiting sign-in: its end is no error. */
   let cancelling = $state(false);
-  const given = $derived((configured ?? '').trim());
-  // Set but not found: Scry looks on PATH instead, and says so.
-  const missing = $derived(known && given !== '' && streamlink !== given);
   let message = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
+
+  const PROGRAMS = [
+    ['streamlink', 'Streamlink'],
+    ['chatterino', 'Chatterino'],
+  ] as const;
+  // A saved path that does not exist: Scry looks on PATH instead, and says so.
+  const missing = $derived(
+    known && !edited
+      ? PROGRAMS.flatMap(([key, program]) => {
+          const given = typeof saved?.[key] === 'string' ? (saved[key] as string).trim() : '';
+          const used = found?.[key] ?? null;
+          return given !== '' && used !== given ? [{ program, used }] : [];
+        })
+      : [],
+  );
 
   async function refresh(): Promise<void> {
     try {
       const s = await settingsApi.twitchState(name);
       login = s.login;
-      streamlink = s.streamlink;
+      found = { streamlink: s.streamlink, chatterino: s.chatterino };
       known = true;
     } catch {
       // Not saved yet: nothing to show until it is.
       login = null;
-      streamlink = null;
+      found = { streamlink: null, chatterino: null };
       known = false;
     }
   }
@@ -110,8 +123,8 @@
   {/if}
 </div>
 {#if message && !code}<p class="help {message.tone}" role="status">{message.text}</p>{/if}
-{#if missing}
+{#each missing as m (m.program)}
   <p class="help warning" role="status">
-    {streamlink ? tx('twitch.streamlink.missing', { found: streamlink }) : tx('twitch.streamlink.none')}
+    {m.used ? tx('twitch.program.missing', { program: m.program, found: m.used }) : tx('twitch.program.none', { program: m.program })}
   </p>
-{/if}
+{/each}

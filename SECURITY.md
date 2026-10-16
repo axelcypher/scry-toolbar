@@ -22,6 +22,9 @@ Its design rules:
   `streamlink.exe` (configured or found on this PC, a full path to an `.exe`, never a script)
   without a console window, with two arguments only, `https://www.twitch.tv/<channel>` and
   `best`, for a channel of the current list whose name consists of `a-z`, `0-9` and `_`.
+  The same holds for Chatterino (`chat = "chatterino"`): the configured or found
+  `chatterino.exe`, with `--activate t:<channel>` only. For a combined Enter the provider asks
+  the app to open the channel's https page and its chat page, and to copy the channel name.
   The sources `powershell` and `cmd` run what the user typed after their keyword, in a new tab
   of Warp (through a tab config file Scry writes into Warp's own folder and removes half a
   minute later); they are local, answer only with their keyword, run only the command of the

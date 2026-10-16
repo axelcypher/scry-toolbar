@@ -128,6 +128,7 @@ export interface VaultHealth {
 export interface TwitchState {
   login: string | null;
   streamlink: string | null;
+  chatterino: string | null;
 }
 
 export interface TwitchCode {

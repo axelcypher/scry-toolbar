@@ -2734,6 +2734,24 @@
           ],
           "description": "`streamlink.exe` for \"Open in Streamlink\"; found on PATH or in its default install\nfolder when unset.",
           "x-path": "program"
+        },
+        "open_with": {
+          "$ref": "#/$defs/TwitchPlayer",
+          "description": "What Enter opens: the browser or Streamlink.",
+          "default": "browser"
+        },
+        "chat": {
+          "$ref": "#/$defs/TwitchChat",
+          "description": "The chat opened together with the channel.",
+          "default": "none"
+        },
+        "chatterino": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`chatterino.exe`; found on PATH or in its default install folder when unset.",
+          "x-path": "program"
         }
       },
       "required": [
@@ -2741,6 +2759,41 @@
         "client_id"
       ],
       "description": "Twitch: the channels the signed-in account follows that are live now. Scry signs in with\nthe device code flow (settings window, \"Sign in to Twitch\") and keeps the token in the\nCredential Manager under `scry/twitch/<name>`; the file holds no credential."
+    },
+    "TwitchPlayer": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "browser",
+          "description": "The channel's page in the browser."
+        },
+        {
+          "type": "string",
+          "const": "streamlink",
+          "description": "Streamlink, in its player (the browser when Streamlink is not found)."
+        }
+      ],
+      "description": "What Enter does with a live channel."
+    },
+    "TwitchChat": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "description": "None with Enter; \"Open chat\" opens Twitch's chat window in the browser."
+        },
+        {
+          "type": "string",
+          "const": "browser",
+          "description": "Twitch's chat window in the browser."
+        },
+        {
+          "type": "string",
+          "const": "chatterino",
+          "description": "Chatterino: started with the channel; when it runs already, brought to the front with\nthe channel name on the clipboard (it takes no channel from outside while it runs)."
+        }
+      ],
+      "description": "The chat opened together with a channel (and by the action \"Open chat\")."
     }
   }
 }

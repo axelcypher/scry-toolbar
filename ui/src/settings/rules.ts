@@ -76,6 +76,8 @@ function applies(type: string, key: string, entry: Entry, facts: Facts): boolean
     return on(entry.health as Entry | undefined) && (key !== 'tls' || usesTls(entry, false));
   }
   if (type === 'HealthCheck' && (key === 'path' || key === 'expect_status')) return on(entry);
+  // Chatterino's path matters only when it is the chat.
+  if (type === 'TwitchConfig' && key === 'chatterino') return entry.chat === 'chatterino';
   if (isIntegration(type) && key === 'tls') return usesTls(entry, type === 'GithubConfig');
   // The half-life weighs past choices: without "prefer frequently used" there are none to weigh.
   if (type === 'Search' && key === 'frecency_half_life') return entry.frecency !== false;

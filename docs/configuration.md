@@ -467,6 +467,9 @@ store.
 |---|---|---|
 | `client_id` | required | Client ID of an application of your own on dev.twitch.tv (client type "Public"); letters and digits. |
 | `streamlink` | found | Full path of `streamlink.exe` for "Open in Streamlink"; on PATH or in its install folder when unset. |
+| `open_with` | `"browser"` | What Enter does: `"browser"` or `"streamlink"` (the browser while Streamlink is not found). |
+| `chat` | `"none"` | Chat opened with the channel: `"none"`, `"browser"` (Twitch's chat window) or `"chatterino"`. |
+| `chatterino` | found | Full path of `chatterino.exe`; on PATH or in its install folder when unset. |
 
 ## Secrets
 
