@@ -153,16 +153,21 @@ pub(crate) fn verify_server(pipe: HANDLE) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks the client of a connected server pipe: its process must run as the current user at
-/// medium integrity or above. The DACL and the label keep others out already; this also holds
-/// for a client the label would not stop (`SYSTEM`).
+/// Checks the client of a connected server pipe beyond the DACL and the label: a client whose
+/// token shows another user or an integrity below medium is refused. A client whose token Scry
+/// may not read has more rights than Scry (elevated, or `SYSTEM`) and is served.
 pub(crate) fn verify_client(pipe: HANDLE) -> Result<(), String> {
     let me = current_user_sid().map_err(|e| format!("cannot read this user's SID: {e}"))?;
     let mut pid = 0u32;
     // SAFETY: `pipe` is a valid, connected server pipe handle; `pid` is a valid out pointer.
     unsafe { GetNamedPipeClientProcessId(pipe, &raw mut pid) }
         .map_err(|e| format!("cannot identify the client: {}", e.message()))?;
-    let token = process_token(pid).map_err(|e| format!("cannot check client {pid}: {e}"))?;
+    // A token this process may not read belongs to a process with more rights than Scry: an
+    // elevated program of this user (`scryctl` from an administrator console) or `SYSTEM`. The
+    // DACL and the label admit no one else, so such a client is served.
+    let Ok(token) = process_token(pid) else {
+        return Ok(());
+    };
     let user = token_user_sid(token.0).map_err(|e| format!("cannot check client {pid}: {e}"))?;
     if user != me {
         return Err(format!("client {pid} runs as another user"));

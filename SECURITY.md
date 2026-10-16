@@ -188,8 +188,8 @@ Its design rules:
 - **Only this user reaches it.** The pipe's DACL admits the user and `SYSTEM`; a medium
   integrity label with "no write up, no read up" keeps sandboxed processes (low integrity) out
   entirely, so they cannot even hold an instance; clients on other computers are rejected; the
-  name contains the session and the user SID; the server checks every client's user and
-  integrity as well.
+  name contains the session and the user SID; the server also refuses, with an error, a client
+  whose token shows another user or a lower integrity.
 - **No pipe squatting.** Scry creates the first instance of its name only: if another process
   took the name, Scry's server does not start rather than share requests with it. `scryctl`
   connects with the identification level only and talks to the pipe only after checking that

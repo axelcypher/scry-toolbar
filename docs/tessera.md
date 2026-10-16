@@ -42,5 +42,5 @@ Notes:
   write the full path: `command = "C:\\Tools\\Scry\\scryctl.exe status --bar"`.
 * For details beyond the short line (which system, why), use `scryctl status` in a console or
   the launcher's status line.
-* Both programs speak over per-user named pipes with the same conventions (see
+* Both programs speak over per-user named pipes built the same way (see
   [scryctl › IPC](scryctl.md#ipc)); Scry does not talk to Tessera's own pipe.

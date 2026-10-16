@@ -37,16 +37,18 @@ session, so two users on one PC (or one user in two sessions) each reach their o
 
 * Only the user and `SYSTEM` may open it (DACL), processes below medium integrity (sandboxes)
   cannot open it at all, neither to write nor to read (mandatory label "no write up, no read
-  up"), and clients on other computers are rejected. The server also checks each client: it
-  must run as the same user at medium integrity or above.
+  up"), and clients on other computers are rejected. The server also checks each client: a
+  client whose token shows another user or a lower integrity is refused with an error; a client
+  with more rights than Scry (an elevated `scryctl`, `SYSTEM`) is served.
 * Scry creates the first instance of the name only. If another process took the name before,
   Scry's server does not start (logged as "IPC unavailable"), instead of sharing requests with
   that process.
 * `scryctl` connects with the identification level only (Scry cannot act as the caller) and
   first checks that the server process runs as the same user at medium integrity or above.
 * One JSON document per line, a request at most 64 KiB, an answer at most 1 MiB, one request
-  per connection. Eight requests are answered at once; up to 32 connections wait for their turn
-  (at most 5 s), more are closed at once, and nothing a client does ends the server. A client
+  per connection. Eight requests are answered at once; up to 32 connections wait for their turn,
+  more are closed at once, and nothing a client does ends the server. A connection has 5 s from
+  connecting to get its turn and send its request. A client
   has 5 s to send its request; `scryctl` waits at most 5 s for the answer and tries again while
   the server closes connections it has no room for.
 * An elevated Scry (started "as administrator") is not reached by an unelevated `scryctl`: the

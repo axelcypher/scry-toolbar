@@ -66,7 +66,8 @@ impl Drop for Open {
 /// Serves `name` until `cancel` fires. Fails at once only if the name is already taken (by
 /// another Scry, or by a process that wants to receive Scry's requests); after that nothing a
 /// client does ends the server: an instance that cannot be created is tried again, clients
-/// beyond [`MAX_OPEN`] are closed, and a client waits at most [`REQUEST_TIMEOUT`] for its turn.
+/// beyond [`MAX_OPEN`] are closed, and a client has [`REQUEST_TIMEOUT`] from connecting to get
+/// its turn and send its request.
 pub async fn serve_at(
     name: &str,
     handler: Arc<dyn Handler>,
@@ -107,17 +108,23 @@ pub async fn serve_at(
         }
         let guard = Open(open.clone());
         let (handler, active) = (handler.clone(), active.clone());
+        // One deadline from the connection on, for waiting for a turn and reading the request
+        // together: a silent client holds its place for REQUEST_TIMEOUT at most.
+        let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         tokio::spawn(async move {
             let _open = guard;
+            let mut client = client;
             if let Err(e) = security::verify_client(HANDLE(client.as_raw_handle())) {
                 tracing::debug!(error = %e, "IPC client refused");
+                // Said, not just closed: the client would take a silent close for "no room".
+                let _ = write_frame(&mut client, &Response::error("refused", e)).await;
                 return;
             }
-            let Ok(Ok(_turn)) = tokio::time::timeout(REQUEST_TIMEOUT, active.acquire_owned()).await
+            let Ok(Ok(_turn)) = tokio::time::timeout_at(deadline, active.acquire_owned()).await
             else {
                 return;
             };
-            if let Err(e) = answer(client, handler.as_ref()).await {
+            if let Err(e) = answer(client, handler.as_ref(), deadline).await {
                 tracing::debug!(error = %e, "IPC request failed");
             }
         });
@@ -140,10 +147,14 @@ fn create(name: &str, security: &PipeSecurity, first: bool) -> io::Result<NamedP
 
 /// Reads one request, answers it and waits for the client to close (closing first could drop
 /// the answer).
-async fn answer(mut pipe: NamedPipeServer, handler: &dyn Handler) -> io::Result<()> {
+async fn answer(
+    mut pipe: NamedPipeServer,
+    handler: &dyn Handler,
+    deadline: tokio::time::Instant,
+) -> io::Result<()> {
     let line = {
         let mut reader = BufReader::new(&mut pipe);
-        tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut reader, MAX_REQUEST)).await
+        tokio::time::timeout_at(deadline, read_frame(&mut reader, MAX_REQUEST)).await
     };
     let response = match line {
         Err(_) => return Ok(()),

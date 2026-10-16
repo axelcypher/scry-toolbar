@@ -34,6 +34,10 @@
   - Release workflow: the tag must be on `main`, only the installer step sees the signing
     secrets, the checkout keeps no token, publishing is a job of its own with write access, the
     actions are on their current releases. `sign.ps1` leaves out an empty password.
+- After review round 2 (8.6): a connection has 5 s from connecting for its turn and its
+  request; a refused client gets an error instead of a silent close; a client with more rights
+  than Scry (an elevated `scryctl`) is served again; the piped value is read into a buffer that
+  does not grow.
 
 ### Fixes
 

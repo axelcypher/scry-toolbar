@@ -203,7 +203,7 @@ async fn a_flood_of_silent_clients_does_not_end_the_server() {
     }
     assert_eq!(silent.len(), 40, "clients connected");
     // The server still answers, at the latest once the silent ones timed out.
-    let r = request_at(&name, &Request::Ping, Duration::from_secs(15)).await;
+    let r = request_at(&name, &Request::Ping, Duration::from_secs(8)).await;
     assert!(matches!(r, Ok(Response::Pong { .. })), "{r:?}");
     drop(silent);
     assert!(

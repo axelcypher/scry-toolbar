@@ -12,7 +12,9 @@
 //!   runs as the same user at medium integrity or above before they send anything.
 //! * Framing: one JSON document per line, a request at most [`MAX_REQUEST`] bytes, a response at
 //!   most [`MAX_RESPONSE`]. One request per connection, answered by exactly one response.
-//! * The same conventions as `tessera-ipc`, so the two programs behave alike.
+//! * The conventions of `tessera-ipc` (a per-user pipe, its DACL, JSON lines); unlike Tessera,
+//!   a client does not fall back to the pipe's owner when the server's token cannot be read, so
+//!   an unelevated client does not reach an elevated Scry.
 
 use std::io;
 

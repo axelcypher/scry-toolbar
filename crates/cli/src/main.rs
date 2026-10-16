@@ -267,7 +267,8 @@ fn read_value(target: &str) -> Result<SecretString, String> {
     } else {
         // The first line only (a second line or a comment is not stored with it); the buffer is
         // wiped.
-        let mut text = Zeroizing::new(String::new());
+        // Room for all of it at once: a growing buffer would leave copies behind.
+        let mut text = Zeroizing::new(String::with_capacity(64 * 1024 + 4));
         io::stdin()
             .take(64 * 1024)
             .read_to_string(&mut text)
