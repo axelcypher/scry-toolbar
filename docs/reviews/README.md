@@ -32,6 +32,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 5 | 8.7 | bestanden | [phase-2-attempt-5.md](phase-2-attempt-5.md) |
 | 2 – Launcher shell (Nachtrag) | 6 | 8.9 | bestanden | [phase-2-attempt-6.md](phase-2-attempt-6.md) |
 | 2 – Launcher shell (Nachtrag) | 7 | 8.9 | bestanden | [phase-2-attempt-7.md](phase-2-attempt-7.md) |
+| 2 – Launcher shell (Nachtrag) | 8 | 8.8 | bestanden | [phase-2-attempt-8.md](phase-2-attempt-8.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -44,8 +45,10 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 4 – Infrastructure (Nachtrag) | 4 | 8.9 | bestanden | [phase-4-attempt-4.md](phase-4-attempt-4.md) |
 | 5 – Network, home and services | 1 | 8.2 | nicht bestanden | [phase-5-attempt-1.md](phase-5-attempt-1.md) |
 | 5 – Network, home and services | 2 | 8.6 | bestanden | [phase-5-attempt-2.md](phase-5-attempt-2.md) |
+| 5 – Network, home and services (Nachtrag) | 3 | 8.9 | bestanden | [phase-5-attempt-3.md](phase-5-attempt-3.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
+| 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
 
 ## Offene Punkte
 
@@ -55,25 +58,52 @@ nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/rev
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
 
-**Phase 2 (Stand nach Versuch 7, Nachtrag, Note 8.9):** bestanden. Die Befunde aus Versuch 1 bis
-5 sind behoben (`2a0d413..0282eeb`, `84cae14..b7503d6`, `a8fa257`, `a5ffbe6`, `6bf841b`), die aus
-Versuch 6 mit `7711a03`:
+**Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
+Gegenstand die Behebungen `c0ac206` und `c17f14d`:
 
-- P2v6-N1: `diffOps` schreibt einen leeren Text auch dort, wo nichts gesetzt war, wie `equal`.
-- P2v6-N2: Neben der Ersatzsuche steht der Knopf „Ausschalten“.
+- Die erste Suche betritt den Tokio-Kontext. Das Einstellungsfenster wird außerhalb des
+  Hauptfadens gebaut, eines zur Zeit. Beides ist richtig; eine weitere Stelle derselben Art gibt
+  es in der App-Hülle nicht.
+- Die vier Meldungen zu den Zugangsdaten sind gelöst:
+  - Vault ist keine Quelle für den eigenen Zugang mehr.
+  - Ein Wechsel der Quelle behält nur einen passenden Namen.
+  - Ein abgelehntes Speichern nennt Feld und Grund.
+  - Die Quellen sind mit Namen und Satz erklärt.
 
-Die englischen Details (Pfadfehler, serde-Typnamen) bleiben als dokumentierter Rückfall. Die
-Reviewer-Tests aus Versuch 1 bis 6 laufen als `app/tests/review_phase2_v1.rs` bis `_v4.rs` und
-`ui/src/review/phase-2-attempt-1.test.ts` bis `-6.test.ts`. Offen (Politur, kein weiterer
-Nachtrags-Review nötig):
+Die Befunde aus Versuch 1 bis 6 sind behoben (`2a0d413..0282eeb`, `84cae14..b7503d6`,
+`a8fa257`, `a5ffbe6`, `6bf841b`, `7711a03`). Die englischen Details (Pfadfehler,
+serde-Typnamen) bleiben als dokumentierter Rückfall. Die Reviewer-Tests aus Versuch 1 bis 6
+laufen als `app/tests/review_phase2_v1.rs` bis `_v4.rs` und
+`ui/src/review/phase-2-attempt-1.test.ts` bis `-6.test.ts`.
+
+**Kein Probestart in Versuch 8:** Die Instanz des Nutzers lief (Einzelinstanz). Der Start, ein
+zweiter Start mit `--settings` und die erste Suche in der Release-Fassung stehen noch aus.
+
+Offen (Politur, kein weiterer Nachtrags-Review nötig):
 
 - Niedrig:
-  - In einem neuen Abschnitt oder Eintrag entfernt `prune` einen leeren Text. Das Fenster
-    speichert dann nicht den Entwurf. Heute nicht erreichbar (P2v7-N1).
-  - Der Knopf „Ausschalten“ hat keinen Test. `settings.md` und `CHANGELOG.md` nennen die
-    Nacharbeit nicht (P2v7-N2).
-- Reviewer-Tests: `review-tests/phase-2-attempt-7.test.ts` (nach `ui/src/review/`). Der
-  `befund_`-Test belegt N1.
+  - Für `c0ac206` gibt es keinen Test. `Engine::search` braucht weiter den Kontext des
+    Aufrufers statt eines eigenen `Handle` (P2v8-N1).
+  - Texte (P2v8-N2):
+    - Der Hinweis zu einem fehlenden Eintrag hat eine Lücke aus 26 Leerzeichen.
+    - An alten Stellen steht „Credential Manager“.
+    - Bei Tokens steht „Passwort“.
+    - Im Englischen stehen deutsche Anführungszeichen.
+  - Die Oberfläche zählt die Länge eines Namens nicht in Bytes und kennt U+0080–U+009F nicht
+    als Steuerzeichen (P2v8-N3).
+  - `describePath` nennt Websuche, Dateien, Anwendungen und Obsidian mit dem Schlüssel der
+    Datei, Quellen mit ihrer Kennung (P2v8-N4).
+  - Aus Versuch 7, unverändert:
+    - In einem neuen Abschnitt entfernt `prune` einen leeren Text; heute nicht erreichbar
+      (P2v7-N1).
+    - Der Knopf „Ausschalten“ hat keinen Test und fehlt in der Doku (P2v7-N2).
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-7.test.ts` (nach `ui/src/review/`), der `befund_`-Test
+    belegt P2v7-N1.
+  - `review-tests/phase-2-attempt-8.rs` (nach `app/tests/review_phase2_v8.rs`), zwei
+    `befund_`-Tests für N1 und N2.
+  - `review-tests/phase-2-attempt-8.test.ts` (nach `ui/src/review/`), drei `befund_`-Tests für
+    N2 bis N4.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
@@ -137,63 +167,81 @@ weiterer Nachtrags-Review nötig):
   `crates/integrations/tests/review_phase4_v4.rs`): vier bestehende Tests (PBS: Grenze, „stale“,
   403, andere Fehler; Kubernetes: Eigentümer nach der Übernahme).
 
-**Phase 5 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `898d2d6`. Alle Befunde
-aus Versuch 1 sind behoben (`75af24d`, `479bdd2`, `de35b27`, `ade9d9f`):
+**Phase 5 (Stand nach Versuch 3, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `c17f14d`,
+Gegenstand die Nacharbeiten `bb87c80`, `e859e29` und `20d2223`. Alle Befunde aus Versuch 1 und 2
+sind behoben:
 
-- H1: `SignInGuard` für DSM und Home Assistant, 1 min bis 30 min, neues Secret sofort.
-- M1: alle zehn Module mit `clients`, `get_fresh` und „stale“.
-- M2: Teilausfälle mit `AnsweredParts` und Zeitgrenze.
-- N1–N6.
+- Versuch 1 mit `75af24d`, `479bdd2`, `de35b27` und `ade9d9f`.
+- Versuch 2 mit `bb87c80`:
+  - P5v2-M1: Die 401 des Bereichs-Templates heißt „kein Administrator“, das Template geht je
+    Token einmal hinaus.
+  - P5v2-M2: `SignInGuard` mit `note` in OPNsense, UniFi, authentik, Traefik, Gitea und
+    GitHub. Er gilt für Suche, Aktionen und Status; gleichzeitige Anfragen zählen als ein
+    Versuch, ein neues Secret geht sofort.
+  - P5v2-N1 vollständig, darunter eine Regel für das Altern (`stale_limit`, höchstens 15 min).
 
-Die Reviewer-Tests aus Versuch 1 laufen als `crates/integrations/tests/review_phase5_v1.rs`, dazu
-die Hub-Tests `tests/partial_failures.rs`. Offen (vor dem nächsten Release):
+Derselbe Nachtrag prüft die Punkte aus Phase 3 und 4: P3v6-N1, P4v4-N1, P4v3-N2 und den Rest
+von P4v3-N3 (Verbindungsprüfung nach dem Speichern). Sie sind behoben; die Absätze zu Phase 3
+und 4 oben nennen sie noch als offen. Komodos Prüfung gegen den Cache bleibt offen.
+
+Die Reviewer-Tests aus Versuch 1 und 2 laufen als
+`crates/integrations/tests/review_phase5_v1.rs` und `_v2.rs`, dazu die Hub-Tests
+`tests/partial_failures.rs`. Offen:
 
 - Mittel:
-  - Home Assistant wertet die 401 des Bereichs-Templates, die jeder Nicht-Administrator
-    bekommt, als abgelehntes Token (P5v2-M1). Nach jedem Neuladen der Bereiche (alle 5 min)
-    scheitern Suche, Aktionen und Status eine Minute lang. Der Hub meldet dann eine Störung,
-    und das bei genau der Einrichtung, die die Doku empfiehlt.
-  - OPNsense, UniFi, authentik, Traefik, Gitea und GitHub senden einen abgelehnten Schlüssel
-    bei jeder Suche erneut, weil `Cache::get` sich keinen Fehlschlag merkt (P5v2-M2). Belegt
-    sind 6 Anfragen in 6 Suchen bei GitHub und 12 bei Traefik. Das riskiert GitHubs „failed
-    login limit“ und Sperren durch CrowdSec oder fail2ban.
-- Niedrig (P5v2-N1):
-  - Die Markierung „stale“ schießt bei OPNsense und UniFi über.
-  - Der Guard-Text sagt auch bei einem Token „Passwort“.
-  - Gleichzeitige Versuche nach der Wartezeit verdoppeln den Rückzug mehrfach.
-  - Die Grenzen für Listen und Urteile sind uneinheitlich (GitHub-Urteile bis 50 min).
-- Reviewer-Tests: `review-tests/phase-5-attempt-2.rs` (nach
-  `crates/integrations/tests/review_phase5_v2.rs`). Die drei `befund_`-Tests belegen M1 und M2.
+  - Die Module aus Phase 4 haben keinen `SignInGuard`: Proxmox VE, PBS, Komodo, Kubernetes und
+    Argo CD senden ein abgelehntes Token weiter bei jeder Suche (P5v3-M1). Belegt sind
+    6 Anfragen in 6 Suchen bei Proxmox. Besser wäre ein zentraler Schutz über
+    `common::clients`.
+- Niedrig:
+  - Home Assistant zeigt nach einem neuen Token die Bereiche erst nach bis zu 5 min
+    (P5v3-N1).
+  - `stale_limit` passt nicht zu einem langen `poll_interval`: Ab 10–15 min verliert eine
+    einzige fehlgeschlagene Abfrage das letzte Workflow-, Firmware- oder Outpost-Urteil
+    (P5v3-N2).
+  - `connect_timeout` folgt dem `timeout` eines Eintrags. Ein ausgeschalteter Host hält dann
+    Status, Aktionen und die Verbindungsprüfung bis zu `timeout` je Versuch auf (P5v3-N3).
+  - Kleinigkeiten (P5v3-N4):
+    - Gitea fragt in einem Versuch alle Besitzer gleichzeitig.
+    - Der Guard-Text bei Traefik ohne Passwort passt nicht.
+    - Die Everything-Frist hat keine Kappung.
+- Reviewer-Tests: `review-tests/phase-5-attempt-3.rs` (nach
+  `crates/integrations/tests/review_phase5_v3.rs`). Die zwei `befund_`-Tests belegen M1 und
+  N1.
 
-Nachtrag ohne Review (2026-10-16): P5v2-M1, M2 und N1 sowie P4v4-N1, P4v3-N2, der Rest von
-P4v3-N3 (Verbindungsprüfung nach dem Speichern) und P3v6-N1 sind in `bb87c80`, `e859e29` und
-`20d2223` behoben, die Reviewer-Tests übernommen. Der Nachtrags-Review dazu ist auf Wunsch des
-Auftraggebers zurückgestellt. Offen bleibt: Komodo prüft Aktionen gegen den Cache; die Module
-aus Phase 4 mit Zugangsdaten nutzen `SignInGuard` noch nicht.
+**Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
+Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
+`4448dc4` behoben. P6v2-M1 ist mit `d3ad31e` weitgehend behoben:
 
-**Phase 6 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `4448dc4`. Die Befunde aus
-Versuch 1 sind mit `7188215` und `4448dc4` behoben: H1, M2, M3 und N1 bis N6 vollständig, M1
-teilweise. Die Reviewer-Tests aus Versuch 1 laufen als `crates/ai/tests/review_phase6_v1.rs` und
-`ui/src/review/phase-6-attempt-1.test.ts`. Offen (für einen Nachtrags-Review):
+- Ohne `ai.codex_read_files` beendet ein `command_execution`, `file_change` oder `mcp_tool_call`
+  den Lauf schon bei `item.started` (Fehlercode `tool-used`).
+- Job und Kindprozesse enden sofort, nicht erst nach der Gnadenfrist. Das gilt für `exec` und
+  `exec resume` (gemessen).
+- Die Doku verspricht keinen sicheren Ausschluss mehr.
 
-- Mittel: „Codex liest ab Werk keine Dateien“ ist nicht belegt (P6v2-M1).
-  - `unified_exec` bleibt in codex-cli 0.160.1 trotz Abschaltung an, alle mitgelieferten
-    Modelle nutzen es als Shell-Typ. Ob `shell_tool=false` das Befehlswerkzeug entfernt, zeigt
-    nur ein echter Lauf.
-  - Scry übersieht `command_execution`-Ereignisse; eine Sicherung, die den Lauf beendet, fehlt.
-  - `SECURITY.md`, `configuration.md`, Schema, Feldhilfe, Warnung der Einstellungsseite und
-    `CHANGELOG.md` nennen `unified_exec` „off“ bzw. versprechen „no shell and no file access“.
-- Niedrig: Web-Icons (P6v2-N1).
-  - Der Abruf liest bis 16 MiB, bevor die Grenze von 1 MiB greift.
-  - Gleichzeitige Abrufe desselben Icons laufen doppelt.
-  - Umleitungen auf andere Hosts folgt der Abruf nicht; das ist nicht dokumentiert.
-  - Der Abrufweg hat keine Tests.
-- Reviewer-Tests: `review-tests/phase-6-attempt-2.rs` (nach `crates/ai/tests/review_phase6_v2.rs`)
-  und `review-tests/phase-6-attempt-2.test.ts` (nach `ui/src/review/phase-6-attempt-2.test.ts`).
-  Der `befund_`-Test belegt M1.
+Die Reviewer-Tests aus Versuch 1 und 2 laufen als `crates/ai/tests/review_phase6_v1.rs`,
+`_v2.rs` und `ui/src/review/phase-6-attempt-1.test.ts`, `-2.test.ts`. Offen (vor dem nächsten
+Release):
 
-Nachtrag ohne Review (2026-10-16): Zu P6v2-M1 beendet Scry einen Codex-Lauf ohne
-`ai.codex_read_files` sofort, wenn ein `command_execution`, `file_change` oder `mcp_tool_call`
-beginnt (Fehlercode `tool-used`); die Doku verspricht keinen sicheren Ausschluss mehr. Die
-Reviewer-Tests aus Versuch 2 sind übernommen. Offen: ein echter Lauf (wirkt `shell_tool=false`,
-bleibt die Anmeldung im `--safe-mode`), P6v2-N1 (Web-Icons), der Nachtrags-Review.
+- Mittel: Unteragenten und unbekannte Werkzeugarten umgehen die Sicherung (P6v3-M1).
+  - `multi_agent` ist in codex-cli 0.160.1 ab Werk an, Scry schaltet es nicht ab.
+  - `codex exec --json` meldet Unteragenten als `collab_tool_call`; deren Befehle erscheinen
+    nicht im Strom des Hauptfadens.
+  - Die Sicherung ist eine Sperrliste aus drei Arten; besser wäre eine Positivliste.
+  - `daemon_auto_start` ist zu klären: Ein Zug in einem App-Server außerhalb des Jobs liefe
+    weiter.
+- Niedrig:
+  - Nach `tool-used` setzt die Rückfrage dieselbe Sitzung fort. In der Doku stimmt „The answer
+    is not shown“ nicht ganz, die Fehlertabelle hat keine Zeile für `tool-used` (P6v3-N1).
+  - Web-Icons, unverändert (P6v2-N1):
+    - Der Abruf liest bis 16 MiB, bevor die Grenze von 1 MiB greift.
+    - Gleichzeitige Abrufe desselben Icons laufen doppelt.
+    - Umleitungen auf andere Hosts sind nicht dokumentiert.
+    - Der Abrufweg hat keine Tests.
+- Noch offen ist der echte Lauf aus `docs/testing.md`. Er soll zeigen:
+  - ob `shell_tool=false` wirkt;
+  - ob die Anmeldung im `--safe-mode` bleibt;
+  - ob Unteragenten starten.
+- Reviewer-Tests: `review-tests/phase-6-attempt-3.rs` (nach `crates/ai/tests/review_phase6_v3.rs`).
+  Drei Tests bestehen (sofortiges Ende, `exec resume`, Gegenprobe). Vier `befund_`-Tests belegen
+  M1 und N1.
