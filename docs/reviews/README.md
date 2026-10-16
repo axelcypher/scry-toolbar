@@ -33,12 +33,14 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag) | 6 | 8.9 | bestanden | [phase-2-attempt-6.md](phase-2-attempt-6.md) |
 | 2 – Launcher shell (Nachtrag) | 7 | 8.9 | bestanden | [phase-2-attempt-7.md](phase-2-attempt-7.md) |
 | 2 – Launcher shell (Nachtrag) | 8 | 8.8 | bestanden | [phase-2-attempt-8.md](phase-2-attempt-8.md) |
+| 2 – Launcher shell (Nachtrag) | 9 | 8.9 | bestanden | [phase-2-attempt-9.md](phase-2-attempt-9.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
 | 3 – Local sources (Nachtrag) | 4 | 8.9 | bestanden | [phase-3-attempt-4.md](phase-3-attempt-4.md) |
 | 3 – Local sources (Nachtrag) | 5 | 9.0 | bestanden | [phase-3-attempt-5.md](phase-3-attempt-5.md) |
 | 3 – Local sources (Nachtrag) | 6 | 8.9 | bestanden | [phase-3-attempt-6.md](phase-3-attempt-6.md) |
+| 3 – Local sources (Nachtrag) | 7 | 9.0 | bestanden | [phase-3-attempt-7.md](phase-3-attempt-7.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 | 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
@@ -46,11 +48,14 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services | 1 | 8.2 | nicht bestanden | [phase-5-attempt-1.md](phase-5-attempt-1.md) |
 | 5 – Network, home and services | 2 | 8.6 | bestanden | [phase-5-attempt-2.md](phase-5-attempt-2.md) |
 | 5 – Network, home and services (Nachtrag) | 3 | 8.9 | bestanden | [phase-5-attempt-3.md](phase-5-attempt-3.md) |
+| 5 – Network, home and services (Nachtrag) | 4 | 9.0 | bestanden | [phase-5-attempt-4.md](phase-5-attempt-4.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
+| 6 – AI (Nachtrag) | 4 | 8.9 | bestanden | [phase-6-attempt-4.md](phase-6-attempt-4.md) |
 | 7 – Status IPC, release | 1 | 7.9 | nicht bestanden | [phase-7-attempt-1.md](phase-7-attempt-1.md) |
 | 7 – Status IPC, release | 2 | 8.6 | bestanden | [phase-7-attempt-2.md](phase-7-attempt-2.md) |
+| 7 – Status IPC, release (Nachtrag) | 3 | 8.8 | bestanden | [phase-7-attempt-3.md](phase-7-attempt-3.md) |
 
 ## Offene Punkte
 
@@ -107,10 +112,17 @@ Offen (Politur, kein weiterer Nachtrags-Review nötig):
   - `review-tests/phase-2-attempt-8.test.ts` (nach `ui/src/review/`), drei `befund_`-Tests für
     N2 bis N4.
 
-Nachtrag ohne Review (2026-10-16): P2v8-N1 (`Engine::set_runtime`, Test), N2 (Texte), N3 (Länge
-in Bytes, Steuerzeichen U+0080–U+009F) und N4 (lokale Quellen und Quellen in Pfaden) sind
-behoben; die Reviewer-Tests laufen als `app/tests/review_phase2_v8.rs` und
-`ui/src/review/phase-2-attempt-8.test.ts`. Offen: P2v7-N1, P2v7-N2.
+**Phase 2 (Stand nach Versuch 9, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `21186dd`,
+Gegenstand die Teile von `d068804` zu App-Hülle und Einstellungsfenster. Die Suche vom
+Hauptfaden läuft auf der Laufzeit, die die Engine mit `Engine::set_runtime` bekommt; ohne
+Laufzeit gibt es keine Panik mehr. P2v8-N2 ist behoben, P2v8-N1, N3 und N4 weitgehend. Offen:
+
+- P2v9-N1: Ohne Laufzeit endet die Suche still; der übernommene v8-Test prüft nur „keine
+  Panik“; das Skript für den Probestart fehlt.
+- P2v9-N2: Die Meldung zu einem zu langen Namen spricht von Zeichen statt Bytes; U+0085 am
+  Rand behandeln Oberfläche und Backend verschieden.
+- P2v9-N3: Quellen der Integrationen und Felder unter einer Quelle erscheinen in Pfaden roh.
+- P2v7-N1/N2 unverändert. Reviewer-Tests: `review-tests/phase-2-attempt-9.*`.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
@@ -147,6 +159,14 @@ laufen als `app/tests/review_phase3_v1.rs` bis `_v4.rs` und
     `befund_`-Tests belegen P3v5-N1.
   - `review-tests/phase-3-attempt-6.rs` (nach `crates/win/tests/review_phase3_v6.rs`): drei
     bestehende Tests zum hängenden Everything, einer davon live und ignoriert.
+
+**Phase 3 (Stand nach Versuch 7, Nachtrag, Note 9.0):** bestanden. Geprüft wurde `21186dd`,
+Gegenstand die Obergrenze der Everything-Frist aus `d068804`: eine Abfrage wartet höchstens
+60 s, `Duration::MAX` gibt keine Panik mehr (gemessen: `Timeout` nach 60.00 s). Offen
+(Niedrig): eine gesetzte `files.instance`, die nicht läuft, fällt still auf die Standardinstanz
+zurück, und Tests mit `set_instance` ohne Stand-in fragen das echte Everything; die Kappung hat
+keinen Test (P3v7-N1). Aus Versuch 5 unverändert: P3v5-N1, P3v5-N2, Rest von P3v4-N2, P3v3-N4.
+Reviewer-Tests: `review-tests/phase-3-attempt-7.rs` (ein ignorierter Langläufer).
 
 **Phase 4 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `495c6b1` auf
 `898d2d6`. Alle Befunde aus Versuch 1 und 2 sind behoben. Aus Versuch 3 sind behoben:
@@ -216,12 +236,15 @@ Die Reviewer-Tests aus Versuch 1 und 2 laufen als
   `crates/integrations/tests/review_phase5_v3.rs`). Die zwei `befund_`-Tests belegen M1 und
   N1.
 
-Nachtrag ohne Review (2026-10-16): P5v3-M1 (`SignInGuard` in Proxmox VE, PBS, Komodo,
-Kubernetes, Argo CD; Test `crates/integrations/tests/sign_in_guard.rs`), P5v3-N1 (Bereiche mit
-neuem Token sofort), P5v3-N3 (Verbindungsaufbau höchstens 10 s) und aus N4 die Traefik-Meldung
-ohne Passwort und die Obergrenze der Everything-Frist sind behoben; die Reviewer-Tests laufen
-als `crates/integrations/tests/review_phase5_v3.rs`. Offen: P5v3-N2 (Altersgrenze und
-Abfrageintervall), aus N4 die gleichzeitigen Gitea-Besitzer, Komodo prüft gegen den Cache.
+**Phase 5 (Stand nach Versuch 4, Nachtrag, Note 9.0):** bestanden. Geprüft wurde `21186dd`,
+Gegenstand die Integrationsteile von `d068804`. Behoben: P5v3-M1 (`SignInGuard` in Proxmox VE,
+PBS, Komodo, Kubernetes, Argo CD; jeder Sendeweg über `check`/`note`, Aktionen eingeschlossen;
+die 403 von Kubernetes zählt nicht), P5v3-N1, P5v3-N3, aus N4 die Meldung ohne Secret und die
+Everything-Kappung. Offen (Niedrig): `SECURITY.md` nennt die fünf neu geschützten Systeme nicht
+(P5v4-N1); Tests für Aktionen und Abfragen in der Wartezeit, die Kubernetes-403, die Meldung
+ohne Secret und `CONNECT_MAX` fehlen (P5v4-N2); Kleinigkeiten (P5v4-N3); aus Versuch 3 P5v3-N2,
+die gleichzeitigen Gitea-Besitzer, Komodo prüft gegen den Cache. Reviewer-Tests:
+`review-tests/phase-5-attempt-4.rs` (fünf Tests, alle bestehen).
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
@@ -260,11 +283,14 @@ Release):
   Drei Tests bestehen (sofortiges Ende, `exec resume`, Gegenprobe). Vier `befund_`-Tests belegen
   M1 und N1.
 
-Nachtrag ohne Review (2026-10-16): P6v3-M1 (Erlaubnisliste statt Sperrliste; `multi_agent`,
-`daemon_auto_start`, Plugin-Features, `code_mode_host`, `skill_mcp_dependency_install` aus) und
-P6v3-N1 (nach `tool-used` keine Sitzung, kein Terminal; Fehlertabelle in `docs/ai.md`) sind
-behoben, die Reviewer-Tests laufen als `crates/ai/tests/review_phase6_v3.rs`. Offen: P6v2-N1
-(Web-Icons) und der echte Lauf.
+**Phase 6 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `21186dd`,
+Gegenstand die KI-Teile von `d068804`. P6v3-M1 und P6v3-N1 sind behoben: Positivliste,
+Unteragenten, Plugins, Code-Mode-Host und Hintergrund-Daemon aus (lokal mit `codex features
+list` geprüft), nach `tool-used` keine Sitzung und kein Terminal, die Aufnahmen echter Ausgaben
+bleiben Antworten. Offen (Niedrig): `item.updated` wird nicht geprüft (P6v4-N1); Werkzeuge ohne
+eigene Art sieht die Sicherung nicht, einige Features sind ohne Begründung an (P6v4-N2);
+veraltete Texte in `docs/ai.md`, `SECURITY.md` und `ai.error.tool-used` (P6v4-N3); dazu P6v2-N1
+(Web-Icons) und der echte Lauf. Reviewer-Tests: `review-tests/phase-6-attempt-4.*`.
 
 **Phase 7 (Stand nach Versuch 2, Note 8.6):** bestanden. Geprüft wurde `0a15ab5`, Gegenstand
 `0dbcf61` und die Behebungen `0a15ab5`. Versuch 1 (7.9) ist in
@@ -303,10 +329,12 @@ Offen:
   `crates/ipc/tests/review_phase7_v2.rs`). Vier Tests bestehen, ein `befund_`-Test belegt N1.
   Die Tests aus Versuch 1 laufen als `crates/ipc/tests/review_phase7_v1.rs`.
 
-Nachtrag ohne Review (2026-10-16, `fbba107`): P7v2-M1 (ein Client mit mehr Rechten als Scry wird
-wieder bedient; abgewiesene Clients bekommen einen Fehler statt eines stummen Schlusses),
-P7v2-N1 (eine Frist pro Verbindung ab dem Verbindungsaufbau; Reviewer-Tests als
-`crates/ipc/tests/review_phase7_v2.rs`), aus N2 das überflüssige `git fetch` und aus N3 die
-Formulierungen, der nicht wachsende Puffer und die engere Frist des Flut-Tests sind behoben.
-Offen: Signier-Secrets während des ganzen `release.ps1` (N2), `scryctl settings <unbekannt>`
-meldet Erfolg (N3).
+**Phase 7 (Stand nach Versuch 3, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `21186dd`,
+Gegenstand `fbba107`. Behoben, gemessen: eine Frist je Verbindung ab dem Verbinden (32 stumme
+Verbindungen halten einen Ping 4.91–4.94 s auf, vorher 9.69 s); das überflüssige `git fetch`,
+Texte, stdin-Puffer, Frist des Flut-Tests. P7v2-M1 ist behoben (ein Client mit unlesbarem Token
+wird bedient; das schwächt nichts, weil DACL und `NWNR` nur Nutzer und `SYSTEM` ab mittlerer
+Integrität öffnen lassen). Offen (Niedrig): die Abweisung kommt oft nicht an (P7v3-N1);
+`REQUEST_TIMEOUT` gleich der Frist von `scryctl` (P7v3-N2); Kleinigkeiten (P7v3-N3); aus Versuch
+2 die Signier-Secrets während `release.ps1`, `scryctl settings <unbekannt>`, Tests für
+`verify_client`/`verify_server`. Reviewer-Tests: `review-tests/phase-7-attempt-3.rs`.
