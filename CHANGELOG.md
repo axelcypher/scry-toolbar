@@ -5,9 +5,12 @@
 ### PowerShell and cmd in Warp
 
 - New sources `powershell` (keyword `ps`) and `cmd` (keyword `cmd`): the rest of the input runs
-  as a command in a new tab of Warp, through a short-lived tab config and
-  `warp://tab_config/<name>`; cmd commands go through `cmd.exe --% /c`. Single-line commands,
-  hidden in read-only mode, recorded in the audit log, not remembered as recent.
+  as a command in a new tab of Warp (or Warp Preview), through a tab config removed half a
+  minute later and `warp://tab_config/<name>`; cmd commands go through
+  `cmd.exe /d /s /c '<command>'`, which hands quotes, `^`, `|`, `&` and `%VAR%` to cmd as typed.
+  One result per command (id from the command); single-line commands without control
+  characters or `{{`, refused ones say why; hidden in read-only mode, recorded in the audit
+  log, not remembered as recent.
 
 ### Twitch
 

@@ -23,8 +23,11 @@ Its design rules:
   without a console window, with two arguments only, `https://www.twitch.tv/<channel>` and
   `best`, for a channel of the current list whose name consists of `a-z`, `0-9` and `_`.
   The sources `powershell` and `cmd` run what the user typed after their keyword, in a new tab
-  of Warp (through a tab config file Scry writes into Warp's own folder); they are local, answer
-  only with their keyword, are hidden in read-only mode and recorded in the audit log. Read-only modes are enforced in the engine (also when forced by the
+  of Warp (through a tab config file Scry writes into Warp's own folder and removes half a
+  minute later); they are local, answer only with their keyword, run only the command of the
+  result chosen (its id is made from the command), are hidden in read-only mode and recorded
+  in the audit log. The audit log keeps the command as typed for its retention: a secret typed
+  into a command is stored there in plain text. Read-only modes are enforced in the engine (also when forced by the
   configuration). Actions that need confirmation run only with a one-time token bound to that
   item and action. Everything that changes a system is written to the audit log before it runs;
   without a writable audit log it does not run. Scry's own commands (settings, reload, quit)

@@ -155,21 +155,36 @@ Results that describe a moment (a calculation, a web search, an open window, a q
 AI tool) are not remembered as recently used.
 
 **PowerShell and cmd.** `ps Get-Service w*` or `cmd dir /s *.log` shows the command as one
-result; Enter runs it in a new tab of [Warp](https://www.warp.dev), in Warp's active window
-(Warp starts if it is not running), where the output stays and the tab can be used on. Further
-action: copy the command. Only with the keyword: a search without it never offers to run
-anything. Scry writes a tab config into Warp's folder (`%APPDATA%\warp\Warp\data\tab_configs`,
+result ("PowerShell · Warp"); Enter runs it in a new tab of [Warp](https://www.warp.dev), in
+Warp's active window (Warp starts if it is not running; Warp Preview is used when only it is
+installed). The output stays and the tab can be used on; it starts in Warp's folder for new
+tabs. Further action: copy the command. Only with the keyword: a search without it never offers
+to run anything. The keywords take the whole input, so `ps remote play` is a PowerShell
+command, not a search for the app; change them under
+[`[providers.<id>]`](configuration.md#providersid) (sources `powershell` and `cmd`) if that is
+in the way (`>` is taken by Scry's own commands).
+
+How it works: Scry writes a tab config into Warp's folder (`%APPDATA%\warp\Warp\data\tab_configs`,
 file `scry-run-<time>-<n>.toml`, its only pane runs the command) and opens
-`warp://tab_config/<name>`; it removes its own tab configs a minute later, as Warp lists every
-tab config in its "+" menu, and never touches others. PowerShell commands run in Warp's shell
-as typed; cmd commands run as `cmd.exe --% /c <command>`, so that quotes, `&` and `|` reach cmd
-unchanged. Both assume PowerShell as Warp's shell, the default on Windows. A command must be a
-single line, at most 4000 characters, without `{{` (Warp would take it for a parameter of the
-tab config and ask for it). Without Warp's folder (Warp not installed, or never started), the
-launcher says so. Running a command changes the system: it is hidden in read-only mode, recorded
-in the audit log (with the command), and not remembered as a recent result. The sources are
-`powershell` and `cmd` under [`[providers.<id>]`](configuration.md#providersid), where their
-keywords can be changed (to `>` for example).
+`warp://tab_config/<name>`. It removes the file half a minute later (Warp lists every tab
+config in its "+" menu; one left over because Scry ended is removed by the next run) and never
+touches other tab configs. PowerShell commands run in Warp's shell as typed. cmd commands run
+as `cmd.exe /d /s /c '<command>'`: in a single-quoted string PowerShell changes nothing, and cmd
+gets the line as typed, with its quotes, `^`, `|`, `&` and `%VAR%`. Both assume PowerShell as
+Warp's shell (the default on Windows; with PowerShell 7 and `$PSNativeCommandArgumentPassing`
+set to `Standard`, quotes inside a cmd command are passed differently). A command must be a
+single line of at most 4000 characters without control characters and without `{{` (Warp
+would take it for a parameter of the tab config); otherwise the result says why and only
+copying is offered. Without Warp's folder (Warp not installed, or never started) the launcher
+says so.
+
+Each command is a result of its own (its id is made from the command), so Enter, and a
+confirmation, always apply to the command shown. Running a command changes the system: it is
+hidden in read-only mode and recorded in the audit log, **with the command as typed, for the
+audit retention (90 days by default)**, so a password typed into a command stays there; it is
+not remembered as a recent result. It runs without asking under the default `confirm =
+"dangerous"`; with `confirm = "changes"` (see [Confirmation](#confirmation)) Scry asks before
+every command.
 
 ## Confirmation
 

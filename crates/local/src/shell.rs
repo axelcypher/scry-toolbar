@@ -7,17 +7,24 @@
 //! stays and the tab can be used on.
 //!
 //! PowerShell commands run in Warp's shell as they are (PowerShell is Warp's shell on Windows).
-//! cmd commands run as `cmd.exe --% /c <command>`: `--%` makes PowerShell hand the rest to cmd
-//! unchanged, so quotes, `&` and `|` mean what they mean in cmd.
+//! cmd commands run as `cmd.exe /d /s /c '<command>'`: in a single-quoted string PowerShell
+//! changes nothing (no `$`, `|`, `&` or `--%` of its own), and cmd gets the line as typed, as
+//! measured for quotes, `^|`, `|`, `&`, `%VAR%` and quoted programs (see [`Shell::pane_command`]).
 //!
-//! The tab configs are Scry's own (`scry-run-*.toml`): each is used once, and the next run
-//! removes those older than a minute, since Warp lists every tab config in its "+" menu. Other
-//! tab configs are never touched. The command is what the user typed, not data of another
-//! system; as it can change anything, the action is hidden in read-only mode and recorded in
-//! the audit log, and using it is not remembered as a recent result.
+//! Every command has a result of its own: its id is made from the command ([`item_id`]), and the
+//! action runs only the command of that id, so a later search can never put another command
+//! under the result that was shown (or confirmed).
+//!
+//! The tab configs are Scry's own (`scry-run-*.toml`): each is removed half a minute after it
+//! was opened (and by the next run, if Scry ended before), since Warp lists every tab config in
+//! its "+" menu. Other tab configs are never touched. The command is what the user typed, not
+//! data of another system; as it can change anything, the action is hidden in read-only mode
+//! and recorded in the audit log (with the command), and using it is not remembered as a recent
+//! result.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -30,8 +37,9 @@ use serde_json::{Value, json};
 
 /// Longest command handed to Warp.
 pub const MAX_COMMAND_CHARS: usize = 4000;
-/// Scry's tab configs older than this are removed by the next run.
-const KEEP: Duration = Duration::from_secs(60);
+/// How long a tab config is kept after Warp was asked to open it (Warp reads it at once; a
+/// Warp that has to start first takes a few seconds).
+const REMOVE_AFTER: Duration = Duration::from_secs(30);
 /// File names of Scry's tab configs: `scry-run-<time>-<n>.toml`.
 const PREFIX: &str = "scry-run-";
 
@@ -68,10 +76,29 @@ impl Shell {
     }
 
     /// What the pane runs in Warp's shell (PowerShell).
+    ///
+    /// cmd: the command goes to `cmd.exe /d /s /c` as one single-quoted PowerShell string, in
+    /// which only a quote is special: `'` and its typographic forms (`‘ ’ ‚ ‛`, which PowerShell
+    /// also takes for one) are doubled. PowerShell hands a string with blanks to cmd in quotes,
+    /// and `/s` takes exactly those off again. A command that is quoted as a whole (`"C:\x y\a.exe"`)
+    /// gets a trailing blank: PowerShell does not add quotes to a string that starts and ends with
+    /// one, and `/s` would take the command's own. `/d`: no AutoRun commands of the registry.
     pub fn pane_command(self, command: &str) -> String {
         match self {
             Self::PowerShell => command.to_owned(),
-            Self::Cmd => format!("cmd.exe --% /c {command}"),
+            Self::Cmd => {
+                let mut quoted = String::with_capacity(command.len() + 8);
+                for c in command.chars() {
+                    quoted.push(c);
+                    if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+                        quoted.push(c);
+                    }
+                }
+                if command.len() > 1 && command.starts_with('"') && command.ends_with('"') {
+                    quoted.push(' ');
+                }
+                format!("cmd.exe /d /s /c '{quoted}'")
+            }
         }
     }
 }
@@ -86,6 +113,8 @@ pub enum Refusal {
     /// `{{…}}` would be taken by Warp as a parameter of the tab config and asked for.
     Braces,
     TooLong,
+    /// A control character (other than a tab) would reach the terminal as a key.
+    Control,
 }
 
 impl Refusal {
@@ -99,6 +128,8 @@ impl Refusal {
             (Self::Braces, false) => "\"{{\" is not possible (Warp would take it for a parameter)",
             (Self::TooLong, true) => "Der Befehl ist zu lang (höchstens 4000 Zeichen)",
             (Self::TooLong, false) => "The command is too long (4000 characters at most)",
+            (Self::Control, true) => "Der Befehl enthält Steuerzeichen",
+            (Self::Control, false) => "The command contains control characters",
         }
     }
 }
@@ -114,6 +145,8 @@ pub fn check_command(command: &str) -> Result<&str, Refusal> {
         Err(Refusal::Braces)
     } else if c.chars().count() > MAX_COMMAND_CHARS {
         Err(Refusal::TooLong)
+    } else if c.chars().any(|ch| ch.is_control() && ch != '\t') {
+        Err(Refusal::Control)
     } else {
         Ok(c)
     }
@@ -136,6 +169,15 @@ fn toml_string(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The id of the result for `command` of `shell`: the command itself decides it (see the module
+/// documentation).
+pub fn item_id(shell: Shell, command: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    shell.id().hash(&mut h);
+    command.hash(&mut h);
+    format!("run/{:016x}", h.finish())
 }
 
 /// At most `max` characters of `s`, with "…" when cut.
@@ -183,8 +225,10 @@ pub trait Terminal: Send + Sync + std::fmt::Debug {
 
 /// Warp, through a tab config and its `warp://` address.
 pub struct Warp {
-    /// `%APPDATA%\warp\Warp\data\tab_configs`.
+    /// `%APPDATA%\warp\Warp\data\tab_configs` (Warp Preview: `WarpPreview`).
     folder: Option<PathBuf>,
+    /// `warp`, or `warppreview` for Warp Preview.
+    scheme: &'static str,
     platform: Arc<dyn Platform>,
     counter: AtomicU64,
 }
@@ -198,30 +242,43 @@ impl std::fmt::Debug for Warp {
 }
 
 impl Warp {
-    /// The Warp of the signed-in user (stable channel).
+    /// The Warp of the signed-in user: the stable channel, else Warp Preview.
     pub fn new(platform: Arc<dyn Platform>) -> Self {
-        let folder = std::env::var_os("APPDATA").map(|a| {
-            PathBuf::from(a)
-                .join("warp")
-                .join("Warp")
-                .join("data")
-                .join("tab_configs")
-        });
-        Self::with_folder(folder, platform)
+        let folder = |channel: &str| {
+            std::env::var_os("APPDATA").map(|a| {
+                PathBuf::from(a)
+                    .join("warp")
+                    .join(channel)
+                    .join("data")
+                    .join("tab_configs")
+            })
+        };
+        let stable = folder("Warp");
+        let preview = folder("WarpPreview");
+        if !stable.as_deref().is_some_and(Path::is_dir)
+            && preview.as_deref().is_some_and(Path::is_dir)
+        {
+            return Self {
+                scheme: "warppreview",
+                ..Self::with_folder(preview, platform)
+            };
+        }
+        Self::with_folder(stable, platform)
     }
 
-    /// With another folder of tab configs (tests).
+    /// With another folder of tab configs (tests); the address is `warp://`.
     pub fn with_folder(folder: Option<PathBuf>, platform: Arc<dyn Platform>) -> Self {
         Self {
             folder,
+            scheme: "warp",
             platform,
             counter: AtomicU64::new(0),
         }
     }
 
-    /// Removes Scry's tab configs older than [`KEEP`]; a file that cannot be removed now is
-    /// left for the next run.
-    fn clean(folder: &std::path::Path) {
+    /// Removes Scry's tab configs older than [`REMOVE_AFTER`] (left over when Scry ended
+    /// before it removed them); a file that cannot be removed now is left for the next run.
+    fn clean(folder: &Path) {
         let Ok(entries) = std::fs::read_dir(folder) else {
             return;
         };
@@ -236,7 +293,7 @@ impl Warp {
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age >= KEEP);
+                .is_some_and(|age| age >= REMOVE_AFTER);
             if old && let Err(err) = std::fs::remove_file(e.path()) {
                 tracing::debug!(file = %name, error = %err, "Scry tab config not removed");
             }
@@ -259,14 +316,32 @@ impl Terminal for Warp {
             "{PREFIX}{millis}-{}",
             self.counter.fetch_add(1, Ordering::Relaxed)
         );
-        std::fs::write(
-            folder.join(format!("{stem}.toml")),
-            tab_config(shell, command),
-        )
-        .map_err(|e| TerminalError::Failed(e.to_string()))?;
-        self.platform
-            .open(&format!("warp://tab_config/{stem}"))
-            .map_err(|e| TerminalError::Failed(e.to_string()))
+        let file = folder.join(format!("{stem}.toml"));
+        std::fs::write(&file, tab_config(shell, command))
+            .map_err(|e| TerminalError::Failed(e.to_string()))?;
+        let opened = self
+            .platform
+            .open(&format!("{}://tab_config/{stem}", self.scheme))
+            .map_err(|e| TerminalError::Failed(e.to_string()));
+        // Removed once Warp has read it (at once if Warp could not be asked): it would stay in
+        // Warp's "+" menu, the command in plain text and runnable with one click.
+        let delay = if opened.is_ok() {
+            REMOVE_AFTER
+        } else {
+            Duration::ZERO
+        };
+        let removal = std::thread::Builder::new()
+            .name("scry-warp-tab-config".to_owned())
+            .spawn(move || {
+                std::thread::sleep(delay);
+                if let Err(e) = std::fs::remove_file(&file) {
+                    tracing::debug!(error = %e, "Scry tab config not removed");
+                }
+            });
+        if let Err(e) = removal {
+            tracing::debug!(error = %e, "Scry tab config is removed by the next run");
+        }
+        opened
     }
 }
 
@@ -313,15 +388,11 @@ impl Provider for ShellProvider {
         if typed.is_empty() {
             return Ok(Vec::new());
         }
-        let item = Item::new("run", typed).icon(Icon::Builtin("terminal".to_owned()));
-        let what = if self.german {
-            format!("In Warp mit {name} ausführen")
-        } else {
-            format!("Run in Warp with {name}")
-        };
+        // The subtitle names the shell, not the action: in read-only mode Enter only copies.
         let mut item = match check_command(typed) {
-            Ok(command) => item
-                .subtitle(what)
+            Ok(command) => Item::new(item_id(self.shell, command), command)
+                .icon(Icon::Builtin("terminal".to_owned()))
+                .subtitle(format!("{name} · Warp"))
                 .action(Action::invoke(
                     "run",
                     self.tr("In Warp ausführen", "Run in Warp"),
@@ -333,7 +404,16 @@ impl Provider for ShellProvider {
                     self.tr("Befehl kopieren", "Copy command"),
                     command,
                 )),
-            Err(refusal) => item.subtitle(refusal.text(self.german)),
+            // Shown with the reason (a result without an action would not be shown at all);
+            // the text can still be copied.
+            Err(refusal) => Item::new(item_id(self.shell, typed), typed)
+                .icon(Icon::Builtin("terminal".to_owned()))
+                .subtitle(refusal.text(self.german))
+                .action(Action::copy(
+                    "copy",
+                    self.tr("Text kopieren", "Copy text"),
+                    typed,
+                )),
         };
         item.relevance = Some(1.0);
         Ok(vec![item])
@@ -345,7 +425,7 @@ impl Provider for ShellProvider {
         command: &str,
         args: &Value,
     ) -> Result<ActionOutcome, ProviderError> {
-        if item_id != "run" || command != "run" {
+        if command != "run" {
             return Err(ProviderError::invalid(format!(
                 "{item_id:?} has no action {command:?}"
             )));
@@ -353,6 +433,12 @@ impl Provider for ShellProvider {
         let typed = args.get("command").and_then(Value::as_str).unwrap_or("");
         let command =
             check_command(typed).map_err(|r| ProviderError::invalid(r.text(self.german)))?;
+        // Only the command of the result that was chosen.
+        if item_id != self::item_id(self.shell, command) {
+            return Err(ProviderError::invalid(format!(
+                "{item_id:?} is not the result of this command"
+            )));
+        }
         let terminal = Arc::clone(&self.terminal);
         let shell = self.shell;
         let owned = command.to_owned();
@@ -407,9 +493,11 @@ mod tests {
             "{cfg}"
         );
         assert!(cfg.contains("type = \"terminal\""), "{cfg}");
-        let cmd = tab_config(Shell::Cmd, r#"dir "C:\Program Files" & echo ok"#);
+        let cmd = tab_config(Shell::Cmd, r#"dir "C:\Program Files" & echo it's"#);
         assert!(
-            cmd.contains(r#"commands = ["cmd.exe --% /c dir \"C:\\Program Files\" & echo ok"]"#),
+            cmd.contains(
+                r#"commands = ["cmd.exe /d /s /c 'dir \"C:\\Program Files\" & echo it''s'"]"#
+            ),
             "{cmd}"
         );
         // A long command gets a short title; a control character is escaped.
@@ -460,7 +548,7 @@ mod tests {
         assert_eq!(written.len(), 1, "{written:?}");
         let stem = written[0].trim_end_matches(".toml");
         let text = std::fs::read_to_string(dir.path().join(&written[0])).unwrap();
-        assert!(text.contains("cmd.exe --% /c ver"), "{text}");
+        assert!(text.contains("cmd.exe /d /s /c 'ver'"), "{text}");
         assert_eq!(
             *platform.calls.lock(),
             [PlatformCall::Open(format!("warp://tab_config/{stem}"))]
@@ -513,15 +601,21 @@ mod tests {
         assert_eq!(items.len(), 1);
         let it = &items[0];
         assert_eq!(it.title, "Get-Service w*");
-        assert_eq!(
-            it.subtitle.as_deref(),
-            Some("In Warp mit PowerShell ausführen")
-        );
+        assert_eq!(it.id, item_id(Shell::PowerShell, "Get-Service w*"));
+        assert_eq!(it.subtitle.as_deref(), Some("PowerShell · Warp"));
         assert_eq!(it.actions[0].risk, Risk::Change);
         assert!(
             matches!(&it.actions[1].kind, ActionKind::Copy { text } if text == "Get-Service w*")
         );
-        p.execute("run", "run", &json!({ "command": "Get-Service w*" }))
+        // Another command under this result's id is refused; the ids differ by command.
+        let e = p
+            .execute(&it.id, "run", &json!({ "command": "Stop-Computer" }))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("not the result"), "{}", e.message);
+        assert_ne!(it.id, item_id(Shell::PowerShell, "Stop-Computer"));
+        assert_ne!(it.id, item_id(Shell::Cmd, "Get-Service w*"));
+        p.execute(&it.id, "run", &json!({ "command": "Get-Service w*" }))
             .await
             .unwrap();
         assert_eq!(
@@ -544,7 +638,14 @@ mod tests {
         let rec = Arc::new(Recorder::default());
         let p = ShellProvider::new(Shell::Cmd, rec.clone(), false);
         let items = p.search(&q("cmd", "echo {{x}}")).await.unwrap();
-        assert!(items[0].actions.is_empty());
+        // Shown with the reason; only copying is offered.
+        let ids: Vec<_> = items[0].actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["copy"]);
+        let bell = p.search(&q("cmd", "echo \u{7}")).await.unwrap();
+        assert_eq!(
+            bell[0].subtitle.as_deref(),
+            Some("The command contains control characters")
+        );
         assert!(
             items[0]
                 .subtitle
@@ -560,10 +661,7 @@ mod tests {
         assert!(p.execute("x", "run", &json!({})).await.is_err());
         assert!(rec.runs.lock().is_empty());
         let items = p.search(&q("cmd", "dir")).await.unwrap();
-        assert_eq!(
-            items[0].subtitle.as_deref(),
-            Some("Run in Warp with Command Prompt")
-        );
+        assert_eq!(items[0].subtitle.as_deref(), Some("Command Prompt · Warp"));
     }
 
     #[tokio::test]
@@ -574,7 +672,11 @@ mod tests {
         });
         let p = ShellProvider::new(Shell::PowerShell, rec, true);
         let e = p
-            .execute("run", "run", &json!({ "command": "dir" }))
+            .execute(
+                &item_id(Shell::PowerShell, "dir"),
+                "run",
+                &json!({ "command": "dir" }),
+            )
             .await
             .unwrap_err();
         assert!(
