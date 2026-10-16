@@ -37,6 +37,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, UI-Politur) | 10 | 8.3 | nicht bestanden | [phase-2-attempt-10.md](phase-2-attempt-10.md) |
 | 2 – Launcher shell (Nachtrag, UI-Politur) | 11 | 8.8 | bestanden | [phase-2-attempt-11.md](phase-2-attempt-11.md) |
 | 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 12 | 7.9 | nicht bestanden | [phase-2-attempt-12.md](phase-2-attempt-12.md) |
+| 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 13 | 8.6 | bestanden | [phase-2-attempt-13.md](phase-2-attempt-13.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -230,6 +231,38 @@ Offen:
 - Aus Versuch 11, 9 und 7 unverändert.
 - Reviewer-Tests: `review-tests/phase-2-attempt-12.test.ts` (nach `ui/src/review/`):
   6 Gegenproben, 4 `befund_`-Tests (M1 zweimal, M2, N1).
+
+**Phase 2, Nachtrag Auswahl beim Suchen (Stand nach Versuch 13, Note 8.6):** bestanden. Geprüft
+wurde `6c4f295` auf `launcher-selection`, Behebung `9c1f06a..6c4f295`.
+
+Behoben:
+
+- P2v12-M1: Panel, Rückfrage und `Alt+Zahl` halten ihr Ergebnis bei Updates.
+- P2v12-M2 im Code: Der Zeiger wird im ganzen Fenster verfolgt. Nach dem Verlassen und nach dem
+  Anzeigen ist er unbekannt. Die erste Bewegung danach zeichnet nur auf; gemessen ist das genau
+  ein Ereignis.
+- P2v12-N1, N3 und der größte Teil von N4.
+
+Die Beschwerde („springt zum Ende der Liste“) ist auf allen gefundenen Wegen behoben. Die
+Anpassung des übernommenen M2-Tests (`mouseout` vorher) ist zulässig.
+
+Offen (vor dem Merge empfohlen):
+
+- Mittel, schon vorher so: Die Maus wechselt das Ergebnis des offenen Aktionspanels. Das Panel
+  liegt über den Zeilen. Gestreifte Zeilen werden gewählt, und Klick oder `Enter` führen dort aus
+  (gemessen) (P2v13-M1).
+- Niedrig:
+  - Der Zeiger wird beim Verbergen nicht vergessen. `w.show()` kommt vor `launcher-shown`, also
+    kann die Bewegung beim Erscheinen mit dem alten Zeiger wählen. Abgeleitet (N1).
+  - Die Behebung von M2 hängt an `mouseout` mit `relatedTarget === null`. Im echten Fenster ist
+    das nicht bestätigt. Vorschlag: den Zeiger nach jedem Update neu „scharf“ machen (N2).
+  - Fällt das Ergebnis des offenen Panels heraus, führt das Panel die Aktion auf dem Ergebnis an
+    derselben Stelle aus. Folge von P2v12-N2, das ebenfalls offen bleibt (N3).
+  - Kleinigkeiten: Die Maus schließt eine Rückfrage nicht; die Rückfrage folgt `selected` statt
+    `itemId`; der Doku-Satz zum Anzeigen fehlt; Tests des Autors fehlen (N4).
+- Aus Versuch 11, 9 und 7 unverändert.
+- Reviewer-Tests: `review-tests/phase-2-attempt-13.test.ts` (nach `ui/src/review/`):
+  6 Gegenproben, 4 `befund_`-Tests (M1, N1, N2, N3).
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
