@@ -23,11 +23,11 @@ This document describes the code as it is. Parts that later phases add are marke
 
 ```text
 scry.exe (resident, tray)                         scryctl.exe (CLI)
- ├─ Tauri shell: launcher window, settings window  │  show [query] · status · reload
- ├─ Engine: query → providers → ranked results     │  secrets set/get/delete · config check
+ ├─ Tauri shell: launcher window, settings window  │  show [query] · settings · status · reload
+ ├─ Engine: query → providers → ranked results     │  (secrets list/set/delete, config check: local)
  ├─ Status hub: periodic health polling             └──── named pipe ────┐
  ├─ IPC server (named pipe, per user) ◀─────────────────────────────────┘
- │                                       ◀──── Tessera bar (status widget)
+ │                                         Tessera bar: `custom` widget runs `scryctl status --bar`
  ├─ Child processes on demand: claude / codex CLI
  └─ Everything (its own process, started by the user or on request):
     queried over its window-message IPC (WM_COPYDATA)
@@ -46,7 +46,9 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 | `scry-local` | config, core, win (Windows only) | Local providers: applications, files (Everything), Obsidian, calculator, web search, system commands, windows, recently copied. Platform-neutral logic behind small traits (`AppCatalog`, `FileIndex`, `SystemControl`, `WindowSource`), Windows backends in `*_win.rs`. |
 | `scry-integrations` *(phases 4–5)* | core, net, secrets, … | One module per homelab system. |
 | `scry-ai` | config, core, win (Windows only) | Claude Code and Codex through their command line programs: locating, argument vectors, JSON line parsers, the runner (job object, limits), conversations in memory, the launcher providers `ai`, `cc`, `cx`. |
-| `scry-status`, `scry-ipc` *(phases 4, 7)* | | Status hub, named pipe. |
+| `scry-status` | core | Status hub: polling, confirmation of bad states, history, snapshots. |
+| `scry-ipc` | – | The protocol between `scry.exe` and `scryctl` and its transport: the per-user named pipe with its security checks. |
+| `scry-cli` | common, config, ipc, secrets | `scryctl`. |
 | `app/` | everything above | Tauri glue: commands, events, windows, tray. |
 
 `scry-core` knows no concrete provider; it uses `scry-net` and `scry-secrets` only to translate
@@ -131,10 +133,15 @@ Integrations that implement a status source report health entries (`ok`, `degrad
 `unknown`). The hub polls each source on its own interval, debounces flapping, keeps a short
 history and emits change events to the launcher, the tray and the IPC channel.
 
-## IPC *(phase 7)*
+## IPC
 
-Same conventions as `tessera-ipc`: a per-user named pipe, DACL limited to the user and `SYSTEM`,
-one JSON document per line.
+Same conventions as `tessera-ipc`: a named pipe per user and session
+(`\\.\pipe\scry-<session>-<user SID>`), DACL limited to the user and `SYSTEM`, a medium
+integrity label, remote clients rejected, the first instance only, and clients that check the
+server's user and integrity before sending. One JSON document per line, one request per
+connection. `app/src/ipc.rs` answers `ping`, `status`, `show`, `settings` and `reload` with the
+same code paths as the tray and the launcher. Details: [scryctl › IPC](scryctl.md#ipc); the
+Tessera bar: [tessera.md](tessera.md).
 
 ## AI
 

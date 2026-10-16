@@ -72,6 +72,8 @@ pub struct AppState {
     pub quitting: AtomicBool,
     /// Questions to Claude Code and Codex, and the conversations (in memory only).
     pub ai: scry_ai::AiHub,
+    /// Ends the IPC server when Scry exits.
+    pub ipc_shutdown: tokio_util::sync::CancellationToken,
 }
 
 impl std::fmt::Debug for AppState {

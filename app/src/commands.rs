@@ -27,18 +27,16 @@ type S<'a> = State<'a, Arc<AppState>>;
 
 /// Prefix of Scry's own credentials. The settings window can only list, write and delete these;
 /// other programs' entries in the Credential Manager stay out of reach.
-pub const CREDENTIAL_PREFIX: &str = "scry/";
+pub const CREDENTIAL_PREFIX: &str = scry_secrets::SCRY_PREFIX;
 
 /// Checks that a credential target belongs to Scry.
 pub fn check_target(target: &str) -> Result<&str, CommandError> {
-    let t = target.trim();
-    match t.strip_prefix(CREDENTIAL_PREFIX) {
-        Some(rest) if !rest.trim().is_empty() && !t.contains(['\r', '\n']) => Ok(t),
-        _ => Err(CommandError::new(
+    scry_secrets::scry_target(target).ok_or_else(|| {
+        CommandError::new(
             "foreign-credential",
             format!("only entries starting with {CREDENTIAL_PREFIX} can be changed here"),
-        )),
-    }
+        )
+    })
 }
 
 /// Checks the address of a certificate inspection: an `https` URL with a host.

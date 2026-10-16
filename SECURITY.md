@@ -181,6 +181,33 @@ Its design rules:
   rights as the status, and show the result as text; the command is not available to the
   launcher.
 
+## IPC and scryctl
+
+`scry.exe` serves a named pipe for `scryctl` and the Tessera bar ([scryctl › IPC](docs/scryctl.md#ipc)).
+
+- **Only this user reaches it.** The pipe's DACL admits the user and `SYSTEM`; a medium
+  integrity label keeps sandboxed processes (low integrity) out; clients on other computers are
+  rejected; the name contains the session and the user SID.
+- **No pipe squatting.** Scry creates the first instance of its name only: if another process
+  took the name, Scry's server does not start rather than share requests with it. `scryctl`
+  connects with the identification level only and talks to the pipe only after checking that
+  the server process runs as the same user at medium integrity or above.
+- **Little to ask.** The pipe offers `ping`, `status`, `show` (with a query to type in),
+  `settings` and `reload`: nothing that runs an action, changes a system or the configuration,
+  or returns a secret. A query shown in the launcher only fills the search field; running a
+  result still needs Enter. Requests are limited to 64 KiB, answers to 1 MiB, a client has 5 s
+  to send its request, and at most 8 connections are served at once.
+- **Credentials from the command line.** `scryctl secrets set` writes to the Windows Credential
+  Manager directly (Scry need not run), only under names starting with `scry/`, reads the value
+  without echo or from stdin, and never prints a value; `secrets list` prints names only.
+
+## Installer and signing
+
+The MSI installs per machine into `C:\Program Files\Scry` and adds that folder to the system
+`PATH` (for `scryctl`). Releases are not signed yet: `packaging/sign.ps1` signs the programs and
+then the MSI when a certificate is provided (`SCRY_SIGN_PFX`), see
+[releasing](docs/releasing.md). `dist/SHA256SUMS.txt` lists the checksum of the MSI.
+
 ## Reporting a vulnerability
 
 This is a personal project. Please open a private security advisory on the GitHub repository

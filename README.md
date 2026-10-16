@@ -8,9 +8,10 @@ result.
 > **Status:** phases 1–6 of 7 are done and reviewed: launcher, settings, hotkey, tray, local
 > sources (applications, files via Everything, Obsidian, calculator, web search, system commands,
 > windows, recent copies), the homelab integrations with the status overview, and Claude Code and
-> Codex through their command line programs. Phase 7 (named pipe and `scryctl`, Tessera status
-> bar, installer, release) is deferred. To try it, see [Trying Scry](docs/testing.md); open review
-> points are in [reviews](docs/reviews/README.md).
+> Codex through their command line programs. Phase 7 adds `scryctl` over a per-user named pipe,
+> the Tessera bar widget, the MSI installer, a signing hook and the release workflow (in review).
+> [Installation](docs/installation.md), [scryctl](docs/scryctl.md), [Tessera bar](docs/tessera.md),
+> [trying Scry](docs/testing.md); open review points are in [reviews](docs/reviews/README.md).
 > See the [roadmap](docs/roadmap.md), [using the launcher](docs/launcher.md) and
 > [the settings window](docs/settings.md).
 
@@ -40,9 +41,12 @@ result.
 | `crates/core` | Search engine: providers, routing, ranking, actions, history, audit |
 | `crates/win` | Windows: shell, clipboard, hotkey, focus, fullscreen, monitors, autostart, theme, job objects |
 | `crates/ai` | Claude Code and Codex through their command line programs ([AI tools](docs/ai.md)) |
+| `crates/ipc` | The named pipe between `scry.exe` and `scryctl` ([IPC](docs/scryctl.md#ipc)) |
+| `crates/cli` | `scryctl` ([scryctl](docs/scryctl.md)) |
 | `app/` | Tauri application `scry.exe`: windows, tray, commands, built-in providers |
 | `ui/` | Svelte 5 + TypeScript user interface (launcher and settings) |
-| `docs/` | [Architecture](docs/architecture.md), [configuration](docs/configuration.md), [roadmap](docs/roadmap.md), [reviews](docs/reviews/README.md) |
+| `docs/` | [Architecture](docs/architecture.md), [configuration](docs/configuration.md), [roadmap](docs/roadmap.md), [releasing](docs/releasing.md), [reviews](docs/reviews/README.md) |
+| `packaging/`, `scripts/` | Signing hook, WiX fragment, the installer build ([releasing](docs/releasing.md)) |
 | `examples/` | Example configuration |
 | `schema/` | JSON schema of `scry.toml` (generated) |
 

@@ -11,7 +11,9 @@ pub mod vault;
 
 use std::sync::Arc;
 
-pub use credman::{CredentialInfo, CredentialStore, MemoryStore, platform_store};
+pub use credman::{
+    CredentialInfo, CredentialStore, MemoryStore, SCRY_PREFIX, platform_store, scry_target,
+};
 pub use error::SecretError;
 pub use scry_config::SecretRef;
 pub use secret::SecretString;

@@ -15,8 +15,10 @@ is done at a grade of 8.5 or better.
 
 **State (2026-10-16):** phases 1–6 passed their reviews (latest grades in
 [reviews/README.md](reviews/README.md)); the fixes after the last reviews of phases 5 and 6 still
-wait for their follow-up review. Phase 7 is deferred until the current state has been tried; until then there is no `scryctl`,
-no named pipe for the Tessera bar and no installer ([Trying Scry](testing.md)).
+wait for their follow-up review. Phase 7 was deferred on 2026-10-16 while the current state was tried, and resumed afterwards:
+`scry-ipc` (named pipe), `scryctl`, the Tessera bar widget through `scryctl status --bar`, the
+MSI with `scryctl` on `PATH`, the signing hook and the release workflow
+([installation](installation.md), [releasing](releasing.md)).
 
 ## Integration inventory
 

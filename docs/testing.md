@@ -1,7 +1,8 @@
 # Trying Scry
 
-Scry has no installer yet (that is phase 7, deferred). To try it, build `scry.exe` and start it
-directly.
+The installer is built with [`scripts/release.ps1`](releasing.md) (see
+[installation](installation.md)). For a quick try without installing, build `scry.exe` and start
+it directly.
 
 ## Build
 
@@ -55,5 +56,5 @@ stand-in program; these points can only be checked with a real question:
 ## Known gaps
 
 The open review points are listed under "Offene Punkte" in
-[reviews/README.md](reviews/README.md). Phase 7 (named pipe and `scryctl`, Tessera status bar,
-installer, signing, release workflow) is deferred.
+[reviews/README.md](reviews/README.md). Releases are not signed yet (see
+[releasing](releasing.md#code-signing)).

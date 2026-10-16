@@ -7,6 +7,7 @@ mod commands;
 mod commands_app;
 mod errors;
 mod icons;
+mod ipc;
 mod launcher;
 mod navigation;
 mod reload;
@@ -196,6 +197,7 @@ pub fn run() -> Result<(), StartError> {
         remote_icons: remote_icons::RemoteIcons::default(),
         tray_language: Mutex::new(""),
         quitting: AtomicBool::new(false),
+        ipc_shutdown: tokio_util::sync::CancellationToken::new(),
         ai,
     });
 
@@ -278,6 +280,7 @@ pub fn run() -> Result<(), StartError> {
             }
             reload::register_providers(&handle, &state);
             status::forward(&handle, &state);
+            ipc::start(&handle, state.ipc_shutdown.clone());
             reload::register_hotkey(&state);
             reload::watch(&handle, &state);
             reload::sync_autostart(&state, &state.config());
@@ -369,6 +372,7 @@ pub fn run() -> Result<(), StartError> {
         }
         RunEvent::Exit => {
             tracing::info!("Scry exiting");
+            handle.state::<Arc<AppState>>().ipc_shutdown.cancel();
             LOG_GUARD.lock().take();
         }
         _ => {}

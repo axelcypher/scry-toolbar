@@ -19,6 +19,19 @@ use crate::secret::SecretString;
 /// Maximum size of a credential blob (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
 pub const MAX_BLOB_BYTES: usize = 5 * 512;
 
+/// Prefix of the credentials Scry writes; the settings window and `scryctl` change no others.
+pub const SCRY_PREFIX: &str = "scry/";
+
+/// `target` without surrounding blanks if Scry may write or delete it: it starts with
+/// [`SCRY_PREFIX`], has a name after it and no line breaks.
+pub fn scry_target(target: &str) -> Option<&str> {
+    let t = target.trim();
+    match t.strip_prefix(SCRY_PREFIX) {
+        Some(rest) if !rest.trim().is_empty() && !t.contains(['\r', '\n']) => Some(t),
+        _ => None,
+    }
+}
+
 /// Metadata of a stored credential (never the secret).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CredentialInfo {

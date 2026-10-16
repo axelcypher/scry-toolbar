@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Phase 7 – Status IPC and release
+
+- `scry-ipc`: a named pipe per user and session (`\\.\pipe\scry-<session>-<user SID>`) with a
+  DACL for the user and `SYSTEM`, a medium integrity label, remote clients rejected and the
+  first instance only; clients check the server's user and integrity before sending. One JSON
+  line per request (64 KiB) and answer (1 MiB), one request per connection, 5 s to send it, at
+  most 8 connections at once. Requests: `ping`, `status`, `show`, `settings`, `reload`.
+- `scry.exe` serves the pipe (`app/src/ipc.rs`) with the code paths of the tray and the launcher;
+  the status answer adds a short form for status bars.
+- `scryctl` (`crates/cli`): `show`, `settings`, `reload`, `status [--json|--bar]`, `ping`,
+  `secrets list|set|delete` (directly in the Credential Manager, only `scry/…`, the value typed
+  without echo or piped) and `config check`; exit code 3 when Scry is not running.
+- Tessera bar: a `custom` widget runs `scryctl status --bar` ([docs/tessera.md](docs/tessera.md)).
+- Installer: `scripts/release.ps1` builds the MSI with `scryctl` and puts the install folder on
+  `PATH`; `packaging/sign.ps1` signs the programs and the MSI when a certificate is given;
+  `.github/workflows/release.yml` checks, builds and publishes a tagged release.
+- The check whether a credential belongs to Scry (`scry/…`) moved to `scry-secrets`, shared by
+  the settings window and `scryctl`.
+
 ### Fixes
 
 - The app no longer ends right after its start: the synchronous `search` command started the

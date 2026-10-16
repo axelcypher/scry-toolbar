@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Puts Scry's folder on the system PATH, so that `scryctl` works in any console and in the
+     Tessera bar's `custom` widgets. Removed again on uninstall. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="ScryOnPath" Guid="6B0E9E6C-3F2B-4D6E-9C1A-5A3E2B7D41C8" KeyPath="yes">
+        <Environment Id="ScryPathEntry" Name="PATH" Value="[INSTALLDIR]" Action="set" Part="last" System="yes" Permanent="no" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

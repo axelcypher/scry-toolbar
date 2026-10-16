@@ -3744,6 +3744,7 @@ dependencies = [
 name = "scry-app"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "indexmap 2.14.2",
  "parking_lot",
  "scry-ai",
@@ -3751,6 +3752,7 @@ dependencies = [
  "scry-config",
  "scry-core",
  "scry-integrations",
+ "scry-ipc",
  "scry-local",
  "scry-net",
  "scry-secrets",
@@ -3763,8 +3765,26 @@ dependencies = [
  "tauri-plugin-single-instance",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "scry-cli"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "parking_lot",
+ "scry-common",
+ "scry-config",
+ "scry-ipc",
+ "scry-secrets",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "windows",
 ]
 
 [[package]]
@@ -3845,6 +3865,20 @@ dependencies = [
  "tracing",
  "url",
  "wiremock",
+]
+
+[[package]]
+name = "scry-ipc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

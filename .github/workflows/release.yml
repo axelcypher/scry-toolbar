@@ -1,0 +1,102 @@
+name: Release
+
+# A pushed tag v<version> builds, checks and publishes the installer; started by hand it builds
+# and keeps the files as an artifact only. See docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  release:
+    name: Build the installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1 (master, 2026-10)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy, rustfmt
+
+      - name: The tag matches the versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'.Substring(1)
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $tauri = (Get-Content app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $npm = (Get-Content ui/package.json -Raw | ConvertFrom-Json).version
+          foreach ($v in @($cargo, $tauri, $npm)) {
+            if ($v -ne $tag) { throw "tag $tag, but Cargo.toml $cargo, tauri.conf.json $tauri, package.json $npm" }
+          }
+
+      - name: User interface (check, test)
+        working-directory: ui
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+      - name: Rust (format, clippy, test)
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked --no-fail-fast
+
+      - name: Signing certificate
+        env:
+          PFX: ${{ secrets.SCRY_SIGN_PFX_BASE64 }}
+        if: env.PFX != ''
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
+          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
+          "SCRY_SIGN_PFX=$path" >> $env:GITHUB_ENV
+
+      - name: Installer
+        env:
+          SCRY_SIGN_PASSWORD: ${{ secrets.SCRY_SIGN_PASSWORD }}
+        shell: pwsh
+        run: ./scripts/release.ps1 -SkipUi
+
+      - name: Remove the certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'scry-sign.pfx')
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scry-installer
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $pre = if ($tag -match '-') { '--prerelease' } else { $null }
+          gh release create $tag (Get-ChildItem dist/*.msi).FullName dist/SHA256SUMS.txt --title "Scry $($tag.Substring(1))" --generate-notes $pre

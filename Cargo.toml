@@ -11,6 +11,8 @@ members = [
     "crates/status",
     "crates/integrations",
     "crates/ai",
+    "crates/ipc",
+    "crates/cli",
     "app",
 ]
 
@@ -35,6 +37,7 @@ scry-local = { path = "crates/local" }
 scry-status = { path = "crates/status" }
 scry-integrations = { path = "crates/integrations" }
 scry-ai = { path = "crates/ai" }
+scry-ipc = { path = "crates/ipc" }
 
 anyhow = "1.0"
 async-trait = "0.1"
