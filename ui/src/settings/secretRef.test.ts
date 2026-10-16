@@ -12,6 +12,10 @@ describe('secret references', () => {
     expect(secretRefProblem('credman', 'scry/proxmox')).toBeNull();
     expect(secretRefProblem('credman', '')).toBe('secret.problem.credman-empty');
     expect(secretRefProblem('credman', 'x'.repeat(257))).toBe('secret.problem.credman-long');
+    // Bytes count, as in the backend: 128 umlauts are 256 bytes, 129 are too many.
+    expect(secretRefProblem('credman', 'ä'.repeat(128))).toBeNull();
+    expect(secretRefProblem('credman', 'ä'.repeat(129))).toBe('secret.problem.credman-long');
+    expect(secretRefProblem('credman', 'scry/a\u0085b')).toBe('secret.problem.credman-long');
     expect(secretRefProblem('env', 'SCRY_PROXMOX_TOKEN')).toBeNull();
     expect(secretRefProblem('env', '_X1')).toBeNull();
     for (const bad of ['scry/proxmox', '1ABC', 'MY-TOKEN', '']) expect(secretRefProblem('env', bad), bad).toBe('secret.problem.env-name');
@@ -48,9 +52,11 @@ describe('describePath', () => {
       'Integrationen › Home Assistant › Eintrag 2 › Token',
     );
     expect(describePath('vault.token', schema, {}, 'de')).toBe('Vault › Token');
+    expect(describePath('files.exclude', schema, {}, 'de')).toMatch(/^Lokale Quellen › Dateien \(Everything\) › /);
+    expect(describePath('providers.files.weight', schema, {}, 'de')).toMatch(/^Quellen › Dateien \(Everything\) › /);
     setLanguage('en');
     expect(describePath('integrations.homeassistant[0].token', schema, config, 'en')).toBe(
-      'Integrations › Home Assistant › „ha“ › Token',
+      'Integrations › Home Assistant › "ha" › Token',
     );
   });
 

@@ -30,8 +30,12 @@ export function secretRefProblem(scheme: SecretScheme, rest: string): TextKey | 
   switch (scheme) {
     case 'credman':
       if (r === '') return 'secret.problem.credman-empty';
+      // As `scry_config::SecretRef`: at most 256 bytes of UTF-8, no control characters
+      // (`char::is_control`: U+0000–U+001F and U+007F–U+009F).
       // eslint-disable-next-line no-control-regex
-      if (r.length > 256 || /[\u0000-\u001f\u007f]/.test(r)) return 'secret.problem.credman-long';
+      if (new TextEncoder().encode(r).length > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(r)) {
+        return 'secret.problem.credman-long';
+      }
       return null;
     case 'env':
       return /^[A-Za-z_][A-Za-z0-9_]*$/.test(r) ? null : 'secret.problem.env-name';

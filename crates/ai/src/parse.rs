@@ -326,10 +326,19 @@ impl StreamParser for ClaudeParser {
     }
 }
 
-/// Codex items that run a command, change a file or call an MCP tool. Without file access Scry
-/// switches the tools behind them off; `unified_exec` cannot be switched off in every Codex
-/// version, so an item of these kinds fails the question and Scry ends the program at once.
-const CODEX_TOOL_ITEMS: [&str; 3] = ["command_execution", "file_change", "mcp_tool_call"];
+/// The Codex items an answer consists of: text, reasoning, web searches, its plan and warnings.
+/// Every other item (a command, a file change, an MCP tool, a sub-agent, a kind a newer Codex
+/// adds) fails the question, and Scry ends the program at once: the switches in
+/// [`crate::args`] are not a guarantee (`unified_exec` stays on in Codex 0.160.1).
+const CODEX_ANSWER_ITEMS: [&str; 5] = [
+    "agent_message",
+    "reasoning",
+    "web_search",
+    "todo_list",
+    "error",
+];
+/// With `ai.codex_read_files`, commands are allowed as well (in the read-only sandbox).
+const CODEX_FILE_ITEMS: [&str; 1] = ["command_execution"];
 
 /// The parser for Codex.
 #[derive(Debug, Default)]
@@ -340,7 +349,7 @@ pub struct CodexParser {
 }
 
 impl CodexParser {
-    /// A parser for a run without file access: a command or file change fails the question.
+    /// A parser for a run without file access: any item but an answer's fails the question.
     pub fn new() -> Self {
         Self::default()
     }
@@ -354,10 +363,16 @@ impl CodexParser {
     }
 
     fn forbidden(&self, item: &Value) -> Option<Parsed> {
-        let kind = str_at(item, "type")?;
-        (!self.file_access && CODEX_TOOL_ITEMS.contains(&kind)).then(|| Parsed::Failed {
+        let kind = str_at(item, "type").unwrap_or("(none)");
+        let allowed = CODEX_ANSWER_ITEMS.contains(&kind)
+            || (self.file_access && CODEX_FILE_ITEMS.contains(&kind));
+        (!allowed).then(|| Parsed::Failed {
             kind: Failure::ToolUsed,
-            message: format!("Codex started a {kind} item although it has no file access"),
+            message: if self.file_access {
+                format!("Codex started a {kind} item, which Scry does not allow")
+            } else {
+                format!("Codex started a {kind} item although it has no file access")
+            },
         })
     }
 }
@@ -682,31 +697,53 @@ mod tests {
     }
 
     #[test]
-    fn codex_without_file_access_fails_at_a_command_or_file_change() {
-        let started = r#"{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"dir","status":"in_progress"}}"#;
-        let change =
-            r#"{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[]}}"#;
-        let tool = r#"{"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"s","tool":"t"}}"#;
-        for line in [started, change, tool] {
-            let out = CodexParser::new().line(line);
+    fn codex_items_other_than_an_answer_fail_the_question() {
+        let item = |kind: &str| {
+            format!(r#"{{"type":"item.started","item":{{"id":"item_0","type":"{kind}"}}}}"#)
+        };
+        let fails = |p: &mut CodexParser, line: &str| {
+            matches!(
+                p.line(line).as_slice(),
+                [Parsed::Failed {
+                    kind: Failure::ToolUsed,
+                    ..
+                }]
+            )
+        };
+        // A sub-agent, an MCP tool, a file change and a kind a newer Codex may add fail always.
+        for kind in [
+            "collab_tool_call",
+            "mcp_tool_call",
+            "file_change",
+            "brand_new_tool",
+        ] {
+            assert!(fails(&mut CodexParser::new(), &item(kind)), "{kind}");
             assert!(
-                matches!(
-                    out.as_slice(),
-                    [Parsed::Failed {
-                        kind: Failure::ToolUsed,
-                        ..
-                    }]
-                ),
-                "{line}: {out:?}"
-            );
-            assert!(
-                CodexParser::with_file_access(true).line(line).is_empty(),
-                "{line}"
+                fails(&mut CodexParser::with_file_access(true), &item(kind)),
+                "{kind}"
             );
         }
-        // Other items stay as they were.
-        let search =
-            r#"{"type":"item.started","item":{"id":"item_3","type":"web_search","query":"x"}}"#;
-        assert!(CodexParser::new().line(search).is_empty());
+        // A command only with file access.
+        assert!(fails(&mut CodexParser::new(), &item("command_execution")));
+        assert!(
+            CodexParser::with_file_access(true)
+                .line(&item("command_execution"))
+                .is_empty()
+        );
+        // An item without a type is no answer either.
+        assert!(fails(
+            &mut CodexParser::new(),
+            r#"{"type":"item.completed","item":{"id":"x"}}"#
+        ));
+        // The parts of an answer pass.
+        for kind in [
+            "agent_message",
+            "reasoning",
+            "web_search",
+            "todo_list",
+            "error",
+        ] {
+            assert!(!fails(&mut CodexParser::new(), &item(kind)), "{kind}");
+        }
     }
 }

@@ -16,11 +16,12 @@ use scry_core::{
     ProviderInfo, Query, Risk, Tone,
 };
 use scry_net::{Http, RequestBuilder};
+use scry_secrets::SecretString;
 use scry_status::{Check, Health, StatusSource};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::common::{self, Cache, Ctx, Envelope, Kind};
+use crate::common::{self, Cache, Credential, Ctx, Envelope, Kind, SignInGuard};
 
 pub const KIND: Kind = Kind {
     key: "proxmox",
@@ -170,6 +171,8 @@ pub struct Proxmox {
     check: Http,
     ctx: Ctx,
     cache: Cache<Vec<Resource>>,
+    /// A token Proxmox rejected is not sent on every search and poll.
+    guard: SignInGuard,
 }
 
 impl std::fmt::Debug for Proxmox {
@@ -189,6 +192,7 @@ impl Proxmox {
             check,
             ctx,
             cache: Cache::new(KIND.inventory_ttl),
+            guard: SignInGuard::new(Credential::Token),
         }))
     }
 
@@ -196,14 +200,23 @@ impl Proxmox {
         self.cfg.common()
     }
 
-    /// Adds the API token (`PVEAPIToken=<id>=<secret>`).
-    async fn auth(&self, builder: RequestBuilder) -> Result<RequestBuilder, ProviderError> {
+    /// Adds the API token (`PVEAPIToken=<id>=<secret>`); returns the secret for
+    /// [`SignInGuard::note`]. `Err` with the remembered rejection while Proxmox's last refusal of
+    /// the token is recent.
+    async fn auth(
+        &self,
+        builder: RequestBuilder,
+    ) -> Result<(RequestBuilder, SecretString), ProviderError> {
         let secret = self.ctx.secret(&self.cfg.token_secret).await?;
         // The bare secret is removed from errors too, not only the whole header.
         self.http
             .set_secret("proxmox-token-secret", secret.expose());
+        self.guard.check(&secret, &self.ctx)?;
         let value = format!("PVEAPIToken={}={}", self.cfg.token_id, secret.expose());
-        Ok(self.http.secret_header(builder, "Authorization", &value)?)
+        Ok((
+            self.http.secret_header(builder, "Authorization", &value)?,
+            secret,
+        ))
     }
 
     /// Everything in the cluster (cached).
@@ -212,8 +225,8 @@ impl Proxmox {
     }
 
     async fn fetch(&self, http: &Http) -> Result<Vec<Resource>, ProviderError> {
-        let req = self.auth(http.get("api2/json/cluster/resources")?).await?;
-        let env: Envelope<Vec<Resource>> = http.json(req).await?;
+        let (req, secret) = self.auth(http.get("api2/json/cluster/resources")?).await?;
+        let env: Envelope<Vec<Resource>> = self.guard.note(&secret, http.json(req).await)?;
         Ok(env.data)
     }
 
@@ -501,10 +514,10 @@ impl Provider for ProxmoxProvider {
         url.path_segments_mut()
             .map_err(|()| ProviderError::config("the Proxmox address cannot take a path"))?
             .extend([node, r.kind.as_str(), &vmid.to_string(), "status", c.cmd]);
-        let req = p
+        let (req, secret) = p
             .auth(p.http.request_url(scry_net::Method::POST, url))
             .await?;
-        p.http.send(req).await?;
+        p.guard.note(&secret, p.http.send(req).await)?;
         p.cache.invalidate();
         let label = r.label(&p.ctx);
         let msg = if p.ctx.german {

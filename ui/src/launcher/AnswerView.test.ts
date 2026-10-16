@@ -276,6 +276,15 @@ describe('answer view', () => {
     expect(view.querySelectorAll('.md')[2]?.textContent).toContain('its own answer');
   });
 
+  it('after a forbidden tool the terminal is no longer offered', async () => {
+    await openAnswer();
+    await ai({ type: 'done', conversation: 7, turn: 0, text: 'first', session_id: 's' });
+    expect(await screen.findByRole('button', { name: /Open in terminal/ })).toBeTruthy();
+    conversation = { ...conversation, terminal: false };
+    await ai({ type: 'failed', conversation: 7, turn: 0, error: { code: 'tool-used', message: 'x' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Open in terminal/ })).toBeNull());
+  });
+
   it('a refused question shows why', async () => {
     mockIPC(
       (cmd, args) => {

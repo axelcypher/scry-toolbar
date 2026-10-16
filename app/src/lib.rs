@@ -137,6 +137,8 @@ pub fn run() -> Result<(), StartError> {
         history.clone(),
         EngineConfig::from(&loaded.config),
     );
+    // Synchronous commands run on the main thread, outside the runtime; searches still need it.
+    engine.set_runtime(tauri::async_runtime::handle().inner().clone());
     let store: Arc<dyn scry_secrets::CredentialStore> = Arc::from(scry_secrets::platform_store());
     let secrets = Secrets::new(store.clone(), loaded.config.vault.as_ref());
     let args = parse_args(std::env::args());

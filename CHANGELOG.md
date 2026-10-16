@@ -36,6 +36,23 @@
 - A refused save names the field and the reason in the status line; the list below names fields
   with the labels of the window instead of key paths. Invalid secret references have codes and
   German texts. Hints no longer point to `scryctl`, which does not exist yet.
+- After the follow-up reviews (phase 5 attempt 3, phase 6 attempt 3, phase 2 attempt 8):
+  - Proxmox VE, PBS, Komodo, Kubernetes and Argo CD no longer send a rejected token on every
+    search, action and poll (`SignInGuard`, as the phase 5 systems).
+  - Home Assistant reads the areas at once with a new token (the cache belongs to the token it
+    was read with).
+  - Codex: the safety net is an allow list (answer, reasoning, web search, plan, warning); any
+    other item, a sub-agent included, ends the run with `tool-used`. Also switched off:
+    `multi_agent`, `daemon_auto_start`, the plugin features, `code_mode_host`,
+    `skill_mcp_dependency_install`. After `tool-used` the conversation forgets Codex's session:
+    no resume, no terminal.
+  - The search runs on the engine's own runtime when it is started outside one
+    (`Engine::set_runtime`).
+  - A connection takes at most 10 s to be established, also for an entry with a long
+    `timeout`. An Everything query waits at most a minute.
+  - Texts: no gap in the "store it" hint, the Windows name of the Credential Manager in German,
+    "value" instead of "password" for every kind of credential, quotes by language, the local
+    sources and sources by name in error paths, name lengths counted in bytes as in the backend.
 
 ### Phase 6 – AI
 

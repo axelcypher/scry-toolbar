@@ -76,13 +76,14 @@ an old answer are marked: when a poll cannot read OPNsense's gateways or UniFi's
 are stale, not the services or clients the search read just before.
 
 **Rejected credentials.** A password, token or API key the system rejects is not sent again on
-every search, action and poll (Synology DSM, Home Assistant, OPNsense, UniFi, authentik,
-Traefik, Gitea and GitHub): the error is shown at once, without asking the system, for a minute
+every search, action and poll (Proxmox VE, Proxmox Backup Server, Komodo, Kubernetes, Argo CD,
+Synology DSM, Home Assistant, OPNsense, UniFi, authentik, Traefik, Gitea and GitHub): the error is shown at once, without asking the system, for a minute
 and then twice as long after each further rejection, up to 30 minutes. Requests that were
 already under way together (a search and a poll, two lists fetched at once) count as one
 attempt. A changed credential in the Credential Manager, or a changed entry in the
 configuration, is tried at once. Rejected means HTTP 401, the DSM sign-in codes for a wrong
-password, and the 403 that authentik answers an invalid or expired token with ("Token
+password (for Kubernetes only the 401: its 403 says that the token's role lacks a permission),
+and the 403 that authentik answers an invalid or expired token with ("Token
 invalid/expired") and GitHub its failed-login limit with ("Maximum number of login attempts
 exceeded"); any other 403 only means the credential lacks a permission for that request.
 Systems and the tools in front of them (DSM's Auto Block, Home Assistant's `ip_ban_enabled`,

@@ -23,16 +23,29 @@ function typeName(node: JsonSchema): string | null {
   return inner.$ref?.replace('#/$defs/', '') ?? null;
 }
 
-/** Labels of the sections at the top of the file (their names in the navigation). */
-const SECTIONS: Record<string, TextKey> = {
-  general: 'nav.general',
-  appearance: 'nav.appearance',
-  search: 'nav.search',
-  actions: 'nav.actions',
-  providers: 'nav.providers',
-  integrations: 'nav.integrations',
-  vault: 'nav.vault',
-  ai: 'nav.ai',
+/** Labels of the sections at the top of the file (their names in the navigation; the local
+ * sources share a page). */
+const SECTIONS: Record<string, TextKey[]> = {
+  general: ['nav.general'],
+  appearance: ['nav.appearance'],
+  search: ['nav.search'],
+  actions: ['nav.actions'],
+  providers: ['nav.providers'],
+  integrations: ['nav.integrations'],
+  vault: ['nav.vault'],
+  ai: ['nav.ai'],
+  web: ['nav.local', 'local.web'],
+  files: ['nav.local', 'local.files'],
+  apps: ['nav.local', 'local.apps'],
+  obsidian: ['nav.local', 'local.obsidian'],
+};
+
+/** Names of sources (`[providers.<id>]`) that have a label of their own. */
+const PROVIDERS: Record<string, TextKey> = {
+  web: 'local.web',
+  files: 'local.files',
+  apps: 'local.apps',
+  obsidian: 'local.obsidian',
 };
 
 /**
@@ -45,10 +58,11 @@ export function describePath(path: string, root: JsonSchema | null, config: unkn
   let node: JsonSchema | null = root;
   let type = root.title ?? 'Config';
   let value: unknown = config;
+  let previous: string | null = null;
   for (const seg of segments(path)) {
     if (typeof seg === 'number') {
       const name = (value as Record<string, unknown>[] | undefined)?.[seg]?.name;
-      parts.push(typeof name === 'string' && name !== '' ? `„${name}“` : tx('entry.n', { n: seg + 1 }));
+      parts.push(typeof name === 'string' && name !== '' ? (lang === 'de' ? `„${name}“` : `"${name}"`) : tx('entry.n', { n: seg + 1 }));
       value = (value as unknown[] | undefined)?.[seg];
       const items: JsonSchema | undefined = node ? resolve(unwrapOptional(node).inner, root).items : undefined;
       node = items ?? null;
@@ -56,7 +70,11 @@ export function describePath(path: string, root: JsonSchema | null, config: unkn
       continue;
     }
     const section = parts.length === 0 ? SECTIONS[seg] : undefined;
-    parts.push(section ? tx(section) : fieldLabel(type, seg, lang));
+    const provider = previous === 'providers' ? PROVIDERS[seg] : undefined;
+    if (section) parts.push(...section.map((k) => tx(k)));
+    else if (previous === 'providers') parts.push(provider ? tx(provider) : seg);
+    else parts.push(fieldLabel(type, seg, lang));
+    previous = seg;
     value = (value as Record<string, unknown> | undefined)?.[seg];
     const props: Record<string, JsonSchema> | undefined = node ? resolve(unwrapOptional(node).inner, root).properties : undefined;
     const next: JsonSchema | undefined = props?.[seg];

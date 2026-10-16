@@ -58,8 +58,10 @@ pub const CLAUDE_TOOLS: &str = "WebSearch";
 pub const CLAUDE_DENIED: &str =
     "Bash,PowerShell,REPL,Edit,Write,MultiEdit,NotebookEdit,Read,Glob,Grep,WebFetch,Task,Agent";
 /// Codex features that are always off: they act outside the read-only sandbox (apps, browser and
-/// computer use, local automation, the user's hooks) or keep data across sessions (memories,
-/// shell snapshots).
+/// computer use, local automation, the user's hooks, plugins and skills that install MCP servers,
+/// the code mode host), start sub-agents (`multi_agent`), run the turn in a background app
+/// server outside Scry's job object (`daemon_auto_start`), or keep data across sessions
+/// (memories, shell snapshots).
 pub const CODEX_DISABLED_FEATURES: &[&str] = &[
     "apps",
     "browser_use",
@@ -70,6 +72,13 @@ pub const CODEX_DISABLED_FEATURES: &[&str] = &[
     "hooks",
     "memories",
     "shell_snapshot",
+    "multi_agent",
+    "daemon_auto_start",
+    "plugins",
+    "remote_plugin",
+    "plugin_sharing",
+    "code_mode_host",
+    "skill_mcp_dependency_install",
 ];
 /// Codex features that run commands or read local files; off unless `ai.codex_read_files`
 /// allows them. `shell_tool` is the shell itself, `unified_exec` its newer form (Codex 0.160.1
@@ -373,6 +382,20 @@ mod tests {
                 "features.memories=false",
                 "-c",
                 "features.shell_snapshot=false",
+                "-c",
+                "features.multi_agent=false",
+                "-c",
+                "features.daemon_auto_start=false",
+                "-c",
+                "features.plugins=false",
+                "-c",
+                "features.remote_plugin=false",
+                "-c",
+                "features.plugin_sharing=false",
+                "-c",
+                "features.code_mode_host=false",
+                "-c",
+                "features.skill_mcp_dependency_install=false",
                 "-c",
                 "features.shell_tool=false",
                 "-c",
