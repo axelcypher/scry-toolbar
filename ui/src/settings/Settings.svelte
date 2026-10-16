@@ -28,7 +28,7 @@
   } from '../lib/ipc';
   import { language, setLanguage } from '../lib/i18n';
   import { applyTheme } from '../lib/theme';
-  import type { Diagnostic } from '../lib/types';
+  import type { Diagnostic, ProviderSummary } from '../lib/types';
   import { diffOps, equal } from './diff';
   import { commandErrorText, diagnosticText } from './messages';
   import SchemaForm from './SchemaForm.svelte';
@@ -42,6 +42,7 @@
   import Secrets from './pages/Secrets.svelte';
   import VaultPage from './pages/Vault.svelte';
   import { tx, type TextKey } from './texts';
+  import { setFormContext } from './context';
   import { describePath } from './where';
   import './settings.css';
 
@@ -94,6 +95,16 @@
   let snapshot = $state<SettingsSnapshot | null>(null);
   /** What the local sources found; asked for while their page is shown. */
   let localStatus = $state<LocalStatus | null>(null);
+  /** The search sources Scry runs (for choices of keywords). */
+  let providerList = $state<ProviderSummary[]>([]);
+  /** The accent colour in use (the Windows one while `appearance.accent` is unset). */
+  let appliedAccent = $state<string | null>(null);
+  setFormContext({
+    config: () => draft,
+    providers: () => providerList,
+    localStatus: () => localStatus,
+    systemAccent: () => appliedAccent,
+  });
   let localError = $state('');
   let original = $state<Record<string, unknown>>({});
   let draft = $state<Record<string, unknown>>({});
@@ -279,8 +290,14 @@
     void settingsApi.uiState().then((ui) => {
       setLanguage(ui.language);
       applyTheme(ui);
+      appliedAccent = ui.accent;
     });
     void load();
+    // What fields offer to choose from and show as found: asked once.
+    void settingsApi
+      .providers()
+      .then((p) => (providerList = p))
+      .catch(() => {});
     const unlisten = [
       onSection((s) => {
         if (nav.some((n) => n.id === s)) section = s as Section;
@@ -288,6 +305,7 @@
       onConfigChanged((ui) => {
         setLanguage(ui.language);
         applyTheme(ui);
+        appliedAccent = ui.accent;
         // Changes made elsewhere show up at once; with unsaved edits here, the user decides.
         settingsApi
           .load()

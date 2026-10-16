@@ -170,9 +170,10 @@ describe('Settings: saving', () => {
     };
     render(Settings);
     await fireEvent.click(await screen.findByRole('button', { name: /Search/ }));
-    const field = (await screen.findByLabelText('Fallback')) as HTMLInputElement;
-    await fireEvent.change(field, { target: { value: ' ' } });
-    expect(field.placeholder).toBe('empty: off');
+    // „Off“ ist eine Option des Auswahlfelds (UI-Politur).
+    const field = (await screen.findByLabelText('Fallback')) as HTMLSelectElement;
+    await fireEvent.change(field, { target: { value: '(off)' } });
+    expect(field.value).toBe('(off)');
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.some((c) => c.cmd === 'settings_save')).toBe(true));
     expect(calls.find((c) => c.cmd === 'settings_save')!.args.ops).toEqual([{ path: ['search', 'fallback'], value: '' }]);

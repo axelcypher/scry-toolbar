@@ -77,6 +77,7 @@
       schema={schema.$defs!.AiTool!}
       type="AiTool"
       root={schema}
+      detected={{ path: status?.find((s) => s.tool === tool)?.program ?? null }}
       bind:value={() => (value[tool] ?? {}) as Record<string, unknown>, (v) => (value = { ...value, [tool]: v })}
     />
     {#if tool === 'codex'}

@@ -23,8 +23,8 @@
   } = $props();
 
   // One section per integration type: the service catalogue, then the systems.
-  const types: { key: string; def: string; title: () => string; empty: () => string; add: () => string }[] = [
-    { key: 'services', def: 'ServiceConfig', title: () => tx('services.title'), empty: () => tx('services.empty'), add: () => tx('add.service') },
+  const types: { key: string; def: string; title: () => string; add: () => string }[] = [
+    { key: 'services', def: 'ServiceConfig', title: () => tx('services.title'), add: () => tx('add.service') },
     ...(
       [
         ['proxmox', 'ProxmoxConfig', 'Proxmox VE'],
@@ -49,12 +49,18 @@
       key,
       def,
       title: () => label,
-      empty: () => tx('integration.empty', { system: label }),
       add: () => tx('integration.add', { system: label }),
     })),
   ];
 
   let open = $state<string | null>(null);
+  /** Only the types with entries get a section; any other is added from one list. */
+  const used = $derived(types.filter((t) => entries(t.key).length > 0));
+
+  function addFromList(key: string): void {
+    const t = types.find((x) => x.key === key);
+    if (t) add(t.key, t.def);
+  }
   // Results belong to an address: a changed or removed entry never shows another host's certificate.
   let certs = $state<Record<string, CertificateInfo | string>>({});
   // Connection checks by type and name; a renamed entry shows no result of another one.
@@ -141,15 +147,30 @@
   }
 </script>
 
-{#each types as t (t.key)}
+<div class="add-bar">
+  <select
+    class="add-select"
+    value=""
+    aria-label={tx('integration.add.any')}
+    onchange={(e) => {
+      const key = e.currentTarget.value;
+      e.currentTarget.value = '';
+      if (key) addFromList(key);
+    }}
+  >
+    <option value="">{tx('integration.add.any')} …</option>
+    {#each types as t (t.key)}<option value={t.key}>{t.title()}</option>{/each}
+  </select>
+</div>
+{#if used.length === 0}
+  <p class="muted">{tx('integration.none')}</p>
+{/if}
+{#each used as t (t.key)}
   <section class="group">
     <header class="group-head">
       <h2>{t.title()}</h2>
       <button class="ghost" onclick={() => add(t.key, t.def)}><Plus size={14} /> {t.add()}</button>
     </header>
-    {#if entries(t.key).length === 0}
-      <p class="muted">{t.empty()}</p>
-    {/if}
     <ul class="cards">
       {#each entries(t.key) as entry, i (i)}
         {@const key = `${t.key}:${i}`}

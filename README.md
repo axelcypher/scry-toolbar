@@ -58,6 +58,8 @@ Tools with the C++ workload), Node.js 22 and the WebView2 runtime (part of Windo
 ```powershell
 # user interface (needed before building the app: it embeds ui/dist)
 cd ui; npm ci; npm run check; npm test; npm run build; cd ..
+# the settings window in a browser with test data (http://127.0.0.1:5174/preview/settings.html)
+cd ui; npx vite --config preview/vite.preview.config.ts; cd ..
 # run the app with live-reloading UI
 cd app; npx --prefix ../ui tauri dev; cd ..
 

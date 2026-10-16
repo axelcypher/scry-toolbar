@@ -121,7 +121,8 @@ describe('fallback web search', () => {
    * Keyword in der Datei, meldet das Fenster „Gespeichert“, und danach sucht Scry mit "g".
    */
   it('clearing_the_fallback_disables_it', () => {
-    expect(fieldHelp('Search', 'fallback', 'en')).toContain('empty disables it');
+    // Angepasst nach der UI-Politur: „Off“ ist eine Option des Auswahlfelds, die Hilfe nennt sie.
+    expect(fieldHelp('Search', 'fallback', 'en')).toContain('"Off" switches that off');
     const before = snapshot({ fallback: 'ddg' }).config;
     const after = structuredClone(before);
     (after.search as Record<string, unknown>).fallback = '';

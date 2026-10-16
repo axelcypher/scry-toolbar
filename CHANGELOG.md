@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Settings window polish
+
+- A form shows only fields that have an effect for its entry (Vault sign-in, TLS for `https://`,
+  the access mode only for systems and sources with changing actions, settings that depend on
+  another one); rarely needed fields are folded under "Advanced"; values that are set but have
+  no effect are listed apart with "Remove".
+- Fields keep the order of the configuration model (the schema no longer sorts them).
+- Known sets are chosen from a list (log level, fallback search, Home Assistant domains) with
+  "Other value…"; durations are a number and a unit; detected values (Everything, Claude Code,
+  Codex, the Windows accent colour) are shown instead of asked for.
+- Integrations are added from one list; only systems with entries get a section.
+- Form controls are opaque and share one look in light and dark: dropdown lists were white with
+  light grey text. A switch or a choice was marked like an error (red background) because every
+  field was checked as a duration and an address.
+- `ui/preview/`: the settings window in a plain browser with test data, for screenshots.
+
 ### Phase 7 – Status IPC and release
 
 - `scry-ipc`: a named pipe per user and session (`\\.\pipe\scry-<session>-<user SID>`) with a

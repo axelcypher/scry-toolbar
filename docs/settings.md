@@ -17,9 +17,8 @@ saving. Warnings of the saved configuration are listed as well. The previous fil
 `scry.toml.bak`. A save that would leave the file exactly as it is says so instead of "Saved":
 for example when the only change is a cleared field that the file does not set (it keeps its
 default either way). The window then shows the file again, so nothing is left unsaved and closing
-or quitting asks no more. Clearing a field usually brings back its default; the fallback web
-search is the exception: cleared, it is switched off (`fallback = ""`), and "Default "g"" next to
-it brings the default back. An entry of a list of tables that Scry could not load (an
+or quitting asks no more. Clearing a field brings back its default; the fallback search is chosen
+from a list whose first entries are "Default (g)" and "Off" (`fallback = ""`). An entry of a list of tables that Scry could not load (an
 integration, a web search engine, an Obsidian vault; see Diagnostics) is not shown; edits of the
 other entries land on the right ones in the file, and a change that would replace or remove the
 whole list, and with it the hidden entry, is refused until the entry is fixed.
@@ -34,6 +33,33 @@ to the front: **Save and quit**, **Discard and quit** or **Cancel**.
 
 Problems in `scry.toml` and errors of the window's actions (credentials, Vault check, certificate)
 appear in the language of the window; the few messages without a translation stay English.
+
+## Fields
+
+A form shows only the fields that have an effect for the entry:
+
+- **Depending on other settings.** The Vault token appears with token sign-in, Role ID, Secret
+  ID and AppRole mount with AppRole; TLS settings only for `https://` addresses; the half-life of
+  frequently used results only while they are preferred; the retention of the audit log only
+  while there is one; reading files only while Codex is switched on; the check interval of a
+  web application only while its health check runs.
+- **Depending on the system.** The access mode (read-only) only for systems and sources whose
+  actions change something: Proxmox VE, Komodo, Kubernetes, Argo CD, Home Assistant, OPNsense,
+  UniFi and the system commands.
+- **Advanced.** Rarely needed fields (keyword, access mode, check interval, time limit, TLS of an
+  integration; namespace, cache, time limit, TLS of Vault) are folded under **Advanced**.
+- **Set, but without effect.** A value in `scry.toml` that has no effect for the entry (a token
+  left over with AppRole sign-in, TLS settings of an `http://` address) is listed apart with
+  **Remove**, instead of being hidden or shown as if it mattered. A value equal to the default
+  is not listed.
+
+Values from a known set are chosen, not typed: the log level, the fallback search (the keywords
+of the sources Scry runs and of the web search engines), Home Assistant domains; **Other
+value…** allows anything else, and a value outside the set stays selectable as "own value".
+Durations are a number and a unit (milliseconds to days). Values Scry finds by itself are shown
+under the field ("Found automatically: …") and need no input: `Everything.exe`, the programs of
+Claude Code and Codex, the Windows accent colour while no own colour is set. Integrations are
+added from one list ("Add an integration"); only systems with entries get a section.
 
 ## Sections
 

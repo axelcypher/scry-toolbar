@@ -48,6 +48,7 @@
             schema={schema.$defs!.ProviderSettings!}
             type="ProviderSettings"
             root={schema}
+            subject={p.info.id}
             bind:value={() => value[p.info.id] ?? {}, (v) => setOverrides(p.info.id, v)}
           />
         </div>

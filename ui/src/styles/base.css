@@ -27,6 +27,12 @@
   --warning: #fbbf24;
   --error: #f87171;
   --shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  /* Form fields: opaque, so a dropdown list never falls back to white. */
+  --field: #26262b;
+  --field-solid: #26262b;
+  --field-border: rgba(255, 255, 255, 0.14);
+  --field-border-hover: rgba(255, 255, 255, 0.26);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23c8c8d0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: dark;
 }
 
@@ -45,6 +51,11 @@
   --warning: #b45309;
   --error: #dc2626;
   --shadow: 0 18px 48px rgba(0, 0, 0, 0.18);
+  --field: #ffffff;
+  --field-solid: #ffffff;
+  --field-border: rgba(0, 0, 0, 0.16);
+  --field-border-hover: rgba(0, 0, 0, 0.3);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2352525b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 

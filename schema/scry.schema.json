@@ -1,141 +1,275 @@
 {
-  "$defs": {
-    "AccessMode": {
-      "description": "What Scry may do with an integration.",
-      "oneOf": [
-        {
-          "const": "full",
-          "description": "Search, status and every action (risky ones ask for confirmation).",
-          "type": "string"
-        },
-        {
-          "const": "read-only",
-          "description": "Search and status only; actions that change something are hidden.",
-          "type": "string"
-        }
-      ]
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "description": "Version of the configuration format. Written by Scry; leave it unchanged.",
+      "default": 1
     },
-    "Actions": {
-      "additionalProperties": false,
-      "description": "Action execution.",
-      "properties": {
-        "audit_log": {
-          "default": true,
-          "description": "Record every action that changes a remote system in the audit log.",
-          "type": "boolean"
-        },
-        "audit_retention": {
-          "$ref": "#/$defs/Duration",
-          "default": "90d",
-          "description": "How long audit entries are kept (1d–3650d)."
-        },
-        "confirm": {
-          "$ref": "#/$defs/ConfirmPolicy",
-          "default": "dangerous"
-        }
-      },
-      "type": "object"
+    "general": {
+      "$ref": "#/$defs/General",
+      "default": {
+        "language": "system",
+        "hotkey": "Alt+Space",
+        "autostart": true,
+        "hide_on_blur": true,
+        "position": "cursor-monitor",
+        "fullscreen": "ignore",
+        "log_level": "info"
+      }
     },
-    "Ai": {
-      "additionalProperties": false,
-      "description": "Questions to Claude Code and Codex from the launcher (keywords `ai`, `cc`, `cx`). Scry starts\nthe official programs with the user's own login and never reads their credentials.",
-      "properties": {
-        "claude": {
-          "$ref": "#/$defs/AiTool",
-          "default": {
-            "enabled": true
+    "appearance": {
+      "$ref": "#/$defs/Appearance",
+      "default": {
+        "theme": "system",
+        "backdrop": "mica",
+        "width": 760,
+        "visible_results": 8,
+        "font_scale": 1.0,
+        "animations": true,
+        "status_line": true,
+        "preview": true
+      }
+    },
+    "search": {
+      "$ref": "#/$defs/Search",
+      "default": {
+        "timeout": "1500ms",
+        "remote_debounce": "120ms",
+        "max_results": 100,
+        "frecency": true,
+        "frecency_half_life": "14d",
+        "fallback": "g"
+      }
+    },
+    "actions": {
+      "$ref": "#/$defs/Actions",
+      "default": {
+        "confirm": "dangerous",
+        "audit_log": true,
+        "audit_retention": "90d"
+      }
+    },
+    "vault": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Vault"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "HashiCorp Vault as an optional secret source for `vault:` references."
+    },
+    "web": {
+      "$ref": "#/$defs/Web",
+      "description": "Web search shortcuts.",
+      "default": {
+        "engines": [
+          {
+            "keyword": "g",
+            "name": "Google",
+            "url": "https://www.google.com/search?q={query}"
           },
-          "description": "Claude Code."
+          {
+            "keyword": "ddg",
+            "name": "DuckDuckGo",
+            "url": "https://duckduckgo.com/?q={query}"
+          },
+          {
+            "keyword": "gh",
+            "name": "GitHub",
+            "url": "https://github.com/search?q={query}&type=repositories"
+          },
+          {
+            "keyword": "yt",
+            "name": "YouTube",
+            "url": "https://www.youtube.com/results?search_query={query}"
+          },
+          {
+            "keyword": "wiki",
+            "name": "Wikipedia",
+            "url": "https://de.wikipedia.org/w/index.php?search={query}"
+          },
+          {
+            "keyword": "maps",
+            "name": "Google Maps",
+            "url": "https://www.google.com/maps/search/{query}"
+          }
+        ]
+      }
+    },
+    "files": {
+      "$ref": "#/$defs/Files",
+      "description": "File search (Everything).",
+      "default": {
+        "preview_text": true
+      }
+    },
+    "apps": {
+      "$ref": "#/$defs/Apps",
+      "description": "Installed applications.",
+      "default": {}
+    },
+    "obsidian": {
+      "$ref": "#/$defs/Obsidian",
+      "description": "Obsidian notes.",
+      "default": {
+        "auto_detect": true,
+        "full_text": true
+      }
+    },
+    "ai": {
+      "$ref": "#/$defs/Ai",
+      "description": "Claude Code and Codex through their command line programs.",
+      "default": {
+        "enabled": true,
+        "default_tool": "claude",
+        "timeout": "5m",
+        "keep_sessions": true,
+        "codex_read_files": false,
+        "claude": {
+          "enabled": true
         },
         "codex": {
-          "$ref": "#/$defs/AiTool",
-          "default": {
-            "enabled": true
-          },
-          "description": "Codex."
-        },
-        "codex_read_files": {
-          "default": false,
-          "description": "Let Codex read files: its shell runs in the read-only sandbox and can read any file your\naccount can read, including keys and other programs' credential files, and Codex sends\nwhat it reads to the provider. Off (the default), Scry switches Codex's command and file\ntools off and ends a run at once if Codex still starts a command or a file change.",
-          "type": "boolean"
-        },
-        "default_tool": {
-          "$ref": "#/$defs/AiToolKind",
-          "default": "claude",
-          "description": "The program the keyword `ai` asks."
-        },
-        "enabled": {
-          "default": true,
-          "description": "Offer the AI tools in the launcher.",
-          "type": "boolean"
-        },
-        "keep_sessions": {
-          "default": true,
-          "description": "Let the programs keep their sessions, so follow-up questions continue them and \"open in\nterminal\" can resume them. Off, follow-ups send the earlier exchange again.",
-          "type": "boolean"
-        },
-        "timeout": {
-          "$ref": "#/$defs/Duration",
-          "default": "5m",
-          "description": "Time an answer may take before it is cancelled (10s–60m)."
-        },
-        "working_dir": {
-          "description": "Folder the programs run in; unset: an empty folder in Scry's data folder.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "x-path": "folder"
+          "enabled": true
         }
-      },
-      "type": "object"
+      }
     },
-    "AiTool": {
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ProviderSettings"
+      },
+      "description": "Per-provider overrides, keyed by provider id (e.g. `files`, `apps`, `calc`)."
+    },
+    "integrations": {
+      "$ref": "#/$defs/Integrations",
+      "description": "Connections to homelab systems.",
+      "default": {}
+    }
+  },
+  "description": "The complete configuration.",
+  "title": "Config",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "General": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "Settings of one AI command line program.",
       "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Offer this program in the launcher.",
-          "type": "boolean"
+        "language": {
+          "$ref": "#/$defs/Language",
+          "default": "system"
         },
-        "model": {
-          "description": "Model passed to the program (`--model`/`-m`); unset uses the program's own choice.",
-          "type": [
-            "string",
-            "null"
-          ]
+        "hotkey": {
+          "$ref": "#/$defs/Hotkey",
+          "description": "Global hotkey that opens and closes the launcher.",
+          "default": "Alt+Space"
         },
-        "path": {
-          "description": "Path of the program (`claude.exe`, `codex.exe`); found on PATH when unset. Scripts\n(`.cmd`, `.bat`, `.ps1`) are never started.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "x-path": "program"
+        "autostart": {
+          "type": "boolean",
+          "description": "Start Scry when signing in to Windows.",
+          "default": true
+        },
+        "hide_on_blur": {
+          "type": "boolean",
+          "description": "Hide the launcher when it loses the focus.",
+          "default": true
+        },
+        "position": {
+          "$ref": "#/$defs/WindowPosition",
+          "default": "cursor-monitor"
+        },
+        "fullscreen": {
+          "$ref": "#/$defs/FullscreenPolicy",
+          "default": "ignore"
+        },
+        "log_level": {
+          "type": "string",
+          "description": "Log filter, e.g. \"info\" or \"scry_core=debug,info\". `SCRY_LOG` overrides it.",
+          "default": "info"
         }
       },
-      "type": "object"
+      "description": "General behaviour."
     },
-    "AiToolKind": {
-      "description": "One of the supported command line programs.",
+    "Language": {
       "oneOf": [
         {
-          "const": "claude",
-          "description": "Claude Code (`claude`).",
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "de",
+            "en"
+          ]
         },
         {
-          "const": "codex",
-          "description": "Codex CLI (`codex`).",
-          "type": "string"
+          "type": "string",
+          "const": "system",
+          "description": "Follow the Windows display language (German or English)."
         }
+      ],
+      "description": "Language of the user interface."
+    },
+    "Hotkey": {
+      "type": "string",
+      "description": "Modifiers and a key joined with '+', e.g. \"Alt+Space\" or \"Ctrl+Shift+K\".",
+      "examples": [
+        "Alt+Space",
+        "Ctrl+Shift+K",
+        "Win+Backquote",
+        "F13"
       ]
     },
+    "WindowPosition": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "cursor-monitor",
+          "description": "The monitor under the mouse cursor."
+        },
+        {
+          "type": "string",
+          "const": "focused-monitor",
+          "description": "The monitor of the focused window."
+        },
+        {
+          "type": "string",
+          "const": "primary",
+          "description": "The primary monitor."
+        }
+      ],
+      "description": "Monitor on which the launcher opens."
+    },
+    "FullscreenPolicy": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "ignore",
+          "description": "Ignore the hotkey, so games are never interrupted."
+        },
+        {
+          "type": "string",
+          "const": "other-monitor",
+          "description": "Open the launcher on a monitor without a fullscreen application, if there is one."
+        },
+        {
+          "type": "string",
+          "const": "show",
+          "description": "Open the launcher anyway."
+        }
+      ],
+      "description": "Behaviour of the hotkey while a fullscreen application (game, video) is in front."
+    },
     "Appearance": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "Look of the launcher.",
       "properties": {
+        "theme": {
+          "$ref": "#/$defs/Theme",
+          "default": "system"
+        },
         "accent": {
           "anyOf": [
             {
@@ -147,293 +281,1183 @@
           ],
           "description": "Accent colour; `None` uses the Windows accent colour."
         },
-        "animations": {
-          "default": true,
-          "description": "Short transitions inside the windows (selection, action panel, spinner). Windows'\n\"animation effects\" setting is respected as well.",
-          "type": "boolean"
-        },
         "backdrop": {
           "$ref": "#/$defs/Backdrop",
           "default": "mica"
         },
-        "font_scale": {
-          "default": 1.0,
-          "description": "Scale of all text (0.8–1.5).",
-          "format": "float",
-          "maximum": 1.5,
-          "minimum": 0.8,
-          "type": "number"
-        },
-        "preview": {
-          "default": true,
-          "description": "Show a preview panel for the selected result when the window is wide enough.",
-          "type": "boolean"
-        },
-        "status_line": {
-          "default": true,
-          "description": "Show a line with the homelab health summary under the search box.",
-          "type": "boolean"
-        },
-        "theme": {
-          "$ref": "#/$defs/Theme",
-          "default": "system"
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 480,
+          "description": "Width of the launcher in logical pixels (480–1600).",
+          "maximum": 1600,
+          "default": 760
         },
         "visible_results": {
-          "default": 8,
-          "description": "Number of result rows visible without scrolling (3–20).",
+          "type": "integer",
           "format": "uint8",
-          "maximum": 20,
           "minimum": 3,
-          "type": "integer"
+          "maximum": 20,
+          "description": "Number of result rows visible without scrolling (3–20).",
+          "default": 8
         },
-        "width": {
-          "default": 760,
-          "description": "Width of the launcher in logical pixels (480–1600).",
-          "format": "uint32",
-          "maximum": 1600,
-          "minimum": 480,
-          "type": "integer"
+        "font_scale": {
+          "type": "number",
+          "format": "float",
+          "description": "Scale of all text (0.8–1.5).",
+          "minimum": 0.8,
+          "maximum": 1.5,
+          "default": 1.0
+        },
+        "animations": {
+          "type": "boolean",
+          "description": "Short transitions inside the windows (selection, action panel, spinner). Windows'\n\"animation effects\" setting is respected as well.",
+          "default": true
+        },
+        "status_line": {
+          "type": "boolean",
+          "description": "Show a line with the homelab health summary under the search box.",
+          "default": true
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "Show a preview panel for the selected result when the window is wide enough.",
+          "default": true
         }
       },
-      "type": "object"
+      "description": "Look of the launcher."
     },
-    "Apps": {
-      "additionalProperties": false,
-      "description": "Installed applications.",
-      "properties": {
-        "exclude": {
-          "description": "Applications whose name contains one of these texts are left out (e.g. \"Uninstall\").",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "extra_folders": {
-          "description": "Additional folders with shortcuts (`.lnk`) or programs to offer as applications.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "x-path": "folder"
-        }
-      },
-      "type": "object"
-    },
-    "ArgoCdConfig": {
-      "additionalProperties": false,
-      "description": "An Argo CD instance.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API token (account with `apiKey` capability)."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address, e.g. \"https://argocd.example.internal\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "token"
-      ],
-      "type": "object"
-    },
-    "AuthentikConfig": {
-      "additionalProperties": false,
-      "description": "An authentik instance.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API token (Directory → Tokens and App passwords, intent \"API\") of a user who may\nview applications and outposts."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address, e.g. \"https://auth.example.internal\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "token"
-      ],
-      "type": "object"
-    },
-    "Backdrop": {
-      "description": "Material behind the launcher window.",
+    "Theme": {
       "oneOf": [
         {
-          "const": "none",
-          "description": "Opaque background.",
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "dark",
+            "light"
+          ]
         },
         {
-          "const": "mica",
-          "description": "Windows 11 Mica (falls back to acrylic, then opaque).",
-          "type": "string"
-        },
-        {
-          "const": "acrylic",
-          "description": "Acrylic blur with noise.",
-          "type": "string"
-        },
-        {
-          "const": "blur",
-          "description": "Plain blur.",
-          "type": "string"
+          "type": "string",
+          "const": "system",
+          "description": "Follow the Windows app mode."
         }
-      ]
+      ],
+      "description": "Colour scheme."
     },
     "Color": {
-      "description": "A colour: #rgb, #rrggbb or #rrggbbaa.",
+      "type": "string",
       "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
-      "type": "string"
+      "description": "A colour: #rgb, #rrggbb or #rrggbbaa."
     },
-    "ConfirmPolicy": {
-      "description": "Which actions ask for confirmation.",
+    "Backdrop": {
       "oneOf": [
         {
-          "const": "dangerous",
-          "description": "Only dangerous actions (stop, reboot, delete).",
-          "type": "string"
+          "type": "string",
+          "const": "none",
+          "description": "Opaque background."
         },
         {
-          "const": "changes",
-          "description": "Every action that changes something (start, deploy, toggle) and dangerous ones.",
-          "type": "string"
+          "type": "string",
+          "const": "mica",
+          "description": "Windows 11 Mica (falls back to acrylic, then opaque)."
         },
         {
-          "const": "never",
-          "description": "Never ask. Not recommended.",
-          "type": "string"
+          "type": "string",
+          "const": "acrylic",
+          "description": "Acrylic blur with noise."
+        },
+        {
+          "type": "string",
+          "const": "blur",
+          "description": "Plain blur."
         }
+      ],
+      "description": "Material behind the launcher window."
+    },
+    "Search": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {
+          "$ref": "#/$defs/Duration",
+          "description": "Time a provider has to answer before its results are dropped (100ms–30s).",
+          "default": "1500ms"
+        },
+        "remote_debounce": {
+          "$ref": "#/$defs/Duration",
+          "description": "Pause after the last keystroke before remote providers are queried (0–1s). Local\nproviders answer on every keystroke.",
+          "default": "120ms"
+        },
+        "max_results": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 10,
+          "maximum": 500,
+          "description": "Maximum number of results kept for one query (10–500).",
+          "default": 100
+        },
+        "frecency": {
+          "type": "boolean",
+          "description": "Rank results by how often and how recently they were chosen.",
+          "default": true
+        },
+        "frecency_half_life": {
+          "$ref": "#/$defs/Duration",
+          "description": "Age at which a past choice counts half (1d–365d).",
+          "default": "14d"
+        },
+        "fallback": {
+          "type": "string",
+          "description": "Shortcut of the web search used when nothing matches (see the web search provider);\nempty disables the fallback.",
+          "default": "g",
+          "x-empty-disables": true
+        }
+      },
+      "description": "Search behaviour."
+    },
+    "Duration": {
+      "type": "string",
+      "pattern": "^\\s*[0-9]+\\s*(ms|s|m|min|h|d)\\s*$",
+      "description": "A duration with one unit: ms, s, m, h or d, e.g. \"30s\" or \"5m\"."
+    },
+    "Actions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "$ref": "#/$defs/ConfirmPolicy",
+          "default": "dangerous"
+        },
+        "audit_log": {
+          "type": "boolean",
+          "description": "Record every action that changes a remote system in the audit log.",
+          "default": true
+        },
+        "audit_retention": {
+          "$ref": "#/$defs/Duration",
+          "description": "How long audit entries are kept (1d–3650d).",
+          "default": "90d"
+        }
+      },
+      "description": "Action execution."
+    },
+    "ConfirmPolicy": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "dangerous",
+          "description": "Only dangerous actions (stop, reboot, delete)."
+        },
+        {
+          "type": "string",
+          "const": "changes",
+          "description": "Every action that changes something (start, deploy, toggle) and dangerous ones."
+        },
+        {
+          "type": "string",
+          "const": "never",
+          "description": "Never ask. Not recommended."
+        }
+      ],
+      "description": "Which actions ask for confirmation."
+    },
+    "Vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of Vault, e.g. \"https://vault.example.internal\"."
+        },
+        "auth": {
+          "$ref": "#/$defs/VaultAuthMethod",
+          "default": "token"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Token for `auth = \"token\"`. Must not be a `vault:` reference."
+        },
+        "role_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Role id for `auth = \"approle\"`."
+        },
+        "secret_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Secret id for `auth = \"approle\"`. Must not be a `vault:` reference."
+        },
+        "approle_mount": {
+          "type": "string",
+          "description": "Mount path of the AppRole auth method.",
+          "default": "approle"
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vault Enterprise namespace."
+        },
+        "cache_ttl": {
+          "$ref": "#/$defs/Duration",
+          "description": "How long resolved secrets are kept in memory (0s–24h).",
+          "default": "10m"
+        },
+        "timeout": {
+          "$ref": "#/$defs/Duration",
+          "description": "Request timeout (1s–60s).",
+          "default": "10s"
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "description": "Connection to HashiCorp Vault."
+    },
+    "HttpUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "description": "An http:// or https:// URL without credentials."
+    },
+    "VaultAuthMethod": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "token",
+          "description": "A Vault token (field `token`)."
+        },
+        {
+          "type": "string",
+          "const": "approle",
+          "description": "AppRole (fields `role_id` and `secret_id`)."
+        }
+      ],
+      "description": "How Scry signs in to Vault."
+    },
+    "SecretRef": {
+      "type": "string",
+      "pattern": "^(credman|vault|env):.+$",
+      "description": "Reference to a secret: \"credman:<name>\" (Windows Credential Manager), \"vault:<mount>/<path>#<field>\" (HashiCorp Vault KV v2) or \"env:<NAME>\". Never the secret itself.",
+      "examples": [
+        "credman:scry/proxmox",
+        "vault:kv/scry/proxmox#secret",
+        "env:SCRY_TOKEN"
       ]
     },
-    "DockerConfig": {
+    "Tls": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "A Docker host through a read-only socket proxy (Docker Engine API).",
+      "properties": {
+        "ca_file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PEM file with additional trusted CA certificates (e.g. an internal CA). The Windows\ncertificate store is always trusted as well."
+        },
+        "fingerprint_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SHA-256 fingerprint of the server certificate (hex, colons optional). When set, exactly\nthis certificate is accepted, also when it is self-signed (typical for Proxmox and\nOPNsense on their IP address)."
+        },
+        "insecure_skip_verify": {
+          "type": "boolean",
+          "description": "Accept any certificate. Insecure: anyone in the network path can read the credentials.\nPrefer `fingerprint_sha256`."
+        }
+      },
+      "description": "TLS options of a connection."
+    },
+    "Web": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WebEngine"
+          },
+          "description": "The engines; this list replaces the built-in one (Google, DuckDuckGo, GitHub, YouTube,\nWikipedia, Google Maps).",
+          "default": [
+            {
+              "keyword": "g",
+              "name": "Google",
+              "url": "https://www.google.com/search?q={query}"
+            },
+            {
+              "keyword": "ddg",
+              "name": "DuckDuckGo",
+              "url": "https://duckduckgo.com/?q={query}"
+            },
+            {
+              "keyword": "gh",
+              "name": "GitHub",
+              "url": "https://github.com/search?q={query}&type=repositories"
+            },
+            {
+              "keyword": "yt",
+              "name": "YouTube",
+              "url": "https://www.youtube.com/results?search_query={query}"
+            },
+            {
+              "keyword": "wiki",
+              "name": "Wikipedia",
+              "url": "https://de.wikipedia.org/w/index.php?search={query}"
+            },
+            {
+              "keyword": "maps",
+              "name": "Google Maps",
+              "url": "https://www.google.com/maps/search/{query}"
+            }
+          ]
+        }
+      },
+      "description": "Web search shortcuts."
+    },
+    "WebEngine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keyword": {
+          "type": "string",
+          "description": "Keyword that searches with this engine (\"g\", \"ddg\")."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name (\"Google\")."
+        },
+        "url": {
+          "type": "string",
+          "description": "Address with `{query}` where the search text goes, e.g.\n\"https://duckduckgo.com/?q={query}\"."
+        },
+        "global": {
+          "type": "boolean",
+          "description": "Also offer this engine in searches without a keyword (as a last result)."
+        }
+      },
+      "required": [
+        "keyword",
+        "name",
+        "url"
+      ],
+      "description": "A web search shortcut."
+    },
+    "Files": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "everything": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Path of Everything.exe, to start it when it is not running; found automatically when\nunset.",
+          "x-path": "program"
+        },
+        "instance": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the Everything instance (its `-instance` option); unset: the default instance, and\nEverything 1.5's \"1.5a\"."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Folders whose files are left out (prefix match, e.g. \"C:\\\\Windows\").",
+          "x-path": "folder"
+        },
+        "preview_text": {
+          "type": "boolean",
+          "description": "Show the beginning of small text files in the preview.",
+          "default": true
+        }
+      },
+      "description": "File search through Everything (voidtools)."
+    },
+    "Apps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extra_folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional folders with shortcuts (`.lnk`) or programs to offer as applications.",
+          "x-path": "folder"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Applications whose name contains one of these texts are left out (e.g. \"Uninstall\")."
+        }
+      },
+      "description": "Installed applications."
+    },
+    "Obsidian": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_detect": {
+          "type": "boolean",
+          "description": "Find the vaults Obsidian knows (from its settings in %APPDATA%\\obsidian).",
+          "default": true
+        },
+        "vaults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObsidianVault"
+          },
+          "description": "Additional vaults."
+        },
+        "full_text": {
+          "type": "boolean",
+          "description": "Search the text of notes, not only titles, aliases and tags.",
+          "default": true
+        },
+        "exclude_folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Folders inside a vault that are left out (\".trash\" and \".obsidian\" always are).",
+          "x-path": "relative"
+        }
+      },
+      "description": "Obsidian notes."
+    },
+    "ObsidianVault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Folder of the vault.",
+          "x-path": "folder"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vault name as Obsidian knows it; the folder name when unset."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "description": "An Obsidian vault."
+    },
+    "Ai": {
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Offer the AI tools in the launcher.",
+          "default": true
+        },
+        "default_tool": {
+          "$ref": "#/$defs/AiToolKind",
+          "description": "The program the keyword `ai` asks.",
+          "default": "claude"
+        },
+        "timeout": {
+          "$ref": "#/$defs/Duration",
+          "description": "Time an answer may take before it is cancelled (10s–60m).",
+          "default": "5m"
+        },
+        "working_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Folder the programs run in; unset: an empty folder in Scry's data folder.",
+          "x-path": "folder"
+        },
+        "keep_sessions": {
+          "type": "boolean",
+          "description": "Let the programs keep their sessions, so follow-up questions continue them and \"open in\nterminal\" can resume them. Off, follow-ups send the earlier exchange again.",
+          "default": true
+        },
+        "codex_read_files": {
+          "type": "boolean",
+          "description": "Let Codex read files: its shell runs in the read-only sandbox and can read any file your\naccount can read, including keys and other programs' credential files, and Codex sends\nwhat it reads to the provider. Off (the default), Scry switches Codex's command and file\ntools off and ends a run at once if Codex still starts a command or a file change.",
+          "default": false
+        },
+        "claude": {
+          "$ref": "#/$defs/AiTool",
+          "description": "Claude Code.",
+          "default": {
+            "enabled": true
+          }
+        },
+        "codex": {
+          "$ref": "#/$defs/AiTool",
+          "description": "Codex.",
+          "default": {
+            "enabled": true
+          }
+        }
+      },
+      "description": "Questions to Claude Code and Codex from the launcher (keywords `ai`, `cc`, `cx`). Scry starts\nthe official programs with the user's own login and never reads their credentials."
+    },
+    "AiToolKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "claude",
+          "description": "Claude Code (`claude`)."
+        },
+        {
+          "type": "string",
+          "const": "codex",
+          "description": "Codex CLI (`codex`)."
+        }
+      ],
+      "description": "One of the supported command line programs."
+    },
+    "AiTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Offer this program in the launcher.",
+          "default": true
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Path of the program (`claude.exe`, `codex.exe`); found on PATH when unset. Scripts\n(`.cmd`, `.bat`, `.ps1`) are never started.",
+          "x-path": "program"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Model passed to the program (`--model`/`-m`); unset uses the program's own choice."
+        }
+      },
+      "description": "Settings of one AI command line program."
+    },
+    "ProviderSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Switch the provider off."
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this provider, e.g. \"f\" for files (\"f report\")."
         },
-        "logs_url": {
-          "description": "Address that shows a container's logs, with `{name}`, `{id}` or `{short_id}` (the\nfirst 12 characters of the id), e.g. a Dozzle URL\n\"https://logs.example.internal/container/{short_id}\".",
+        "global": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Take part in searches without a keyword."
+        },
+        "weight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "description": "Ranking weight (0.1–3.0); 1.0 is neutral.",
+          "minimum": 0.1,
+          "maximum": 3.0
+        },
+        "max_results": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Maximum number of results of this provider per query (1–200)."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "\"read-only\" hides and refuses every action that changes something, whatever the\nprovider itself declares. \"full\" cannot lift a read-only mode set elsewhere."
+        }
+      },
+      "description": "Overrides for one provider."
+    },
+    "AccessMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "full",
+          "description": "Search, status and every action (risky ones ask for confirmation)."
+        },
+        {
+          "type": "string",
+          "const": "read-only",
+          "description": "Search and status only; actions that change something are hidden."
+        }
+      ],
+      "description": "What Scry may do with an integration."
+    },
+    "Integrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServiceConfig"
+          },
+          "description": "Web applications (bookmarks with health checks)."
+        },
+        "proxmox": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProxmoxConfig"
+          },
+          "description": "Proxmox VE clusters and nodes."
+        },
+        "pbs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PbsConfig"
+          },
+          "description": "Proxmox Backup Servers."
+        },
+        "komodo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KomodoConfig"
+          },
+          "description": "Komodo cores."
+        },
+        "docker": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DockerConfig"
+          },
+          "description": "Docker hosts (through a read-only socket proxy)."
+        },
+        "glances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GlancesConfig"
+          },
+          "description": "Hosts running Glances."
+        },
+        "kubernetes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KubernetesConfig"
+          },
+          "description": "Kubernetes clusters."
+        },
+        "argocd": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArgoCdConfig"
+          },
+          "description": "Argo CD instances."
+        },
+        "homeassistant": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HomeAssistantConfig"
+          },
+          "description": "Home Assistant instances."
+        },
+        "opnsense": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpnsenseConfig"
+          },
+          "description": "OPNsense firewalls."
+        },
+        "unifi": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnifiConfig"
+          },
+          "description": "UniFi Network consoles."
+        },
+        "synology": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SynologyConfig"
+          },
+          "description": "Synology NAS."
+        },
+        "vault": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VaultServerConfig"
+          },
+          "description": "HashiCorp Vault servers (seal state)."
+        },
+        "authentik": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AuthentikConfig"
+          },
+          "description": "authentik instances."
+        },
+        "uptime_kuma": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UptimeKumaConfig"
+          },
+          "description": "Uptime Kuma instances."
+        },
+        "traefik": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TraefikConfig"
+          },
+          "description": "Traefik instances."
+        },
+        "gitea": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GiteaConfig"
+          },
+          "description": "Gitea or Forgejo servers."
+        },
+        "github": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GithubConfig"
+          },
+          "description": "GitHub or GitHub Enterprise Server."
+        }
+      },
+      "description": "All configured integration instances, by type."
+    },
+    "ServiceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address the launcher opens."
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short description shown under the title."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional search terms (\"photos\" for Immich)."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Free tags for grouping and filtering (\"media\", \"k3s\")."
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Icon: a Simple Icons / Dashboard Icons slug (\"immich\") or an image URL."
+        },
+        "health": {
+          "$ref": "#/$defs/HealthCheck",
+          "default": {
+            "enabled": true
+          }
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "description": "A web application of the homelab (Immich, Nextcloud, Vaultwarden, …)."
+    },
+    "HealthCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Check the service in the status hub.",
+          "default": true
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Path requested for the check, relative to `url` (e.g. \"/api/health\"); \"/\" when unset."
+        },
+        "expect_status": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "description": "Status codes that count as healthy; any 2xx or 3xx when empty."
+        }
+      },
+      "description": "HTTP health check of a service."
+    },
+    "ProxmoxConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
         "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the web interface, e.g. \"https://pve.example.internal:8006\"."
+        },
+        "token_id": {
+          "type": "string",
+          "description": "API token id: \"user@realm!tokenname\" (Datacenter → Permissions → API Tokens)."
+        },
+        "token_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Secret of the API token, e.g. \"credman:scry/proxmox\"."
+        },
+        "include_templates": {
+          "type": "boolean",
+          "description": "Also list VM and container templates."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token_id",
+        "token_secret"
+      ],
+      "description": "A Proxmox VE cluster or single node."
+    },
+    "PbsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://pbs.example.internal:8007\"."
+        },
+        "token_id": {
+          "type": "string",
+          "description": "API token id: \"user@realm!tokenname\"."
+        },
+        "token_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Secret of the API token."
+        },
+        "datastores": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Datastores to show; all when empty."
+        },
+        "max_backup_age": {
+          "$ref": "#/$defs/Duration",
+          "description": "A backup group whose newest snapshot is older than this counts as overdue (1h–30d).",
+          "default": "26h"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token_id",
+        "token_secret"
+      ],
+      "description": "A Proxmox Backup Server."
+    },
+    "KomodoConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of Komodo, e.g. \"https://komodo.example.internal\"."
+        },
+        "api_key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API key (Settings → API keys)."
+        },
+        "api_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API secret belonging to the key."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "api_key",
+        "api_secret"
+      ],
+      "description": "A Komodo core (stacks, deployments, servers, procedures)."
+    },
+    "DockerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -464,326 +1488,45 @@
         "url": {
           "$ref": "#/$defs/HttpUrl",
           "description": "Address of the socket proxy, e.g. \"http://docker-01.example.internal:2375\"."
+        },
+        "logs_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Address that shows a container's logs, with `{name}`, `{id}` or `{short_id}` (the\nfirst 12 characters of the id), e.g. a Dozzle URL\n\"https://logs.example.internal/container/{short_id}\"."
         }
       },
       "required": [
         "name",
         "url"
       ],
-      "type": "object"
-    },
-    "Duration": {
-      "description": "A duration with one unit: ms, s, m, h or d, e.g. \"30s\" or \"5m\".",
-      "pattern": "^\\s*[0-9]+\\s*(ms|s|m|min|h|d)\\s*$",
-      "type": "string"
-    },
-    "Files": {
-      "additionalProperties": false,
-      "description": "File search through Everything (voidtools).",
-      "properties": {
-        "everything": {
-          "description": "Path of Everything.exe, to start it when it is not running; found automatically when\nunset.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "x-path": "program"
-        },
-        "exclude": {
-          "description": "Folders whose files are left out (prefix match, e.g. \"C:\\\\Windows\").",
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "x-path": "folder"
-        },
-        "instance": {
-          "description": "Name of the Everything instance (its `-instance` option); unset: the default instance, and\nEverything 1.5's \"1.5a\".",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "preview_text": {
-          "default": true,
-          "description": "Show the beginning of small text files in the preview.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "FullscreenPolicy": {
-      "description": "Behaviour of the hotkey while a fullscreen application (game, video) is in front.",
-      "oneOf": [
-        {
-          "const": "ignore",
-          "description": "Ignore the hotkey, so games are never interrupted.",
-          "type": "string"
-        },
-        {
-          "const": "other-monitor",
-          "description": "Open the launcher on a monitor without a fullscreen application, if there is one.",
-          "type": "string"
-        },
-        {
-          "const": "show",
-          "description": "Open the launcher anyway.",
-          "type": "string"
-        }
-      ]
-    },
-    "General": {
-      "additionalProperties": false,
-      "description": "General behaviour.",
-      "properties": {
-        "autostart": {
-          "default": true,
-          "description": "Start Scry when signing in to Windows.",
-          "type": "boolean"
-        },
-        "fullscreen": {
-          "$ref": "#/$defs/FullscreenPolicy",
-          "default": "ignore"
-        },
-        "hide_on_blur": {
-          "default": true,
-          "description": "Hide the launcher when it loses the focus.",
-          "type": "boolean"
-        },
-        "hotkey": {
-          "$ref": "#/$defs/Hotkey",
-          "default": "Alt+Space",
-          "description": "Global hotkey that opens and closes the launcher."
-        },
-        "language": {
-          "$ref": "#/$defs/Language",
-          "default": "system"
-        },
-        "log_level": {
-          "default": "info",
-          "description": "Log filter, e.g. \"info\" or \"scry_core=debug,info\". `SCRY_LOG` overrides it.",
-          "type": "string"
-        },
-        "position": {
-          "$ref": "#/$defs/WindowPosition",
-          "default": "cursor-monitor"
-        }
-      },
-      "type": "object"
-    },
-    "GiteaConfig": {
-      "additionalProperties": false,
-      "description": "A Gitea or Forgejo server.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "owners": {
-          "description": "Users or organisations whose repositories are listed; all the token sees when empty.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Access token with read access to repositories (and to Actions for workflow runs)."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address, e.g. \"https://git.example.internal\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "token"
-      ],
-      "type": "object"
-    },
-    "GithubConfig": {
-      "additionalProperties": false,
-      "description": "GitHub, or a GitHub Enterprise Server.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "owners": {
-          "description": "Users or organisations whose repositories are listed; all the token may access\n(own, collaborations, organisations) when empty.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Fine-grained or classic token with read access to the repositories (and Actions)."
-        },
-        "url": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HttpUrl"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "API address of a GitHub Enterprise Server (\"https://ghe.example.internal/api/v3\");\ngithub.com when unset."
-        }
-      },
-      "required": [
-        "name",
-        "token"
-      ],
-      "type": "object"
+      "description": "A Docker host through a read-only socket proxy (Docker Engine API)."
     },
     "GlancesConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "A host running Glances in web server mode (`glances -w`, REST API v4).",
       "properties": {
-        "cpu_warn": {
-          "default": 90,
-          "description": "CPU load in percent from which the host counts as degraded (1–100).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "disk_warn": {
-          "default": 90,
-          "description": "Use of a file system in percent from which the host counts as degraded (1–100).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
         },
         "enabled": {
-          "default": true,
+          "type": "boolean",
           "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
-        },
-        "memory_warn": {
-          "default": 90,
-          "description": "Memory use in percent from which the host counts as degraded (1–100).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "password": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SecretRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Password, if Glances runs with one."
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -816,381 +1559,78 @@
           "description": "Address, e.g. \"http://nas.example.internal:61208\"."
         },
         "username": {
-          "description": "User name, if Glances runs with a password.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "User name, if Glances runs with a password."
+        },
+        "password": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Password, if Glances runs with one."
+        },
+        "cpu_warn": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "CPU load in percent from which the host counts as degraded (1–100).",
+          "default": 90
+        },
+        "memory_warn": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "Memory use in percent from which the host counts as degraded (1–100).",
+          "default": 90
+        },
+        "disk_warn": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "Use of a file system in percent from which the host counts as degraded (1–100).",
+          "default": 90
         }
       },
       "required": [
         "name",
         "url"
       ],
-      "type": "object"
-    },
-    "HealthCheck": {
-      "additionalProperties": false,
-      "description": "HTTP health check of a service.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Check the service in the status hub.",
-          "type": "boolean"
-        },
-        "expect_status": {
-          "description": "Status codes that count as healthy; any 2xx or 3xx when empty.",
-          "items": {
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "path": {
-          "description": "Path requested for the check, relative to `url` (e.g. \"/api/health\"); \"/\" when unset.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "HomeAssistantConfig": {
-      "additionalProperties": false,
-      "description": "A Home Assistant instance.",
-      "properties": {
-        "domains": {
-          "description": "Entity domains to search (\"light\", \"switch\", \"climate\", …); the common ones when empty.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "status_entities": {
-          "description": "Entities whose state is part of the status (e.g. \"binary_sensor.nas_online\"), besides\npending updates.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Long-lived access token (profile → Security → Long-lived access tokens)."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address, e.g. \"https://ha.example.internal:8123\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "token"
-      ],
-      "type": "object"
-    },
-    "Hotkey": {
-      "description": "Modifiers and a key joined with '+', e.g. \"Alt+Space\" or \"Ctrl+Shift+K\".",
-      "examples": [
-        "Alt+Space",
-        "Ctrl+Shift+K",
-        "Win+Backquote",
-        "F13"
-      ],
-      "type": "string"
-    },
-    "HttpUrl": {
-      "description": "An http:// or https:// URL without credentials.",
-      "format": "uri",
-      "pattern": "^https?://",
-      "type": "string"
-    },
-    "Integrations": {
-      "additionalProperties": false,
-      "description": "All configured integration instances, by type.",
-      "properties": {
-        "argocd": {
-          "description": "Argo CD instances.",
-          "items": {
-            "$ref": "#/$defs/ArgoCdConfig"
-          },
-          "type": "array"
-        },
-        "authentik": {
-          "description": "authentik instances.",
-          "items": {
-            "$ref": "#/$defs/AuthentikConfig"
-          },
-          "type": "array"
-        },
-        "docker": {
-          "description": "Docker hosts (through a read-only socket proxy).",
-          "items": {
-            "$ref": "#/$defs/DockerConfig"
-          },
-          "type": "array"
-        },
-        "gitea": {
-          "description": "Gitea or Forgejo servers.",
-          "items": {
-            "$ref": "#/$defs/GiteaConfig"
-          },
-          "type": "array"
-        },
-        "github": {
-          "description": "GitHub or GitHub Enterprise Server.",
-          "items": {
-            "$ref": "#/$defs/GithubConfig"
-          },
-          "type": "array"
-        },
-        "glances": {
-          "description": "Hosts running Glances.",
-          "items": {
-            "$ref": "#/$defs/GlancesConfig"
-          },
-          "type": "array"
-        },
-        "homeassistant": {
-          "description": "Home Assistant instances.",
-          "items": {
-            "$ref": "#/$defs/HomeAssistantConfig"
-          },
-          "type": "array"
-        },
-        "komodo": {
-          "description": "Komodo cores.",
-          "items": {
-            "$ref": "#/$defs/KomodoConfig"
-          },
-          "type": "array"
-        },
-        "kubernetes": {
-          "description": "Kubernetes clusters.",
-          "items": {
-            "$ref": "#/$defs/KubernetesConfig"
-          },
-          "type": "array"
-        },
-        "opnsense": {
-          "description": "OPNsense firewalls.",
-          "items": {
-            "$ref": "#/$defs/OpnsenseConfig"
-          },
-          "type": "array"
-        },
-        "pbs": {
-          "description": "Proxmox Backup Servers.",
-          "items": {
-            "$ref": "#/$defs/PbsConfig"
-          },
-          "type": "array"
-        },
-        "proxmox": {
-          "description": "Proxmox VE clusters and nodes.",
-          "items": {
-            "$ref": "#/$defs/ProxmoxConfig"
-          },
-          "type": "array"
-        },
-        "services": {
-          "description": "Web applications (bookmarks with health checks).",
-          "items": {
-            "$ref": "#/$defs/ServiceConfig"
-          },
-          "type": "array"
-        },
-        "synology": {
-          "description": "Synology NAS.",
-          "items": {
-            "$ref": "#/$defs/SynologyConfig"
-          },
-          "type": "array"
-        },
-        "traefik": {
-          "description": "Traefik instances.",
-          "items": {
-            "$ref": "#/$defs/TraefikConfig"
-          },
-          "type": "array"
-        },
-        "unifi": {
-          "description": "UniFi Network consoles.",
-          "items": {
-            "$ref": "#/$defs/UnifiConfig"
-          },
-          "type": "array"
-        },
-        "uptime_kuma": {
-          "description": "Uptime Kuma instances.",
-          "items": {
-            "$ref": "#/$defs/UptimeKumaConfig"
-          },
-          "type": "array"
-        },
-        "vault": {
-          "description": "HashiCorp Vault servers (seal state).",
-          "items": {
-            "$ref": "#/$defs/VaultServerConfig"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "KomodoConfig": {
-      "additionalProperties": false,
-      "description": "A Komodo core (stacks, deployments, servers, procedures).",
-      "properties": {
-        "api_key": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API key (Settings → API keys)."
-        },
-        "api_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API secret belonging to the key."
-        },
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address of Komodo, e.g. \"https://komodo.example.internal\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "api_key",
-        "api_secret"
-      ],
-      "type": "object"
+      "description": "A host running Glances in web server mode (`glances -w`, REST API v4)."
     },
     "KubernetesConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "A Kubernetes cluster (k3s, …) through its API server.",
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
         "enabled": {
-          "default": true,
+          "type": "boolean",
           "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "namespaces": {
-          "description": "Namespaces to show; all when empty.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -1217,14 +1657,21 @@
         "tls": {
           "$ref": "#/$defs/Tls",
           "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the API server, e.g. \"https://k3s.example.internal:6443\"."
         },
         "token": {
           "$ref": "#/$defs/SecretRef",
           "description": "Bearer token of a service account."
         },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address of the API server, e.g. \"https://k3s.example.internal:6443\"."
+        "namespaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Namespaces to show; all when empty."
         }
       },
       "required": [
@@ -1232,111 +1679,180 @@
         "url",
         "token"
       ],
-      "type": "object"
+      "description": "A Kubernetes cluster (k3s, …) through its API server."
     },
-    "Language": {
-      "description": "Language of the user interface.",
-      "oneOf": [
-        {
-          "enum": [
-            "de",
-            "en"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "system",
-          "description": "Follow the Windows display language (German or English).",
-          "type": "string"
-        }
-      ]
-    },
-    "Obsidian": {
+    "ArgoCdConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "Obsidian notes.",
-      "properties": {
-        "auto_detect": {
-          "default": true,
-          "description": "Find the vaults Obsidian knows (from its settings in %APPDATA%\\obsidian).",
-          "type": "boolean"
-        },
-        "exclude_folders": {
-          "description": "Folders inside a vault that are left out (\".trash\" and \".obsidian\" always are).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "x-path": "relative"
-        },
-        "full_text": {
-          "default": true,
-          "description": "Search the text of notes, not only titles, aliases and tags.",
-          "type": "boolean"
-        },
-        "vaults": {
-          "description": "Additional vaults.",
-          "items": {
-            "$ref": "#/$defs/ObsidianVault"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "ObsidianVault": {
-      "additionalProperties": false,
-      "description": "An Obsidian vault.",
       "properties": {
         "name": {
-          "description": "Vault name as Obsidian knows it; the folder name when unset.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "path": {
-          "description": "Folder of the vault.",
           "type": "string",
-          "x-path": "folder"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "type": "object"
-    },
-    "OpnsenseConfig": {
-      "additionalProperties": false,
-      "description": "An OPNsense firewall.",
-      "properties": {
-        "api_key": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API key (System → Access → Users → API keys)."
-        },
-        "api_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API secret belonging to the key."
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
         },
         "enabled": {
-          "default": true,
+          "type": "boolean",
           "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://argocd.example.internal\"."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API token (account with `apiKey` capability)."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "description": "An Argo CD instance."
+    },
+    "HomeAssistantConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
         "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://ha.example.internal:8123\"."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Long-lived access token (profile → Security → Long-lived access tokens)."
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entity domains to search (\"light\", \"switch\", \"climate\", …); the common ones when empty."
+        },
+        "status_entities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entities whose state is part of the status (e.g. \"binary_sensor.nas_online\"), besides\npending updates."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "description": "A Home Assistant instance."
+    },
+    "OpnsenseConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -1367,6 +1883,14 @@
         "url": {
           "$ref": "#/$defs/HttpUrl",
           "description": "Address of the web interface, e.g. \"https://fw.example.internal\"."
+        },
+        "api_key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API key (System → Access → Users → API keys)."
+        },
+        "api_secret": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API secret belonging to the key."
         }
       },
       "required": [
@@ -1375,329 +1899,32 @@
         "api_key",
         "api_secret"
       ],
-      "type": "object"
+      "description": "An OPNsense firewall."
     },
-    "PbsConfig": {
+    "UnifiConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "A Proxmox Backup Server.",
       "properties": {
-        "datastores": {
-          "description": "Datastores to show; all when empty.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "max_backup_age": {
-          "$ref": "#/$defs/Duration",
-          "default": "26h",
-          "description": "A backup group whose newest snapshot is older than this counts as overdue (1h–30d)."
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
         "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token_id": {
-          "description": "API token id: \"user@realm!tokenname\".",
-          "type": "string"
-        },
-        "token_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Secret of the API token."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address, e.g. \"https://pbs.example.internal:8007\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "token_id",
-        "token_secret"
-      ],
-      "type": "object"
-    },
-    "ProviderSettings": {
-      "additionalProperties": false,
-      "description": "Overrides for one provider.",
-      "properties": {
-        "enabled": {
-          "description": "Switch the provider off.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "global": {
-          "description": "Take part in searches without a keyword.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this provider, e.g. \"f\" for files (\"f report\").",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "max_results": {
-          "description": "Maximum number of results of this provider per query (1–200).",
-          "format": "uint16",
-          "maximum": 200,
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "mode": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AccessMode"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "\"read-only\" hides and refuses every action that changes something, whatever the\nprovider itself declares. \"full\" cannot lift a read-only mode set elsewhere."
-        },
-        "weight": {
-          "description": "Ranking weight (0.1–3.0); 1.0 is neutral.",
-          "format": "float",
-          "maximum": 3.0,
-          "minimum": 0.1,
-          "type": [
-            "number",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "ProxmoxConfig": {
-      "additionalProperties": false,
-      "description": "A Proxmox VE cluster or single node.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "include_templates": {
-          "description": "Also list VM and container templates.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "token_id": {
-          "description": "API token id: \"user@realm!tokenname\" (Datacenter → Permissions → API Tokens).",
-          "type": "string"
-        },
-        "token_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Secret of the API token, e.g. \"credman:scry/proxmox\"."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address of the web interface, e.g. \"https://pve.example.internal:8006\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "token_id",
-        "token_secret"
-      ],
-      "type": "object"
-    },
-    "Search": {
-      "additionalProperties": false,
-      "description": "Search behaviour.",
-      "properties": {
-        "fallback": {
-          "default": "g",
-          "description": "Shortcut of the web search used when nothing matches (see the web search provider);\nempty disables the fallback.",
           "type": "string",
-          "x-empty-disables": true
-        },
-        "frecency": {
-          "default": true,
-          "description": "Rank results by how often and how recently they were chosen.",
-          "type": "boolean"
-        },
-        "frecency_half_life": {
-          "$ref": "#/$defs/Duration",
-          "default": "14d",
-          "description": "Age at which a past choice counts half (1d–365d)."
-        },
-        "max_results": {
-          "default": 100,
-          "description": "Maximum number of results kept for one query (10–500).",
-          "format": "uint16",
-          "maximum": 500,
-          "minimum": 10,
-          "type": "integer"
-        },
-        "remote_debounce": {
-          "$ref": "#/$defs/Duration",
-          "default": "120ms",
-          "description": "Pause after the last keystroke before remote providers are queried (0–1s). Local\nproviders answer on every keystroke."
-        },
-        "timeout": {
-          "$ref": "#/$defs/Duration",
-          "default": "1500ms",
-          "description": "Time a provider has to answer before its results are dropped (100ms–30s)."
-        }
-      },
-      "type": "object"
-    },
-    "SecretRef": {
-      "description": "Reference to a secret: \"credman:<name>\" (Windows Credential Manager), \"vault:<mount>/<path>#<field>\" (HashiCorp Vault KV v2) or \"env:<NAME>\". Never the secret itself.",
-      "examples": [
-        "credman:scry/proxmox",
-        "vault:kv/scry/proxmox#secret",
-        "env:SCRY_TOKEN"
-      ],
-      "pattern": "^(credman|vault|env):.+$",
-      "type": "string"
-    },
-    "ServiceConfig": {
-      "additionalProperties": false,
-      "description": "A web application of the homelab (Immich, Nextcloud, Vaultwarden, …).",
-      "properties": {
-        "aliases": {
-          "description": "Additional search terms (\"photos\" for Immich).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "description": {
-          "description": "Short description shown under the title.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
         },
         "enabled": {
-          "default": true,
+          "type": "boolean",
           "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "health": {
-          "$ref": "#/$defs/HealthCheck",
-          "default": {
-            "enabled": true
-          }
-        },
-        "icon": {
-          "description": "Icon: a Simple Icons / Dashboard Icons slug (\"immich\") or an image URL.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -1709,13 +1936,6 @@
             }
           ],
           "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "tags": {
-          "description": "Free tags for grouping and filtering (\"media\", \"k3s\").",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "timeout": {
           "anyOf": [
@@ -1734,43 +1954,49 @@
         },
         "url": {
           "$ref": "#/$defs/HttpUrl",
-          "description": "Address the launcher opens."
+          "description": "Address of the console, e.g. \"https://unifi.example.internal\"."
+        },
+        "api_key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API key (Network → Settings → Control Plane → Integrations)."
+        },
+        "site": {
+          "type": "string",
+          "description": "Site whose devices are shown.",
+          "default": "default"
         }
       },
       "required": [
         "name",
-        "url"
+        "url",
+        "api_key"
       ],
-      "type": "object"
+      "description": "A UniFi Network application on a UniFi OS console (local Integration API)."
     },
     "SynologyConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "A Synology NAS (DSM Web API).",
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
         "enabled": {
-          "default": true,
+          "type": "boolean",
           "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "password": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Its password."
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -1803,8 +2029,12 @@
           "description": "Address of DSM, e.g. \"https://nas.example.internal:5001\"."
         },
         "username": {
-          "description": "A DSM account without two-factor sign-in (best a dedicated one with read access).",
-          "type": "string"
+          "type": "string",
+          "description": "A DSM account without two-factor sign-in (best a dedicated one with read access)."
+        },
+        "password": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Its password."
         }
       },
       "required": [
@@ -1813,390 +2043,32 @@
         "username",
         "password"
       ],
-      "type": "object"
-    },
-    "Theme": {
-      "description": "Colour scheme.",
-      "oneOf": [
-        {
-          "enum": [
-            "dark",
-            "light"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "system",
-          "description": "Follow the Windows app mode.",
-          "type": "string"
-        }
-      ]
-    },
-    "Tls": {
-      "additionalProperties": false,
-      "description": "TLS options of a connection.",
-      "properties": {
-        "ca_file": {
-          "description": "PEM file with additional trusted CA certificates (e.g. an internal CA). The Windows\ncertificate store is always trusted as well.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fingerprint_sha256": {
-          "description": "SHA-256 fingerprint of the server certificate (hex, colons optional). When set, exactly\nthis certificate is accepted, also when it is self-signed (typical for Proxmox and\nOPNsense on their IP address).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "insecure_skip_verify": {
-          "description": "Accept any certificate. Insecure: anyone in the network path can read the credentials.\nPrefer `fingerprint_sha256`.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "TraefikConfig": {
-      "additionalProperties": false,
-      "description": "A Traefik instance, through its API (`/api/http/routers`).",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "entry_points": {
-          "description": "Entry points whose routers are listed (e.g. \"websecure\"); all when empty.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "password": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SecretRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Password, if the API is behind basic authentication."
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address of the dashboard and API, e.g. \"https://traefik.example.internal\"."
-        },
-        "username": {
-          "description": "User name, if the API is behind basic authentication.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "url"
-      ],
-      "type": "object"
-    },
-    "UnifiConfig": {
-      "additionalProperties": false,
-      "description": "A UniFi Network application on a UniFi OS console (local Integration API).",
-      "properties": {
-        "api_key": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API key (Network → Settings → Control Plane → Integrations)."
-        },
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "site": {
-          "default": "default",
-          "description": "Site whose devices are shown.",
-          "type": "string"
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address of the console, e.g. \"https://unifi.example.internal\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "api_key"
-      ],
-      "type": "object"
-    },
-    "UptimeKumaConfig": {
-      "additionalProperties": false,
-      "description": "An Uptime Kuma instance, read through its public status pages.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
-        },
-        "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
-        },
-        "poll_interval": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
-        },
-        "status_pages": {
-          "description": "Slugs of the status pages whose monitors are shown (the last part of their address).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Duration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls",
-          "description": "TLS options."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address, e.g. \"https://status.example.internal\"."
-        }
-      },
-      "required": [
-        "name",
-        "url",
-        "status_pages"
-      ],
-      "type": "object"
-    },
-    "Vault": {
-      "additionalProperties": false,
-      "description": "Connection to HashiCorp Vault.",
-      "properties": {
-        "approle_mount": {
-          "default": "approle",
-          "description": "Mount path of the AppRole auth method.",
-          "type": "string"
-        },
-        "auth": {
-          "$ref": "#/$defs/VaultAuthMethod",
-          "default": "token"
-        },
-        "cache_ttl": {
-          "$ref": "#/$defs/Duration",
-          "default": "10m",
-          "description": "How long resolved secrets are kept in memory (0s–24h)."
-        },
-        "namespace": {
-          "description": "Vault Enterprise namespace.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "role_id": {
-          "description": "Role id for `auth = \"approle\"`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "secret_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SecretRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Secret id for `auth = \"approle\"`. Must not be a `vault:` reference."
-        },
-        "timeout": {
-          "$ref": "#/$defs/Duration",
-          "default": "10s",
-          "description": "Request timeout (1s–60s)."
-        },
-        "tls": {
-          "$ref": "#/$defs/Tls"
-        },
-        "token": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SecretRef"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Token for `auth = \"token\"`. Must not be a `vault:` reference."
-        },
-        "url": {
-          "$ref": "#/$defs/HttpUrl",
-          "description": "Address of Vault, e.g. \"https://vault.example.internal\"."
-        }
-      },
-      "required": [
-        "url"
-      ],
-      "type": "object"
-    },
-    "VaultAuthMethod": {
-      "description": "How Scry signs in to Vault.",
-      "oneOf": [
-        {
-          "const": "token",
-          "description": "A Vault token (field `token`).",
-          "type": "string"
-        },
-        {
-          "const": "approle",
-          "description": "AppRole (fields `role_id` and `secret_id`).",
-          "type": "string"
-        }
-      ]
+      "description": "A Synology NAS (DSM Web API)."
     },
     "VaultServerConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "A HashiCorp Vault server whose seal state is watched (`sys/health` needs no token).",
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
         "enabled": {
-          "default": true,
+          "type": "boolean",
           "description": "Set to false to keep the entry without using it.",
-          "type": "boolean"
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that limits a search to this instance (overrides the type's keyword).",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
         "mode": {
           "$ref": "#/$defs/AccessMode",
-          "default": "full",
-          "description": "\"full\" (default) or \"read-only\"."
-        },
-        "name": {
-          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.').",
-          "type": "string"
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
         },
         "poll_interval": {
           "anyOf": [
@@ -2233,257 +2105,385 @@
         "name",
         "url"
       ],
-      "type": "object"
+      "description": "A HashiCorp Vault server whose seal state is watched (`sys/health` needs no token)."
     },
-    "Web": {
+    "AuthentikConfig": {
+      "type": "object",
       "additionalProperties": false,
-      "description": "Web search shortcuts.",
       "properties": {
-        "engines": {
-          "default": [
-            {
-              "keyword": "g",
-              "name": "Google",
-              "url": "https://www.google.com/search?q={query}"
-            },
-            {
-              "keyword": "ddg",
-              "name": "DuckDuckGo",
-              "url": "https://duckduckgo.com/?q={query}"
-            },
-            {
-              "keyword": "gh",
-              "name": "GitHub",
-              "url": "https://github.com/search?q={query}&type=repositories"
-            },
-            {
-              "keyword": "yt",
-              "name": "YouTube",
-              "url": "https://www.youtube.com/results?search_query={query}"
-            },
-            {
-              "keyword": "wiki",
-              "name": "Wikipedia",
-              "url": "https://de.wikipedia.org/w/index.php?search={query}"
-            },
-            {
-              "keyword": "maps",
-              "name": "Google Maps",
-              "url": "https://www.google.com/maps/search/{query}"
-            }
-          ],
-          "description": "The engines; this list replaces the built-in one (Google, DuckDuckGo, GitHub, YouTube,\nWikipedia, Google Maps).",
-          "items": {
-            "$ref": "#/$defs/WebEngine"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "WebEngine": {
-      "additionalProperties": false,
-      "description": "A web search shortcut.",
-      "properties": {
-        "global": {
-          "description": "Also offer this engine in searches without a keyword (as a last result).",
-          "type": "boolean"
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
         },
         "keyword": {
-          "description": "Keyword that searches with this engine (\"g\", \"ddg\").",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
         },
-        "name": {
-          "description": "Display name (\"Google\").",
-          "type": "string"
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
         },
         "url": {
-          "description": "Address with `{query}` where the search text goes, e.g.\n\"https://duckduckgo.com/?q={query}\".",
-          "type": "string"
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://auth.example.internal\"."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "API token (Directory → Tokens and App passwords, intent \"API\") of a user who may\nview applications and outposts."
         }
       },
       "required": [
-        "keyword",
+        "name",
+        "url",
+        "token"
+      ],
+      "description": "An authentik instance."
+    },
+    "UptimeKumaConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://status.example.internal\"."
+        },
+        "status_pages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Slugs of the status pages whose monitors are shown (the last part of their address)."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "status_pages"
+      ],
+      "description": "An Uptime Kuma instance, read through its public status pages."
+    },
+    "TraefikConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address of the dashboard and API, e.g. \"https://traefik.example.internal\"."
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "User name, if the API is behind basic authentication."
+        },
+        "password": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Password, if the API is behind basic authentication."
+        },
+        "entry_points": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entry points whose routers are listed (e.g. \"websecure\"); all when empty."
+        }
+      },
+      "required": [
         "name",
         "url"
       ],
-      "type": "object"
+      "description": "A Traefik instance, through its API (`/api/http/routers`)."
     },
-    "WindowPosition": {
-      "description": "Monitor on which the launcher opens.",
-      "oneOf": [
-        {
-          "const": "cursor-monitor",
-          "description": "The monitor under the mouse cursor.",
-          "type": "string"
+    "GiteaConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
         },
-        {
-          "const": "focused-monitor",
-          "description": "The monitor of the focused window.",
-          "type": "string"
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
         },
-        {
-          "const": "primary",
-          "description": "The primary monitor.",
-          "type": "string"
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "$ref": "#/$defs/HttpUrl",
+          "description": "Address, e.g. \"https://git.example.internal\"."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Access token with read access to repositories (and to Actions for workflow runs)."
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Users or organisations whose repositories are listed; all the token sees when empty."
         }
-      ]
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "The complete configuration.",
-  "properties": {
-    "actions": {
-      "$ref": "#/$defs/Actions",
-      "default": {
-        "audit_log": true,
-        "audit_retention": "90d",
-        "confirm": "dangerous"
-      }
-    },
-    "ai": {
-      "$ref": "#/$defs/Ai",
-      "default": {
-        "claude": {
-          "enabled": true
-        },
-        "codex": {
-          "enabled": true
-        },
-        "codex_read_files": false,
-        "default_tool": "claude",
-        "enabled": true,
-        "keep_sessions": true,
-        "timeout": "5m"
       },
-      "description": "Claude Code and Codex through their command line programs."
-    },
-    "appearance": {
-      "$ref": "#/$defs/Appearance",
-      "default": {
-        "animations": true,
-        "backdrop": "mica",
-        "font_scale": 1.0,
-        "preview": true,
-        "status_line": true,
-        "theme": "system",
-        "visible_results": 8,
-        "width": 760
-      }
-    },
-    "apps": {
-      "$ref": "#/$defs/Apps",
-      "default": {},
-      "description": "Installed applications."
-    },
-    "files": {
-      "$ref": "#/$defs/Files",
-      "default": {
-        "preview_text": true
-      },
-      "description": "File search (Everything)."
-    },
-    "general": {
-      "$ref": "#/$defs/General",
-      "default": {
-        "autostart": true,
-        "fullscreen": "ignore",
-        "hide_on_blur": true,
-        "hotkey": "Alt+Space",
-        "language": "system",
-        "log_level": "info",
-        "position": "cursor-monitor"
-      }
-    },
-    "integrations": {
-      "$ref": "#/$defs/Integrations",
-      "default": {},
-      "description": "Connections to homelab systems."
-    },
-    "obsidian": {
-      "$ref": "#/$defs/Obsidian",
-      "default": {
-        "auto_detect": true,
-        "full_text": true
-      },
-      "description": "Obsidian notes."
-    },
-    "providers": {
-      "additionalProperties": {
-        "$ref": "#/$defs/ProviderSettings"
-      },
-      "description": "Per-provider overrides, keyed by provider id (e.g. `files`, `apps`, `calc`).",
-      "type": "object"
-    },
-    "search": {
-      "$ref": "#/$defs/Search",
-      "default": {
-        "fallback": "g",
-        "frecency": true,
-        "frecency_half_life": "14d",
-        "max_results": 100,
-        "remote_debounce": "120ms",
-        "timeout": "1500ms"
-      }
-    },
-    "vault": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Vault"
-        },
-        {
-          "type": "null"
-        }
+      "required": [
+        "name",
+        "url",
+        "token"
       ],
-      "description": "HashiCorp Vault as an optional secret source for `vault:` references."
+      "description": "A Gitea or Forgejo server."
     },
-    "version": {
-      "default": 1,
-      "description": "Version of the configuration format. Written by Scry; leave it unchanged.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "web": {
-      "$ref": "#/$defs/Web",
-      "default": {
-        "engines": [
-          {
-            "keyword": "g",
-            "name": "Google",
-            "url": "https://www.google.com/search?q={query}"
+    "GithubConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Unique name of this instance within its type (letters, digits, '-', '_', '.')."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to keep the entry without using it.",
+          "default": true
+        },
+        "keyword": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keyword that limits a search to this instance (overrides the type's keyword)."
+        },
+        "mode": {
+          "$ref": "#/$defs/AccessMode",
+          "description": "\"full\" (default) or \"read-only\".",
+          "default": "full"
+        },
+        "poll_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status polling interval (10s–1d); the type's default when unset."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request timeout (1s–120s); the type's default when unset."
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "description": "TLS options."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API address of a GitHub Enterprise Server (\"https://ghe.example.internal/api/v3\");\ngithub.com when unset."
+        },
+        "token": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Fine-grained or classic token with read access to the repositories (and Actions)."
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "string"
           },
-          {
-            "keyword": "ddg",
-            "name": "DuckDuckGo",
-            "url": "https://duckduckgo.com/?q={query}"
-          },
-          {
-            "keyword": "gh",
-            "name": "GitHub",
-            "url": "https://github.com/search?q={query}&type=repositories"
-          },
-          {
-            "keyword": "yt",
-            "name": "YouTube",
-            "url": "https://www.youtube.com/results?search_query={query}"
-          },
-          {
-            "keyword": "wiki",
-            "name": "Wikipedia",
-            "url": "https://de.wikipedia.org/w/index.php?search={query}"
-          },
-          {
-            "keyword": "maps",
-            "name": "Google Maps",
-            "url": "https://www.google.com/maps/search/{query}"
-          }
-        ]
+          "description": "Users or organisations whose repositories are listed; all the token may access\n(own, collaborations, organisations) when empty."
+        }
       },
-      "description": "Web search shortcuts."
+      "required": [
+        "name",
+        "token"
+      ],
+      "description": "GitHub, or a GitHub Enterprise Server."
     }
-  },
-  "title": "Config",
-  "type": "object"
+  }
 }

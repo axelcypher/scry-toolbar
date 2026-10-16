@@ -74,6 +74,20 @@ describe('Credentials page', () => {
   });
 });
 
+// Angepasst nach der UI-Politur (Zweig ui-polish): Systeme werden über das Auswahlfeld
+// „Integration hinzufügen“ angelegt; nur Typen mit Einträgen bekommen einen Abschnitt.
+async function addSystem(name: string): Promise<void> {
+  const list = screen.getByRole('combobox', { name: /Add an integration|Integration hinzufügen/ }) as HTMLSelectElement;
+  const option = [...list.options].find((o) => o.textContent?.trim() === name);
+  if (!option) throw new Error(`no option ${name}`);
+  await fireEvent.change(list, { target: { value: option.value } });
+}
+
+function offered(): string[] {
+  const list = screen.getByRole('combobox', { name: /Add an integration|Integration hinzufügen/ }) as HTMLSelectElement;
+  return [...list.options].map((o) => o.textContent?.trim() ?? '');
+}
+
 describe('Integrations page', () => {
   const services = () => ({
     services: [
@@ -121,14 +135,14 @@ describe('Integrations page', () => {
       'Gitea / Forgejo',
       'GitHub',
     ]) {
-      expect(screen.getByRole('button', { name: `Add ${system}` })).toBeTruthy();
+      expect(offered(), system).toContain(system);
     }
   });
 
   it('shows the fields of a new Home Assistant entry with their labels', async () => {
     setLanguage('de');
     render(Integrations, { props: { schema, value: {} } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Home Assistant hinzufügen' }));
+    await addSystem('Home Assistant');
     expect(screen.getByText('new-1')).toBeTruthy();
     for (const label of ['Adresse', 'Token', 'Domänen', 'Status-Entitäten']) {
       expect(screen.getAllByText(label).length, label).toBeGreaterThan(0);
@@ -147,7 +161,7 @@ describe('Integrations page', () => {
       ['GitHub', 'github', ['API-Adresse', 'Token', 'Besitzer']],
     ];
     for (const [system, key, labels] of fields) {
-      await fireEvent.click(screen.getByRole('button', { name: `${system} hinzufügen` }));
+      await addSystem(system);
       for (const label of labels) {
         expect(screen.getAllByText(label).length, `${system}: ${label}`).toBeGreaterThan(0);
       }
@@ -170,11 +184,11 @@ describe('Integrations page', () => {
         },
       },
     });
-    await fireEvent.click(screen.getByRole('button', { name: 'Add GitHub' }));
+    await addSystem('GitHub');
     const entry = changed.github?.[0] as Record<string, unknown>;
     expect(entry.name).toBe('new-1');
     expect('url' in entry).toBe(false);
-    await fireEvent.click(screen.getByRole('button', { name: 'Add Gitea / Forgejo' }));
+    await addSystem('Gitea / Forgejo');
     expect((changed.gitea?.[0] as Record<string, unknown>).url).toBe('https://');
   });
 
@@ -290,11 +304,13 @@ describe('Integrations page', () => {
 
   it('adds and removes entries', async () => {
     render(Integrations, { props: { schema, value: { services: [] } } });
-    expect(screen.getByText(/No web applications yet/)).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: /Add web application/ }));
+    expect(screen.getByText(/No integration set up yet/)).toBeTruthy();
+    await addSystem('Web applications');
     expect(screen.getByText('new-1')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.queryByText('new-1')).toBeNull();
+    // Without entries the section is gone again; the list offers the type.
+    expect(offered()).toContain('Web applications');
   });
 });
 

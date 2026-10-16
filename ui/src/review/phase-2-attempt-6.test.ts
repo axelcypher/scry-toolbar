@@ -96,37 +96,39 @@ afterEach(() => {
 
 const cmds = (name: string) => calls.filter((c) => c.cmd === name);
 const lastDirty = () => cmds('settings_dirty').at(-1)?.args.dirty;
-const defaultButton = () => screen.queryByRole('button', { name: 'Default "g"' });
 const saveButton = () => screen.queryByRole('button', { name: 'Save' });
 
-async function searchPage(): Promise<HTMLInputElement> {
+// Angepasst nach der UI-Politur (Zweig ui-polish): Die Ersatzsuche ist ein Auswahlfeld mit
+// „Default (g)“, „Off“ und den bekannten Schlüsselwörtern statt eines Textfelds mit zwei Knöpfen.
+// Geprüft wird dasselbe: aus in der Datei, zurück zur Voreinstellung, Verwerfen, Schließen.
+const DEFAULT = '(default)';
+const OFF = '(off)';
+
+async function searchPage(): Promise<HTMLSelectElement> {
   render(Settings);
   await fireEvent.click(await screen.findByRole('button', { name: 'Search' }));
-  return (await screen.findByLabelText('Fallback')) as HTMLInputElement;
+  return (await screen.findByLabelText('Fallback')) as HTMLSelectElement;
 }
 
 describe('Ersatzsuche aus in der Datei (Nachprüfung P2v5-M1, N1)', () => {
-  it('Klick, dann Verwerfen: wieder „aus“, mit Knopf, nichts ungespeichert', async () => {
+  it('Voreinstellung gewählt, dann Verwerfen: wieder „aus“, nichts ungespeichert', async () => {
     search = { fallback: '' };
     const field = await searchPage();
-    expect(field.placeholder).toBe('empty: off');
-    await fireEvent.click(defaultButton()!);
+    expect(field.value).toBe(OFF);
+    await fireEvent.change(field, { target: { value: DEFAULT } });
     expect(saveButton()).toBeTruthy();
     await waitFor(() => expect(lastDirty()).toBe(true));
-    expect(field.placeholder).toBe('g');
-    expect(defaultButton()).toBeNull();
+    expect(field.value).toBe(DEFAULT);
     await fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(saveButton()).toBeNull());
     await waitFor(() => expect(lastDirty()).toBe(false));
-    expect(field.value).toBe('');
-    expect(field.placeholder).toBe('empty: off');
-    expect(defaultButton()).toBeTruthy();
+    expect(((await screen.findByLabelText('Fallback')) as HTMLSelectElement).value).toBe(OFF);
   });
 
-  it('Klick, dann Schließen: die Frage kommt, „Speichern und schließen“ schickt das Entfernen', async () => {
+  it('Voreinstellung gewählt, dann Schließen: „Speichern und schließen“ schickt das Entfernen', async () => {
     search = { fallback: '' };
-    await searchPage();
-    await fireEvent.click(defaultButton()!);
+    const field = await searchPage();
+    await fireEvent.change(field, { target: { value: DEFAULT } });
     await emit('settings-close-requested', { quit: false });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save and close' }));
     await waitFor(() => expect(cmds('settings_close').length).toBe(1));
@@ -135,10 +137,10 @@ describe('Ersatzsuche aus in der Datei (Nachprüfung P2v5-M1, N1)', () => {
     expect(cmds('settings_close')[0]!.args).toEqual({ quit: false });
   });
 
-  it('Klick und eine zweite Änderung: beide Operationen, keine mehr', async () => {
+  it('Voreinstellung gewählt und eine zweite Änderung: beide Operationen, keine mehr', async () => {
     search = { fallback: '' };
-    await searchPage();
-    await fireEvent.click(defaultButton()!);
+    const field = await searchPage();
+    await fireEvent.change(field, { target: { value: DEFAULT } });
     await fireEvent.click(screen.getByRole('button', { name: 'General' }));
     await fireEvent.click(await screen.findByLabelText('Start with Windows'));
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -159,21 +161,20 @@ describe('Ersatzsuche aus in der Datei (Nachprüfung P2v5-M1, N1)', () => {
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['general', 'autostart'], value: true }]);
   });
 
-  it('Voreinstellung geleert: „aus“, mit Knopf, gespeichert wird der leere Text', async () => {
+  it('„Aus“ gewählt: gespeichert wird der leere Text', async () => {
     const field = await searchPage();
-    await fireEvent.change(field, { target: { value: '' } });
-    expect(field.placeholder).toBe('empty: off');
-    expect(defaultButton()).toBeTruthy();
+    await fireEvent.change(field, { target: { value: OFF } });
+    expect(field.value).toBe(OFF);
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cmds('settings_save').length).toBe(1));
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'fallback'], value: '' }]);
   });
 
-  it('Voreinstellung geleert, dann der Knopf: kein leerer Text wird gespeichert', async () => {
+  it('„Aus“, dann wieder Voreinstellung: kein leerer Text wird gespeichert', async () => {
     const field = await searchPage();
-    await fireEvent.change(field, { target: { value: '' } });
-    await fireEvent.click(defaultButton()!);
-    expect(field.placeholder).toBe('g');
+    await fireEvent.change(field, { target: { value: OFF } });
+    await fireEvent.change(field, { target: { value: DEFAULT } });
+    expect(field.value).toBe(DEFAULT);
     // Die Datei setzt `fallback` nicht; geschickt wird höchstens das Entfernen (Antwort
     // „unverändert“), nie ein leerer Text.
     const save = saveButton();

@@ -149,43 +149,47 @@ const saveButton = () => screen.queryByRole('button', { name: 'Save' });
 // ---------------------------------------------------------------------------------------------
 
 describe('fallback web search (Nachprüfung P2v3-M1)', () => {
+  // Angepasst nach der UI-Politur (Zweig ui-polish): Die Ersatzsuche ist ein Auswahlfeld
+  // („Default (g)“, „Off“, bekannte Schlüsselwörter, „Other value…“), Dauern sind Zahl und
+  // Einheit. Geprüft wird dasselbe wie vorher.
   it('a fallback switched off in the file shows as off and stays off when something else is saved', async () => {
     settingsWith({ fallback: '' });
     await searchPage();
-    const field = (await screen.findByLabelText('Fallback')) as HTMLInputElement;
-    expect(field.value).toBe('');
-    expect(field.placeholder).toBe('empty: off');
+    const field = (await screen.findByLabelText('Fallback')) as HTMLSelectElement;
+    expect(field.value).toBe('(off)');
     expect(saveButton()).toBeNull();
 
     const timeout = screen.getByLabelText('Timeout per source') as HTMLInputElement;
-    await fireEvent.change(timeout, { target: { value: '2s' } });
+    await fireEvent.input(timeout, { target: { value: '2000' } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cmds('settings_save').length).toBe(1));
     // Nur das geänderte Feld; das leere Keyword bleibt unberührt in der Datei.
-    expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'timeout'], value: '2s' }]);
+    expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'timeout'], value: '2000ms' }]);
   });
 
   it('switching the fallback on and off again before saving leaves nothing to save', async () => {
     settingsWith({ fallback: '' });
     await searchPage();
-    const field = (await screen.findByLabelText('Fallback')) as HTMLInputElement;
-    await fireEvent.change(field, { target: { value: 'ddg' } });
+    const field = (await screen.findByLabelText('Fallback')) as HTMLSelectElement;
+    await fireEvent.change(field, { target: { value: '(default)' } });
     expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
-    await fireEvent.change(field, { target: { value: '  ' } });
+    await fireEvent.change(field, { target: { value: '(off)' } });
     await waitFor(() => expect(saveButton()).toBeNull());
-    // Wieder einschalten schreibt das Keyword.
-    await fireEvent.change(field, { target: { value: 'g' } });
+    // Ein anderes Keyword, über „Other value…“ eingetippt, wird geschrieben.
+    await fireEvent.change(field, { target: { value: '(other)' } });
+    const typed = (await screen.findByLabelText('Fallback')) as HTMLInputElement;
+    await fireEvent.change(typed, { target: { value: 'ddg' } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cmds('settings_save').length).toBe(1));
-    expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'fallback'], value: 'g' }]);
+    expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'fallback'], value: 'ddg' }]);
   });
 
-  it('clearing an ordinary text field still removes its key, so the default applies', async () => {
+  it('clearing an ordinary field still removes its key, so the default applies', async () => {
     settingsWith({ timeout: '3s' });
     await searchPage();
     const timeout = (await screen.findByLabelText('Timeout per source')) as HTMLInputElement;
-    expect(timeout.value).toBe('3s');
-    await fireEvent.change(timeout, { target: { value: '' } });
+    expect(timeout.value).toBe('3');
+    await fireEvent.input(timeout, { target: { value: '' } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cmds('settings_save').length).toBe(1));
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'timeout'] }]);
@@ -209,18 +213,17 @@ describe('fallback web search (Nachprüfung P2v3-M1)', () => {
     expect(marked).toEqual(['Search.fallback']);
   });
 
-  it('German: the placeholder says that empty switches it off', async () => {
+  it('German: the field offers „Aus“ and names the default', async () => {
     // Das Fenster übernimmt die Sprache aus `ui_state_get`.
     ui.language = 'de';
     settingsWith({ fallback: '' });
     render(Settings);
     await fireEvent.click(await screen.findByRole('button', { name: 'Suche' }));
-    const field = (await screen.findByLabelText('Ersatzsuche')) as HTMLInputElement;
-    expect(field.placeholder).toBe('leer: aus');
-    // Angepasst nach der Behebung von P2v4-N1: Der Hilfetext nennt die Voreinstellung, und ein
-    // Knopf führt zu ihr zurück.
-    expect(screen.getByText('Keyword der Websuche, wenn nichts gefunden wird (Voreinstellung „g“); leer schaltet sie ab.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Voreinstellung „g“' })).toBeTruthy();
+    const field = (await screen.findByLabelText('Ersatzsuche')) as HTMLSelectElement;
+    expect(field.value).toBe('(off)');
+    const labels = [...field.options].map((o) => o.textContent?.trim());
+    expect(labels).toContain('Aus');
+    expect(labels).toContain('Standard (g)');
   });
 });
 

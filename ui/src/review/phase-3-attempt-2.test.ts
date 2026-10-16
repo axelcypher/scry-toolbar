@@ -175,7 +175,8 @@ describe('Durchsuchen …', () => {
   it('Pfadfelder haben den deutschen Platzhalter, Enter beendet den Eintrag', async () => {
     const container = await openLocal();
     const input = container.querySelector<HTMLInputElement>('#f-Apps-extra_folders')!;
-    expect(input.placeholder).toBe('Pfad eingeben und Enter drücken');
+    // Angepasst nach der UI-Politur: kürzer, damit der Hinweis ins Feld passt.
+    expect(input.placeholder).toBe('Pfad, dann Enter');
     await fireEvent.input(input, { target: { value: 'D:\\Tools, portabel' } });
     await fireEvent.keyDown(input, { key: ',' });
     expect(input.value).toBe('D:\\Tools, portabel');

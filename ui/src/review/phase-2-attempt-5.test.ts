@@ -90,60 +90,61 @@ afterEach(() => {
 });
 
 const cmds = (name: string) => calls.filter((c) => c.cmd === name);
-const defaultButton = () => screen.queryByRole('button', { name: 'Default "g"' });
+// Angepasst nach der UI-Politur (Zweig ui-polish): Die Ersatzsuche ist ein Auswahlfeld; „zurück
+// zur Voreinstellung“ ist die Option „Default (g)“ statt eines Knopfs. Geprüft wird dasselbe.
+const DEFAULT = '(default)';
 
-async function searchPage(): Promise<HTMLInputElement> {
+async function searchPage(): Promise<HTMLSelectElement> {
   render(Settings);
   await fireEvent.click(await screen.findByRole('button', { name: 'Search' }));
-  return (await screen.findByLabelText('Fallback')) as HTMLInputElement;
+  return (await screen.findByLabelText('Fallback')) as HTMLSelectElement;
 }
 
 describe('Ersatzsuche: zurück zur Voreinstellung (Nachprüfung P2v4-N1)', () => {
-  it('bei der Voreinstellung gibt es keinen Knopf', async () => {
-    await searchPage();
-    expect(defaultButton()).toBeNull();
+  it('bei der Voreinstellung zeigt das Feld „Default (g)“', async () => {
+    search = { fallback: null };
+    const field = await searchPage();
+    expect(field.value).toBe(DEFAULT);
+    expect(field.selectedOptions[0]?.textContent?.trim()).toBe('Default (g)');
   });
 
-  // Der Hauptfall von P2v4-N1: Die Ersatzsuche ist aus (`fallback = ""`), der Knopf soll sie
-  // wieder einschalten. Er setzt den Wert auf `null`; `equal` in `diff.ts:30` behandelt `''` und
-  // `null` aber gleich. Das Fenster sieht keine Änderung, es gibt nichts zu speichern, und der
-  // Knopf bleibt ohne Wirkung stehen.
-  it('abgeschaltet in der Datei: der Knopf schaltet die Ersatzsuche wieder ein', async () => {
+  // Der Hauptfall von P2v4-N1: Die Ersatzsuche ist aus (`fallback = ""`), die Voreinstellung soll
+  // sie wieder einschalten (der Schlüssel wird entfernt).
+  it('abgeschaltet in der Datei: die Voreinstellung schaltet die Ersatzsuche wieder ein', async () => {
     search = { fallback: '' };
-    await searchPage();
-    await fireEvent.click(defaultButton()!);
+    const field = await searchPage();
+    await fireEvent.change(field, { target: { value: DEFAULT } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cmds('settings_save').length).toBe(1));
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'fallback'] }]);
   });
 
-  it('ein anderes Keyword: der Knopf entfernt den Schlüssel', async () => {
+  it('ein anderes Keyword: die Voreinstellung entfernt den Schlüssel', async () => {
     search = { fallback: 'ddg' };
     const field = await searchPage();
     expect(field.value).toBe('ddg');
-    await fireEvent.click(defaultButton()!);
+    await fireEvent.change(field, { target: { value: DEFAULT } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cmds('settings_save').length).toBe(1));
     expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['search', 'fallback'] }]);
   });
 
-  it('Knopf, dann wieder das alte Keyword: nichts zu speichern', async () => {
+  it('Voreinstellung, dann wieder das alte Keyword: nichts zu speichern', async () => {
     search = { fallback: 'ddg' };
     const field = await searchPage();
-    await fireEvent.click(defaultButton()!);
+    await fireEvent.change(field, { target: { value: DEFAULT } });
     expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
-    await fireEvent.change(field, { target: { value: 'ddg' } });
+    // Das alte Keyword ist keines der bekannten: über „Other value…“ eingetippt.
+    await fireEvent.change(field, { target: { value: '(other)' } });
+    const typed = (await screen.findByLabelText('Fallback')) as HTMLInputElement;
+    await fireEvent.change(typed, { target: { value: 'ddg' } });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
   });
 
-  // Nach dem Klick ist der Wert `null` (Schlüssel entfernen, also „g“). Das Feld ist dann leer,
-  // sein Platzhalter sagt „empty: off“, und der Knopf bleibt stehen: Das Fenster zeigt „aus“,
-  // gemeint und gespeichert wird die Voreinstellung (`Field.svelte:24-25`, `:249`).
-  it('nach dem Klick zeigt das Feld die Voreinstellung, nicht „aus“', async () => {
+  it('nach der Wahl zeigt das Feld die Voreinstellung, nicht „aus“', async () => {
     search = { fallback: 'ddg' };
     const field = await searchPage();
-    await fireEvent.click(defaultButton()!);
-    await waitFor(() => expect(defaultButton()).toBeNull());
-    expect(field.value === 'g' || field.placeholder === 'g').toBe(true);
+    await fireEvent.change(field, { target: { value: DEFAULT } });
+    expect(field.value).toBe(DEFAULT);
   });
 });

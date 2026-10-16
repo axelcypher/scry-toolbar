@@ -90,12 +90,17 @@ describe('Beschriftungen der Integrationen', () => {
 
 describe('Seite „Integrationen“', () => {
   it('bietet alle Typen auf Deutsch an und legt einen Eintrag mit deutschen Feldern an', async () => {
+    // Angepasst nach der UI-Politur (Zweig ui-polish): ein Auswahlfeld „Integration hinzufügen“
+    // statt eines Knopfs und eines Leer-Textes je Typ.
     render(Integrations, { props: { schema, value: {} } });
+    const list = screen.getByRole('combobox', { name: 'Integration hinzufügen' }) as HTMLSelectElement;
+    const offered = [...list.options].map((o) => o.textContent?.trim());
     for (const system of ['Proxmox VE', 'Proxmox Backup Server', 'Komodo', 'Docker', 'Glances', 'Kubernetes', 'Argo CD']) {
-      expect(screen.getByRole('button', { name: `${system} hinzufügen` })).toBeTruthy();
-      expect(screen.getByText(`Kein ${system} eingerichtet.`)).toBeTruthy();
+      expect(offered, system).toContain(system);
     }
-    await fireEvent.click(screen.getByRole('button', { name: 'Kubernetes hinzufügen' }));
+    expect(screen.getByText(/Noch keine Integration eingerichtet/)).toBeTruthy();
+    const kubernetes = [...list.options].find((o) => o.textContent?.trim() === 'Kubernetes')!;
+    await fireEvent.change(list, { target: { value: kubernetes.value } });
     expect(screen.getByText('new-1')).toBeTruthy();
     expect(screen.getByText('API-Server')).toBeTruthy();
     expect(screen.getByText('Namespaces')).toBeTruthy();

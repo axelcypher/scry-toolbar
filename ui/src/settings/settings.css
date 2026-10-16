@@ -153,13 +153,50 @@ button.danger {
   color: var(--error);
 }
 
-input,
+/* Form controls share one look: opaque fields (the dropdown list of a select takes its
+   colours from the select, and a translucent background left it white with light text). */
+input:not([type='checkbox']):not([type='color']),
 select {
-  padding: 6px 10px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--field-border);
+  background-color: var(--field);
+  color: var(--text);
   min-width: 0;
+}
+
+input::placeholder {
+  color: var(--text-faint);
+}
+
+select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: var(--chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px;
+  cursor: pointer;
+}
+
+select option {
+  background-color: var(--field-solid);
+  color: var(--text);
+}
+
+input:not([type='checkbox']):not([type='color']):hover,
+select:hover {
+  border-color: var(--field-border-hover);
+}
+
+input[type='color'] {
+  width: 32px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--field);
 }
 
 input:focus,
@@ -229,7 +266,7 @@ input.toggle {
   color: var(--text-dim);
 }
 
-.field.invalid input {
+.field.field-invalid input {
   border-color: var(--error);
 }
 
@@ -289,7 +326,9 @@ fieldset.nested .field {
 }
 
 .chip-input {
-  width: 140px;
+  flex: 1;
+  min-width: 240px;
+  max-width: 420px;
 }
 
 .cards {
@@ -400,7 +439,7 @@ label.inline {
   margin-bottom: 10px;
 }
 
-.invalid {
+ul.invalid {
   margin: 0 0 12px;
   padding: 10px 14px 10px 30px;
   border-radius: var(--radius-sm);
@@ -523,4 +562,112 @@ input:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* Field values Scry found by itself, shown instead of typed. */
+.swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--field-border);
+  flex: none;
+}
+
+.detected {
+  color: var(--text-dim);
+}
+
+.detected code {
+  color: var(--text);
+}
+
+/* A known set added to a list. */
+.chip-select {
+  width: auto;
+  max-width: 260px;
+}
+
+/* The source of a credential: wide enough for its longest name. */
+.field .control select.secret-source {
+  flex: none;
+  width: 290px;
+  max-width: 290px;
+}
+
+/* "Advanced": rarely needed fields, folded. */
+details.advanced {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+details.advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+details.advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.advanced > summary .chevron {
+  transition: transform 0.15s var(--ease);
+}
+
+details.advanced[open] > summary .chevron {
+  transform: rotate(90deg);
+}
+
+/* Values in the file that have no effect for this entry. */
+.unused {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--field-border);
+}
+
+.unused-title {
+  margin: 0 0 2px;
+  font-weight: 600;
+}
+
+.unused ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.unused li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+/* Integrations: one list to add any system; only systems with entries get a section. */
+.add-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.add-select {
+  min-width: 260px;
+}
+
+.help code.found {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* The unit of a duration next to its number. */
+.field .control select.unit {
+  flex: none;
+  width: 170px;
 }

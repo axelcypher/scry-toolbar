@@ -7,6 +7,9 @@
   import ObjectList from './ObjectList.svelte';
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
+  import { formContext } from './context';
+  import { joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
+  import { choicesOf, detectedOf } from './rules';
   import { secretRefProblem, secretSchemes, splitSecretRef, type SecretScheme } from './secretRef';
   import { tx } from './texts';
 
@@ -15,9 +18,27 @@
     type,
     value = $bindable(),
     root,
-  }: { info: FieldInfo; type: string; value: unknown; root: JsonSchema } = $props();
+    found,
+  }: {
+    info: FieldInfo;
+    type: string;
+    value: unknown;
+    root: JsonSchema;
+    /** A value the page found for this field (overrides what rules.ts knows). */
+    found?: string | null | undefined;
+  } = $props();
 
   const lang = $derived(language());
+  const ctx = formContext();
+  // Values the field takes from a known set, and a value Scry found by itself (rules.ts).
+  const choices = $derived(choicesOf(type, info.key, ctx));
+  const detected = $derived(found ?? detectedOf(type, info.key, ctx));
+  /** "Other value…" was chosen: a text field for a value outside the set. */
+  let typingOther = $state(false);
+  /** Option values of a choice field that stand for something other than a value. */
+  const OTHER = '(other)';
+  const DEFAULT = '(default)';
+  const OFF = '(off)';
   const label = $derived(fieldLabel(type, info.key, lang));
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
@@ -28,7 +49,9 @@
       ? tx('empty.off')
       : info.default !== undefined && typeof info.default !== 'object'
         ? String(info.default)
-        : tx('optional.unset'),
+        : detected
+          ? tx('detected.short')
+          : tx('optional.unset'),
   );
 
   // Text-like fields edit a string; empty means "not set" (the file keeps the default), except
@@ -132,8 +155,11 @@
     }
   }
 
-  const durationOk = $derived(text(value) === '' || /^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)));
-  const urlOk = $derived(text(value) === '' || /^https?:\/\/[^\s/]+/.test(text(value)));
+  // Each check only for its kind of field (a switch's `true` is no duration).
+  const durationOk = $derived(
+    info.field.kind !== 'duration' || text(value) === '' || /^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)),
+  );
+  const urlOk = $derived(info.field.kind !== 'url' || text(value) === '' || /^https?:\/\/[^\s/]+/.test(text(value)));
 </script>
 
 {#if info.field.kind === 'objects'}
@@ -154,7 +180,7 @@
     />
   </fieldset>
 {:else}
-  <div class="field" class:invalid={!durationOk || !urlOk}>
+  <div class="field" class:field-invalid={!durationOk || !urlOk}>
     <label for={id}>
       {label}{#if info.required}<span class="req" aria-hidden="true">*</span><span class="sr-only">({tx('required')})</span>{/if}
     </label>
@@ -208,11 +234,19 @@
         </button>
         {#if hotkeyError}<span class="error">{hotkeyError}</span>{/if}
       {:else if info.field.kind === 'color'}
-        <input type="color" value={text(value) || '#7c5cff'} oninput={(e) => (value = e.currentTarget.value)} aria-label={label} />
-        <input {id} class="short" value={text(value)} placeholder={tx('optional.unset')} onchange={(e) => setText(e.currentTarget.value)} />
-        {#if value}<button type="button" class="ghost" onclick={() => (value = null)}>✕</button>{/if}
+        {@const system = ctx.systemAccent()}
+        {#if value}
+          <input type="color" value={text(value)} oninput={(e) => (value = e.currentTarget.value)} aria-label={label} />
+          <input {id} class="short" value={text(value)} onchange={(e) => setText(e.currentTarget.value)} />
+          <button type="button" class="ghost" onclick={() => (value = null)}>{tx('accent.system')}</button>
+        {:else}
+          <!-- Unset: Windows' accent colour applies; it is shown, not typed. -->
+          <span class="swatch" style:background={system ?? 'transparent'} aria-hidden="true"></span>
+          <span {id} class="detected">{tx('accent.system')}{#if system}&nbsp;<code>{system}</code>{/if}</span>
+          <button type="button" class="ghost" onclick={() => (value = system ?? '#7c5cff')}>{tx('accent.own')}</button>
+        {/if}
       {:else if info.field.kind === 'secret'}
-        <select value={scheme} onchange={(e) => setSecretScheme(e.currentTarget.value as SecretScheme)} aria-label="{label}: {tx('secret.source')}">
+        <select class="secret-source" value={scheme} onchange={(e) => setSecretScheme(e.currentTarget.value as SecretScheme)} aria-label="{label}: {tx('secret.source')}">
           {#each schemes as s (s)}<option value={s}>{tx(`secret.${s}`)}</option>{/each}
         </select>
         <input
@@ -228,6 +262,50 @@
         {:else if scheme === 'credman' && rest}
           <span class="muted">{tx('secret.prefix')}</span>
         {/if}
+      {:else if info.field.kind === 'list' && choices}
+        <!-- Known values are chosen from a list; another one only through "Other value…". -->
+        <div class="chips">
+          {#each list as item, i (i)}
+            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((_, j) => j !== i))}>✕</button></span>
+          {/each}
+          {#if typingOther}
+            <input
+              {id}
+              class="chip-input"
+              bind:value={listInput}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ',') {
+                  e.preventDefault();
+                  addToList();
+                } else if (e.key === 'Escape') {
+                  typingOther = false;
+                }
+              }}
+              onblur={() => {
+                addToList();
+                typingOther = false;
+              }}
+              placeholder={tx('list.add')}
+            />
+          {:else}
+            <select
+              {id}
+              class="chip-select"
+              value=""
+              aria-label="{label}: {tx('list.add')}"
+              onchange={(e) => {
+                const v = e.currentTarget.value;
+                e.currentTarget.value = '';
+                if (v === OTHER) typingOther = true;
+                else if (v && !list.includes(v)) value = [...list, v];
+              }}
+            >
+              <option value="">{tx('list.add')} …</option>
+              {#each choices.options.filter((o) => !list.includes(o.value)) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+              {#if choices.custom}<option value={OTHER}>{tx('choice.other')}</option>{/if}
+            </select>
+          {/if}
+        </div>
       {:else if info.field.kind === 'list'}
         <div class="chips">
           {#each list as item, i (i)}
@@ -248,6 +326,61 @@
           />
         </div>
         {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
+      {:else if info.field.kind === 'duration'}
+        <!-- A number and a unit from a list; unset shows the default. -->
+        {@const own = splitDuration(text(value))}
+        {@const fallback = splitDuration(typeof info.default === 'string' ? info.default : '')}
+        {@const unit = own?.unit ?? fallback?.unit ?? 's'}
+        <input
+          {id}
+          type="number"
+          min="0"
+          step="1"
+          class="short"
+          placeholder={fallback ? String(fallback.n) : tx('optional.unset')}
+          value={own ? own.n : ''}
+          oninput={(e) => {
+            const s = e.currentTarget.value;
+            value = s === '' ? null : joinDuration(Number(s), unit);
+          }}
+        />
+        <select
+          class="unit"
+          value={unit}
+          aria-label="{label}: {tx('unit')}"
+          onchange={(e) => {
+            const n = own?.n ?? fallback?.n;
+            if (n !== undefined) value = joinDuration(n, e.currentTarget.value as Unit);
+          }}
+        >
+          {#each UNITS as u (u)}<option value={u}>{tx(UNIT_LABEL[u])}</option>{/each}
+        </select>
+        {#if own}<button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.reset')}</button>{/if}
+      {:else if info.field.kind === 'string' && choices && !typingOther}
+        <!-- A known set: chosen, not typed. Unset keeps the default; "Off" where empty switches
+             the feature off; anything else through "Other value…". -->
+        <select
+          {id}
+          value={value === undefined || value === null ? DEFAULT : value === '' ? OFF : text(value)}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === OTHER) typingOther = true;
+            else if (v === DEFAULT) value = null;
+            else if (v === OFF) value = '';
+            else value = v;
+          }}
+        >
+          <option value={DEFAULT}>
+            {info.default !== undefined && info.default !== '' ? tx('choice.default', { value: String(info.default) }) : tx('optional.unset')}
+          </option>
+          {#if info.emptyDisables}<option value={OFF}>{tx('choice.off')}</option>{/if}
+          {#each choices.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+          {#if typeof value === 'string' && value !== '' && !choices.options.some((o) => o.value === value)}
+            <!-- A value outside the set (from the file, or typed): kept and shown as such. -->
+            <option value={value}>{value} ({tx('choice.custom')})</option>
+          {/if}
+          {#if choices.custom}<option value={OTHER}>{tx('choice.other')}</option>{/if}
+        </select>
       {:else}
         <input
           {id}
@@ -259,11 +392,17 @@
           onchange={(e) => setText(e.currentTarget.value)}
         />
         {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
-        {#if info.emptyDisables && typeof info.default === 'string' && typeof value === 'string' && value !== info.default}
+        {#if choices}
+          <button
+            type="button"
+            class="ghost"
+            onclick={() => (typingOther = false)}>{tx('choice.back')}</button
+          >
+        {:else if info.emptyDisables && typeof info.default === 'string' && typeof value === 'string' && value !== info.default}
           <!-- Empty switches it off, so the default needs its own way back. -->
           <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.default', { value: info.default })}</button>
         {/if}
-        {#if info.emptyDisables && value !== ''}
+        {#if info.emptyDisables && value !== '' && !choices}
           <!-- After "Default" the field is empty already: clearing it would not count. -->
           <button type="button" class="ghost" onclick={() => (value = '')}>{tx('field.off')}</button>
         {/if}
@@ -271,6 +410,9 @@
     </div>
     {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}
     {#if secretProblem}<p class="help error" role="alert">{tx(secretProblem)}</p>{/if}
+    {#if detected && (value === undefined || value === null || value === '')}
+      <p class="help">{tx('detected')}&nbsp;<code class="found">{detected}</code></p>
+    {/if}
     {#if help}<p class="help">{help}</p>{/if}
     {#if info.field.kind === 'secret'}<p class="help">{tx(`secret.about.${scheme}`)}</p>{/if}
     {#if storing}
