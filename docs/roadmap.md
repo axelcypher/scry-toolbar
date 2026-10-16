@@ -13,9 +13,10 @@ is done at a grade of 8.5 or better.
 | 6 – AI | Claude Code and Codex through their CLIs: ask, stream, continue, copy, open in terminal. |
 | 7 – Status IPC, release | Named pipe protocol and `scryctl`, Tessera bar widget contract, installer (MSI), signing hook, docs, release workflow. |
 
-**State (2026-10-16):** phases 1–6 passed their reviews (latest grades in
-[reviews/README.md](reviews/README.md)); the fixes after the last reviews of phases 5 and 6 still
-wait for their follow-up review. Phase 7 was deferred on 2026-10-16 while the current state was tried, and resumed afterwards:
+**State (2026-10-16):** all seven phases passed their reviews (latest grades in
+[reviews/README.md](reviews/README.md)); the fixes after the last reviews are listed there under
+"Offene Punkte" as "Nachtrag ohne Review". Phase 7 was paused for a day of trying the app and
+then finished:
 `scry-ipc` (named pipe), `scryctl`, the Tessera bar widget through `scryctl status --bar`, the
 MSI with `scryctl` on `PATH`, the signing hook and the release workflow
 ([installation](installation.md), [releasing](releasing.md)).

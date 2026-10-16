@@ -5,11 +5,11 @@ hotkey, type, and get files, applications, Obsidian notes, a calculator — and 
 Proxmox cluster, Docker stacks, Kubernetes workloads and smart home — with actions on every
 result.
 
-> **Status:** phases 1–6 of 7 are done and reviewed: launcher, settings, hotkey, tray, local
+> **Status:** all 7 phases are done and reviewed: launcher, settings, hotkey, tray, local
 > sources (applications, files via Everything, Obsidian, calculator, web search, system commands,
-> windows, recent copies), the homelab integrations with the status overview, and Claude Code and
-> Codex through their command line programs. Phase 7 adds `scryctl` over a per-user named pipe,
-> the Tessera bar widget, the MSI installer, a signing hook and the release workflow (in review).
+> windows, recent copies), the homelab integrations with the status overview, Claude Code and
+> Codex through their command line programs, and `scryctl` over a per-user named pipe with the
+> Tessera bar widget, the MSI installer, a signing hook and the release workflow.
 > [Installation](docs/installation.md), [scryctl](docs/scryctl.md), [Tessera bar](docs/tessera.md),
 > [trying Scry](docs/testing.md); open review points are in [reviews](docs/reviews/README.md).
 > See the [roadmap](docs/roadmap.md), [using the launcher](docs/launcher.md) and
