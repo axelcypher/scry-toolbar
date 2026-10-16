@@ -16,6 +16,19 @@
 - Form controls are opaque and share one look in light and dark: dropdown lists were white with
   light grey text. A switch or a choice was marked like an error (red background) because every
   field was checked as a duration and an address.
+- The access mode follows the backend: each search source says whether its actions change
+  something (`changes`); the window switcher and Scry's own commands have it too.
+- Lists of numbers (status codes of a health check) are saved as numbers; they were saved as
+  texts, and the backend skipped the whole entry.
+- Durations show their range; a unit chosen for an empty field no longer invents a value.
+- The health check's fields, the AI programs' settings and the default program only appear
+  where they have an effect; Home Assistant domains show their defaults while the list is empty.
+- The accent colour shows the Windows colour (`system_accent` in the UI state), not a colour of
+  its own that is still saved.
+- Vault can fetch and trust its certificate like the integrations.
+- A web application's `keyword` and an `icon` that is no `https://` address are reported as
+  without effect (warnings); the icon help no longer promises names from icon sets.
+- Denser forms: 28 px controls, 4 px row padding, 12 px between groups, a 200 px label column.
 - `ui/preview/`: the settings window in a plain browser with test data, for screenshots.
 
 ### Phase 7 – Status IPC and release

@@ -25,3 +25,17 @@ export function splitDuration(text: string): { n: number; unit: Unit } | null {
 export function joinDuration(n: number, unit: Unit): string {
   return `${Math.max(0, Math.round(n))}${unit}`;
 }
+
+const MS: Record<Unit, number> = { ms: 1, s: 1_000, min: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** The length of a duration in milliseconds, or `null` for anything else. */
+export function durationMs(text: string): number | null {
+  const d = splitDuration(text);
+  return d ? d.n * MS[d.unit] : null;
+}
+
+/** "100ms" → "100 ms", for showing a range. */
+export function durationText(text: string): string {
+  const d = splitDuration(text);
+  return d ? `${d.n} ${d.unit}` : text;
+}

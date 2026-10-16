@@ -91,7 +91,7 @@ url = "https://photos.example.internal"
 description = "Immich"
 aliases = ["immich", "fotos"]
 tags = ["media"]
-icon = "immich"
+icon = "https://photos.example.internal/favicon.png"
 health = { path = "/api/server/ping" }
 
 [[integrations.services]]

@@ -32,6 +32,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(5),
     poll: Duration::from_secs(30),
     inventory_ttl: Duration::from_secs(15),
+    actions: false,
 };
 
 /// The health request: every state answers 200, the body says which one it is.

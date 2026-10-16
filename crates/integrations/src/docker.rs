@@ -33,6 +33,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(8),
     poll: Duration::from_secs(30),
     inventory_ttl: Duration::from_secs(10),
+    actions: false,
 };
 
 const PROJECT_LABEL: &str = "com.docker.compose.project";

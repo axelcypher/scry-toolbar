@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProviderSummary } from '../lib/types';
 import type { FormContext } from './context';
 import { splitDuration, joinDuration } from './duration';
-import { arrange, choicesOf, detectedOf, isIntegration, sourceChangesSystems } from './rules';
+import { arrange, choicesOf, detectedOf, HA_DEFAULT_DOMAINS, isIntegration } from './rules';
 import { fieldsOf } from './schema';
 
 const repo = resolve(import.meta.dirname, '../../..');
@@ -65,36 +65,84 @@ describe('which fields a form shows', () => {
     const search = fieldsOf(def('Search'), schema);
     expect(keys(arrange('Search', search, { frecency: false }).main)).not.toContain('frecency_half_life');
     expect(keys(arrange('Search', search, {}).main)).toContain('frecency_half_life');
+    // The retention also applies with the log switched off: old entries are still removed.
     const actions = fieldsOf(def('Actions'), schema);
-    expect(keys(arrange('Actions', actions, { audit_log: false }).main)).not.toContain('audit_retention');
-    const ai = fieldsOf(def('Ai'), schema);
-    expect(keys(arrange('Ai', ai, { codex: { enabled: false } }).main)).not.toContain('codex_read_files');
+    expect(keys(arrange('Actions', actions, { audit_log: false }).main)).toContain('audit_retention');
     const service = fieldsOf(def('ServiceConfig'), schema);
     const noHealth = arrange('ServiceConfig', service, { url: 'https://photos.example.internal', health: { enabled: false } });
     expect([...keys(noHealth.main), ...keys(noHealth.advanced)]).not.toContain('poll_interval');
+    expect([...keys(noHealth.main), ...keys(noHealth.advanced)]).not.toContain('tls');
+    const health = fieldsOf(def('HealthCheck'), schema);
+    expect(keys(arrange('HealthCheck', health, { enabled: false, path: '/alive' }).unused)).toEqual(['path']);
+    expect(keys(arrange('HealthCheck', health, {}).main)).toEqual(['enabled', 'path', 'expect_status']);
   });
 
-  it('the read-only mode of a search source only where it changes something', () => {
-    expect(sourceChangesSystems('system')).toBe(true);
-    expect(sourceChangesSystems('proxmox.lab')).toBe(true);
-    expect(sourceChangesSystems('uptime_kuma.status')).toBe(false);
-    for (const id of ['apps', 'files', 'obsidian', 'calc', 'web.g']) expect(sourceChangesSystems(id), id).toBe(false);
+  it('the AI settings only while they can do something', () => {
+    const ai = fieldsOf(def('Ai'), schema).filter((f) => !['claude', 'codex'].includes(f.key));
+    expect(keys(arrange('Ai', ai, {}).main)).toEqual(['enabled', 'default_tool', 'timeout', 'working_dir', 'keep_sessions', 'codex_read_files']);
+    // Off: nothing else does anything.
+    expect(keys(arrange('Ai', ai, { enabled: false }).main)).toEqual(['enabled']);
+    // One program off: no default to choose; Codex off: no file access to allow.
+    const noCodex = arrange('Ai', ai, { codex: { enabled: false }, codex_read_files: true });
+    expect(keys(noCodex.main)).not.toContain('default_tool');
+    expect(keys(noCodex.unused)).toEqual(['codex_read_files']);
+    expect(keys(arrange('Ai', ai, { claude: { enabled: false } }).main)).not.toContain('default_tool');
+    const tool = fieldsOf(def('AiTool'), schema);
+    expect(keys(arrange('AiTool', tool, { enabled: false }).main)).toEqual(['enabled']);
+  });
+
+  it('a web application has no keyword of its own', () => {
+    const service = fieldsOf(def('ServiceConfig'), schema);
+    const a = arrange('ServiceConfig', service, { name: 'photos', url: 'https://photos.example.internal', keyword: 'foto' });
+    expect([...keys(a.main), ...keys(a.advanced)]).not.toContain('keyword');
+    expect(keys(a.unused)).toEqual(['keyword']);
+  });
+
+  it('the read-only mode of a search source where the backend says it changes something', () => {
     const fields = fieldsOf(def('ProviderSettings'), schema);
-    expect(keys(arrange('ProviderSettings', fields, {}, 'files').main)).not.toContain('mode');
-    expect(keys(arrange('ProviderSettings', fields, {}, 'proxmox.lab').main)).toContain('mode');
+    expect(keys(arrange('ProviderSettings', fields, {}, { changes: false }).main)).not.toContain('mode');
+    expect(keys(arrange('ProviderSettings', fields, {}).main)).not.toContain('mode');
+    expect(keys(arrange('ProviderSettings', fields, {}, { changes: true }).main)).toContain('mode');
+    // Left over in the file for a source without such actions: listed so it can be removed.
+    expect(keys(arrange('ProviderSettings', fields, { mode: 'read-only' }, { changes: false }).unused)).toEqual(['mode']);
   });
 
-  it('the lists of integrations with actions match the modules that have actions', () => {
-    // An integration has actions when its module implements `execute`; the rules must follow.
-    const dir = resolve(repo, 'crates/integrations/src');
-    const withActions = readdirSync(dir)
-      .filter((f) => f.endsWith('.rs') && /async fn execute\(/.test(readFileSync(resolve(dir, f), 'utf8')))
-      .map((f) => f.replace(/\.rs$/, ''))
-      .sort();
-    expect(withActions.filter((k) => !['common', 'lib'].includes(k))).toEqual(
-      ['argocd', 'homeassistant', 'komodo', 'kubernetes', 'opnsense', 'proxmox', 'unifi'],
+  it('the backend marks every source whose actions change something', () => {
+    // A source with an action above "safe" must say so (`.changes(true)`), and only such a one:
+    // the read-only mode hides exactly those actions (engine.rs).
+    const sources = ['crates/local/src', 'crates/ai/src', 'crates/status/src', 'app/src'].flatMap((d) =>
+      readdirSync(resolve(repo, d), { recursive: true, encoding: 'utf8' })
+        .filter((f) => f.endsWith('.rs'))
+        .map((f) => resolve(repo, d, f)),
     );
-    for (const k of withActions) expect(sourceChangesSystems(`${k}.x`), k).toBe(true);
+    const providers = sources.map((f) => [f, readFileSync(f, 'utf8')] as const).filter(([, t]) => t.includes('ProviderInfo::local('));
+    expect(providers.length).toBeGreaterThanOrEqual(9);
+    const changing = providers.filter(([, t]) => /Risk::(Change|Dangerous)/.test(t)).map(([f]) => f);
+    const marked = providers.filter(([, t]) => /\.changes\(true\)/.test(t)).map(([f]) => f);
+    expect(marked).toEqual(changing);
+    const short = (f: string) => f.replace(/\\/g, '/').replace(/^.*\/(crates|app)\//, '$1/');
+    expect(changing.map(short).sort()).toEqual(['app/src/builtin.rs', 'crates/local/src/switcher.rs', 'crates/local/src/system.rs']);
+  });
+
+  it('the integrations with actions: the module, its Kind and the rules agree', () => {
+    // An integration has actions when its module implements `execute`; its `Kind` must then say
+    // `actions: true` (the backend flag), and the rules must offer the access mode.
+    const dir = resolve(repo, 'crates/integrations/src');
+    const modules = readdirSync(dir).filter((f) => f.endsWith('.rs') && !['common.rs', 'lib.rs'].includes(f));
+    const integrations = def('Integrations').properties as Record<string, { items: { $ref: string } }>;
+    let kinds = 0;
+    for (const f of modules) {
+      const t = readFileSync(resolve(dir, f), 'utf8');
+      const kind = /const KIND: Kind = Kind \{[\s\S]*?key: "([a-z_]+)"[\s\S]*?actions: (true|false),/.exec(t);
+      if (!kind) continue;
+      kinds++;
+      const executes = /async fn execute\(/.test(t);
+      expect(kind[2] === 'true', f).toBe(executes);
+      const type = integrations[kind[1]!]!.items.$ref.replace('#/$defs/', '');
+      const fields = fieldsOf(def(type), schema);
+      expect(keys(arrange(type, fields, {}).advanced).includes('mode'), type).toBe(executes);
+    }
+    expect(kinds).toBe(Object.keys(integrations).length);
     expect(isIntegration('ProxmoxConfig')).toBe(true);
     expect(isIntegration('AiTool')).toBe(false);
   });
@@ -128,6 +176,16 @@ describe('choices and found values', () => {
       { value: 'ddg', label: 'ddg – DuckDuckGo' },
       { value: 'px', label: 'px – Proxmox lab' },
     ]);
+    // A source that is switched off answers nothing: its keyword is no fallback.
+    const off = ctx({ config: c.config, providers: () => c.providers().map((p) => ({ ...p, enabled: false })) });
+    expect(choicesOf('Search', 'fallback', off)!.options).toEqual([{ value: 'ddg', label: 'ddg – DuckDuckGo' }]);
+  });
+
+  it("the Home Assistant domains searched while the list is empty are the backend's", () => {
+    const rs = readFileSync(resolve(repo, 'crates/integrations/src/homeassistant.rs'), 'utf8');
+    const list = /pub const DEFAULT_DOMAINS: &\[&str\] = &\[([\s\S]*?)\];/.exec(rs)![1]!;
+    expect([...list.matchAll(/"([a-z_]+)"/g)].map((m) => m[1])).toEqual(HA_DEFAULT_DOMAINS);
+    expect(choicesOf('HomeAssistantConfig', 'domains', ctx())!.defaults).toEqual(HA_DEFAULT_DOMAINS);
   });
 
   it('Everything is found by itself', () => {

@@ -25,6 +25,7 @@ const ui: UiState = {
   language: 'en',
   theme: 'dark',
   accent: '#7c5cff',
+  system_accent: '#7c5cff',
   backdrop: 'mica',
   width: 760,
   visible_results: 8,

@@ -60,6 +60,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(10),
     poll: Duration::from_secs(300),
     inventory_ttl: Duration::from_secs(120),
+    actions: false,
 };
 
 const SYSTEM: forge::System = forge::System {

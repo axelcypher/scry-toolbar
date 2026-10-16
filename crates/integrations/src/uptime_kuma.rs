@@ -46,6 +46,7 @@ pub const KIND: Kind = Kind {
     // Uptime Kuma caches the heartbeats of a status page for a minute.
     poll: Duration::from_secs(60),
     inventory_ttl: Duration::from_secs(30),
+    actions: false,
 };
 
 /// Longest heartbeat message kept.

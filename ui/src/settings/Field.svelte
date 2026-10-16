@@ -8,7 +8,7 @@
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
   import { formContext } from './context';
-  import { joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
+  import { durationMs, durationText, joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
   import { choicesOf, detectedOf } from './rules';
   import { secretRefProblem, secretSchemes, splitSecretRef, type SecretScheme } from './secretRef';
   import { tx } from './texts';
@@ -124,14 +124,47 @@
     }
   }
 
-  // Lists of strings.
+  // Lists of texts or of whole numbers (status codes); a list with defaults shows them while it
+  // is empty, and the first change starts from them.
   let listInput = $state('');
-  const list = $derived(Array.isArray(value) ? (value as unknown[]).map(String) : []);
+  let listError = $state('');
+  const items = $derived(Array.isArray(value) ? (value as unknown[]) : []);
+  const listDefaults = $derived(items.length === 0 ? (choices?.defaults ?? []) : []);
+  const list = $derived(items.length > 0 ? items.map(String) : listDefaults);
+  const numbers = $derived(info.field.kind === 'list' ? info.field.item : undefined);
+
+  function addItem(v: string): void {
+    const base: unknown[] = items.length > 0 ? items : listDefaults;
+    if (numbers) {
+      const n = Number(v);
+      const min = numbers.min ?? 0;
+      const max = numbers.max ?? Number.MAX_SAFE_INTEGER;
+      if (!/^\d+$/.test(v) || n < min || n > max) {
+        listError = tx('list.number', { min, max });
+        return;
+      }
+      if (!base.includes(n)) value = [...base, n];
+    } else if (!base.map(String).includes(v)) {
+      value = [...base, v];
+    }
+    listError = '';
+    listInput = '';
+  }
 
   function addToList(): void {
-    const v = listInput.trim();
-    if (v && !list.includes(v)) value = [...list, v];
-    listInput = '';
+    const parts = listInput.split(numbers ? /[\s,]+/ : /\n/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) {
+      listInput = '';
+      listError = '';
+    }
+    for (const p of parts) addItem(p);
+  }
+
+  function removeItem(i: number): void {
+    const base: unknown[] = items.length > 0 ? items : listDefaults;
+    const next = base.filter((_, j) => j !== i);
+    // An empty list means the defaults again: the file then keeps no list at all.
+    value = next.length === 0 && choices?.defaults ? null : next;
   }
 
   // Paths: a comma can be part of a name, so only Enter ends an entry; folders and programs can
@@ -155,9 +188,22 @@
     }
   }
 
+  // Durations: a number and a unit. A unit chosen while the field has no value of its own is
+  // kept here until a number is typed; it never writes a value by itself.
+  const ownDuration = $derived(info.field.kind === 'duration' ? splitDuration(text(value)) : null);
+  const defaultDuration = $derived(splitDuration(typeof info.default === 'string' ? info.default : ''));
+  let pickedUnit = $state<Unit | null>(null);
+  const unit = $derived<Unit>(ownDuration?.unit ?? pickedUnit ?? defaultDuration?.unit ?? 's');
+  const inRange = $derived.by(() => {
+    const ms = durationMs(text(value));
+    if (!info.range || ms === null) return true;
+    const [lo, hi] = info.range.map(durationMs);
+    return (lo === null || lo === undefined || ms >= lo) && (hi === null || hi === undefined || ms <= hi);
+  });
+
   // Each check only for its kind of field (a switch's `true` is no duration).
   const durationOk = $derived(
-    info.field.kind !== 'duration' || text(value) === '' || /^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)),
+    info.field.kind !== 'duration' || text(value) === '' || (/^\s*\d+\s*(ms|s|m|min|h|d)\s*$/.test(text(value)) && inRange),
   );
   const urlOk = $derived(info.field.kind !== 'url' || text(value) === '' || /^https?:\/\/[^\s/]+/.test(text(value)));
 </script>
@@ -266,7 +312,7 @@
         <!-- Known values are chosen from a list; another one only through "Other value…". -->
         <div class="chips">
           {#each list as item, i (i)}
-            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((_, j) => j !== i))}>✕</button></span>
+            <span class="chip" class:chip-default={listDefaults.length > 0}>{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => removeItem(i)}>✕</button></span>
           {/each}
           {#if typingOther}
             <input
@@ -297,7 +343,7 @@
                 const v = e.currentTarget.value;
                 e.currentTarget.value = '';
                 if (v === OTHER) typingOther = true;
-                else if (v && !list.includes(v)) value = [...list, v];
+                else if (v) addItem(v);
               }}
             >
               <option value="">{tx('list.add')} …</option>
@@ -306,14 +352,19 @@
             </select>
           {/if}
         </div>
+        {#if choices.defaults && items.length > 0}
+          <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.reset')}</button>
+        {/if}
       {:else if info.field.kind === 'list'}
         <div class="chips">
           {#each list as item, i (i)}
-            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => (value = list.filter((_, j) => j !== i))}>✕</button></span>
+            <span class="chip">{item}<button type="button" aria-label="{tx('remove')} {item}" onclick={() => removeItem(i)}>✕</button></span>
           {/each}
           <input
             {id}
             class="chip-input"
+            inputmode={numbers ? 'numeric' : undefined}
+            aria-invalid={listError !== ''}
             bind:value={listInput}
             onkeydown={(e) => {
               if (e.key === 'Enter' || (e.key === ',' && !info.path)) {
@@ -328,17 +379,15 @@
         {#if browsable}<button type="button" class="ghost" onclick={browse}>{tx('browse')}</button>{/if}
       {:else if info.field.kind === 'duration'}
         <!-- A number and a unit from a list; unset shows the default. -->
-        {@const own = splitDuration(text(value))}
-        {@const fallback = splitDuration(typeof info.default === 'string' ? info.default : '')}
-        {@const unit = own?.unit ?? fallback?.unit ?? 's'}
         <input
           {id}
           type="number"
           min="0"
           step="1"
           class="short"
-          placeholder={fallback ? String(fallback.n) : tx('optional.unset')}
-          value={own ? own.n : ''}
+          aria-invalid={!durationOk}
+          placeholder={defaultDuration ? String(defaultDuration.n) : ''}
+          value={ownDuration ? ownDuration.n : ''}
           oninput={(e) => {
             const s = e.currentTarget.value;
             value = s === '' ? null : joinDuration(Number(s), unit);
@@ -349,19 +398,27 @@
           value={unit}
           aria-label="{label}: {tx('unit')}"
           onchange={(e) => {
-            const n = own?.n ?? fallback?.n;
-            if (n !== undefined) value = joinDuration(n, e.currentTarget.value as Unit);
+            const u = e.currentTarget.value as Unit;
+            pickedUnit = u;
+            // The number typed stays and gets the new unit; without one nothing is written.
+            if (ownDuration) value = joinDuration(ownDuration.n, u);
           }}
         >
           {#each UNITS as u (u)}<option value={u}>{tx(UNIT_LABEL[u])}</option>{/each}
         </select>
-        {#if own}<button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.reset')}</button>{/if}
+        {#if info.range}<span class="range">{durationText(info.range[0])}–{durationText(info.range[1])}</span>{/if}
+        {#if ownDuration}
+          <button type="button" class="ghost" onclick={() => (value = null)}>{tx('field.reset')}</button>
+        {:else if !defaultDuration}
+          <!-- No default in the file format: the system (integration type) brings its own. -->
+          <span class="muted">{tx('duration.kind-default')}</span>
+        {/if}
       {:else if info.field.kind === 'string' && choices && !typingOther}
         <!-- A known set: chosen, not typed. Unset keeps the default; "Off" where empty switches
              the feature off; anything else through "Other value…". -->
         <select
           {id}
-          value={value === undefined || value === null ? DEFAULT : value === '' ? OFF : text(value)}
+          value={value === undefined || value === null || value === info.default ? DEFAULT : value === '' ? OFF : text(value)}
           onchange={(e) => {
             const v = e.currentTarget.value;
             if (v === OTHER) typingOther = true;
@@ -374,8 +431,9 @@
             {info.default !== undefined && info.default !== '' ? tx('choice.default', { value: String(info.default) }) : tx('optional.unset')}
           </option>
           {#if info.emptyDisables}<option value={OFF}>{tx('choice.off')}</option>{/if}
-          {#each choices.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
-          {#if typeof value === 'string' && value !== '' && !choices.options.some((o) => o.value === value)}
+          <!-- The default is the first entry already: not offered a second time. -->
+          {#each choices.options.filter((o) => o.value !== info.default) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+          {#if typeof value === 'string' && value !== '' && value !== info.default && !choices.options.some((o) => o.value === value)}
             <!-- A value outside the set (from the file, or typed): kept and shown as such. -->
             <option value={value}>{value} ({tx('choice.custom')})</option>
           {/if}
@@ -409,6 +467,11 @@
       {/if}
     </div>
     {#if pickError}<p class="help error" role="status">{pickError}</p>{/if}
+    {#if listError}<p class="help error" role="alert">{listError}</p>{/if}
+    {#if listDefaults.length > 0}<p class="help">{tx('list.defaults')}</p>{/if}
+    {#if info.field.kind === 'duration' && info.range && !inRange}
+      <p class="help error" role="alert">{tx('duration.range', { min: durationText(info.range[0]), max: durationText(info.range[1]) })}</p>
+    {/if}
     {#if secretProblem}<p class="help error" role="alert">{tx(secretProblem)}</p>{/if}
     {#if detected && (value === undefined || value === null || value === '')}
       <p class="help">{tx('detected')}&nbsp;<code class="found">{detected}</code></p>

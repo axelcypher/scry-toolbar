@@ -225,9 +225,11 @@ impl Default for Appearance {
 #[serde(deny_unknown_fields, default)]
 pub struct Search {
     /// Time a provider has to answer before its results are dropped (100ms–30s).
+    #[schemars(extend("x-range" = ["100ms", "30s"]))]
     pub timeout: Dur,
     /// Pause after the last keystroke before remote providers are queried (0–1s). Local
     /// providers answer on every keystroke.
+    #[schemars(extend("x-range" = ["0ms", "1s"]))]
     pub remote_debounce: Dur,
     /// Maximum number of results kept for one query (10–500).
     #[schemars(range(min = 10, max = 500))]
@@ -235,6 +237,7 @@ pub struct Search {
     /// Rank results by how often and how recently they were chosen.
     pub frecency: bool,
     /// Age at which a past choice counts half (1d–365d).
+    #[schemars(extend("x-range" = ["1d", "365d"]))]
     pub frecency_half_life: Dur,
     /// Shortcut of the web search used when nothing matches (see the web search provider);
     /// empty disables the fallback.
@@ -276,6 +279,7 @@ pub struct Actions {
     /// Record every action that changes a remote system in the audit log.
     pub audit_log: bool,
     /// How long audit entries are kept (1d–3650d).
+    #[schemars(extend("x-range" = ["1d", "3650d"]))]
     pub audit_retention: Dur,
 }
 
@@ -325,9 +329,11 @@ pub struct Vault {
     pub namespace: Option<String>,
     /// How long resolved secrets are kept in memory (0s–24h).
     #[serde(default = "vault_cache_ttl")]
+    #[schemars(extend("x-range" = ["0s", "24h"]))]
     pub cache_ttl: Dur,
     /// Request timeout (1s–60s).
     #[serde(default = "vault_timeout")]
+    #[schemars(extend("x-range" = ["1s", "60s"]))]
     pub timeout: Dur,
     #[serde(default, skip_serializing_if = "is_default_tls")]
     pub tls: Tls,

@@ -18,7 +18,8 @@ export type FieldKind =
   | { kind: 'color' }
   | { kind: 'secret' }
   | { kind: 'url' }
-  | { kind: 'list' }
+  /** A list of texts, or of whole numbers (`expect_status`) with their range. */
+  | { kind: 'list'; item?: { kind: 'integer'; min?: number; max?: number } }
   | { kind: 'objects'; schema: JsonSchema; type: string }
   | { kind: 'object'; schema: JsonSchema; type?: string }
   | { kind: 'unknown' };
@@ -35,6 +36,8 @@ export interface FieldInfo {
   emptyDisables?: boolean;
   /** A path (or a list of paths): chosen in a dialog, or typed inside a vault (`relative`). */
   path?: 'folder' | 'program' | 'relative';
+  /** The range of a duration the loader accepts (`["100ms", "30s"]`). */
+  range?: [string, string];
 }
 
 /** Follows `$ref`s into `$defs` of `root`. */
@@ -116,10 +119,14 @@ export function kindOf(schema: JsonSchema, root: JsonSchema): { field: FieldKind
       return { field: { kind: 'string' }, nullable };
     case 'array': {
       // A list of tables (web engines, vaults) gets its own editor; anything else is a list of
-      // texts.
+      // texts or of whole numbers.
       const item = s.items ? resolve(unwrapOptional(s.items).inner, root) : undefined;
       if (item && (item.type === 'object' || item.properties) && item.title) {
         return { field: { kind: 'objects', schema: item, type: item.title }, nullable };
+      }
+      if (item?.type === 'integer') {
+        const range = { ...(item.minimum !== undefined ? { min: item.minimum } : {}), ...(item.maximum !== undefined ? { max: item.maximum } : {}) };
+        return { field: { kind: 'list', item: { kind: 'integer', ...range } }, nullable };
       }
       return { field: { kind: 'list' }, nullable };
     }
@@ -147,6 +154,7 @@ export function fieldsOf(objectSchema: JsonSchema, root: JsonSchema): FieldInfo[
     if (prop.default !== undefined) info.default = prop.default;
     if (prop['x-empty-disables'] === true) info.emptyDisables = true;
     if (prop['x-path']) info.path = prop['x-path'];
+    if (prop['x-range']) info.range = prop['x-range'];
     return info;
   });
 }

@@ -4,7 +4,7 @@
   import type { JsonSchema } from '../lib/ipc';
   import Field from './Field.svelte';
   import { fieldLabel } from './labels';
-  import { arrange } from './rules';
+  import { arrange, type Facts } from './rules';
   import { fieldsOf } from './schema';
   import { tx } from './texts';
 
@@ -16,7 +16,7 @@
     exclude = [],
     only,
     detected = {},
-    subject,
+    facts = {},
   }: {
     schema: JsonSchema;
     /** Type name for labels ("General", "ServiceConfig"). */
@@ -28,8 +28,8 @@
     only?: string[];
     /** Values the page found for empty fields (e.g. the program found on PATH), by key. */
     detected?: Record<string, string | null | undefined>;
-    /** What the entry is about where its type does not say (the id of a search source). */
-    subject?: string;
+    /** What the type does not say about the entry (whether a search source changes things). */
+    facts?: Facts;
   } = $props();
 
   const fields = $derived(
@@ -37,7 +37,7 @@
   );
   // Only the fields that have an effect for this entry; "Advanced" folded; values without effect
   // listed apart, so a leftover in scry.toml can be removed (see rules.ts).
-  const groups = $derived(arrange(type, fields, value ?? {}, subject));
+  const groups = $derived(arrange(type, fields, value ?? {}, facts));
   const lang = $derived(language());
 
   function remove(key: string): void {

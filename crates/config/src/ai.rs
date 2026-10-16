@@ -54,6 +54,7 @@ pub struct Ai {
     /// The program the keyword `ai` asks.
     pub default_tool: AiToolKind,
     /// Time an answer may take before it is cancelled (10s–60m).
+    #[schemars(extend("x-range" = ["10s", "60m"]))]
     pub timeout: Dur,
     /// Folder the programs run in; unset: an empty folder in Scry's data folder.
     #[serde(skip_serializing_if = "Option::is_none")]

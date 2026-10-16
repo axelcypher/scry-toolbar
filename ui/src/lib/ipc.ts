@@ -172,6 +172,8 @@ export interface JsonSchema {
   'x-empty-disables'?: boolean;
   /** Scry's mark for paths: chosen in a dialog (`folder`, `program`) or typed (`relative`). */
   'x-path'?: 'folder' | 'program' | 'relative';
+  /** Scry's mark for durations: the range the loader accepts (`["100ms", "30s"]`). */
+  'x-range'?: [string, string];
 }
 
 /** What the local sources found (the "local sources" page). */

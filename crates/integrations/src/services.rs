@@ -25,6 +25,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(8),
     poll: Duration::from_secs(60),
     inventory_ttl: Duration::from_secs(0),
+    actions: false,
 };
 
 /// A health check that answers slower than this counts as degraded.

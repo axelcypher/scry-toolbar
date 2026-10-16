@@ -40,12 +40,17 @@ A form shows only the fields that have an effect for the entry:
 
 - **Depending on other settings.** The Vault token appears with token sign-in, Role ID, Secret
   ID and AppRole mount with AppRole; TLS settings only for `https://` addresses; the half-life of
-  frequently used results only while they are preferred; the retention of the audit log only
-  while there is one; reading files only while Codex is switched on; the check interval of a
-  web application only while its health check runs.
-- **Depending on the system.** The access mode (read-only) only for systems and sources whose
-  actions change something: Proxmox VE, Komodo, Kubernetes, Argo CD, Home Assistant, OPNsense,
-  UniFi and the system commands.
+  frequently used results only while they are preferred. A web application's check interval,
+  time limit and TLS, and the path and status codes of its check, only while the health check
+  runs. On the AI page, nothing but the switch while the AI tools are off; the default program
+  only while both programs are offered; a program's path and model only while it is offered;
+  reading files (and its warning) only while Codex is offered. The retention of the audit log
+  always applies: old entries are removed even with the log switched off.
+- **Depending on the system.** The access mode (read-only) only where actions change something.
+  For a search source the backend says so (`changes` in the source's description): the system
+  commands, the window switcher, Scry's own commands (clear history, quit) and the integrations
+  Proxmox VE, Komodo, Kubernetes, Argo CD, Home Assistant, OPNsense and UniFi. A web application
+  has no keyword of its own: all of them are one source, whose keyword is set under **Sources**.
 - **Advanced.** Rarely needed fields (keyword, access mode, check interval, time limit, TLS of an
   integration; namespace, cache, time limit, TLS of Vault) are folded under **Advanced**.
 - **Set, but without effect.** A value in `scry.toml` that has no effect for the entry (a token
@@ -56,17 +61,30 @@ A form shows only the fields that have an effect for the entry:
 Values from a known set are chosen, not typed: the log level, the fallback search (the keywords
 of the sources Scry runs and of the web search engines), Home Assistant domains; **Other
 value…** allows anything else, and a value outside the set stays selectable as "own value".
-Durations are a number and a unit (milliseconds to days). Values Scry finds by itself are shown
-under the field ("Found automatically: …") and need no input: `Everything.exe`, the programs of
-Claude Code and Codex, the Windows accent colour while no own colour is set. Integrations are
-added from one list ("Add an integration"); only systems with entries get a section.
+The default is the first entry of such a list and is not offered a second time. A source that is
+switched off is no fallback and is not offered. A list with defaults (Home Assistant domains)
+shows them while it is empty, marked as defaults; the first change turns them into a list of
+your own, and **Default** brings them back.
+
+Durations are a number and a unit (milliseconds to days). A unit chosen for an empty field writes
+nothing until a number is typed. The allowed range is shown next to the field (`100 ms–30 s`);
+a value outside it is marked. A field whose default depends on the system (check interval and
+time limit of an integration) says so instead of showing a number. Lists of numbers (the status
+codes of a health check) take whole numbers only, in their range (100–599).
+
+Values Scry finds by itself are shown under the field ("Found automatically: …") and need no
+input: `Everything.exe`, the programs of Claude Code and Codex, the Windows accent colour while
+no own colour is set (the Windows colour, also while a colour of its own is still saved).
+Integrations are added from one list ("Add an integration"); only systems with entries get a
+section. Vault, like the integrations, can fetch the certificate of an `https://` address and
+trust it (pinning its fingerprint).
 
 ## Sections
 
 | Section | Content |
 |---|---|
 | General | Language, hotkey (click the field and press the combination), autostart (the only switch for it; a note appears if it is on here but Windows disabled Scry in the Task Manager, and if the entry could not be written; switched off here, the entry is removed), monitor, fullscreen behaviour, log level |
-| Appearance | Theme, accent colour (empty = Windows accent), backdrop (Mica, acrylic, blur), size, animations, status line, preview |
+| Appearance | Theme, accent colour (Windows accent unless one of its own is chosen), backdrop (Mica, acrylic, blur), size, animations, status line, preview |
 | Search | Time limits, delay for remote systems, number of results, ranking by use, fallback web search |
 | Actions | When to ask before running an action, audit log and its retention |
 | Sources | Per-source settings: on/off, keyword, taking part without keyword, weight, number of results, read-only |

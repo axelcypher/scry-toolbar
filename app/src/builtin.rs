@@ -156,6 +156,7 @@ impl CommandsProvider {
 impl Provider for CommandsProvider {
     fn info(&self) -> ProviderInfo {
         ProviderInfo::local("scry", "Scry")
+            .changes(true)
             .keyword(">")
             .weight(0.9)
             .icon(Icon::Builtin("scry".to_owned()))

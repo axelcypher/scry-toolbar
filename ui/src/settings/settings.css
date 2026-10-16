@@ -120,7 +120,8 @@ body.settings {
 }
 
 button {
-  padding: 6px 12px;
+  min-height: 28px;
+  padding: 3px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
@@ -157,8 +158,8 @@ button.danger {
    colours from the select, and a translucent background left it white with light text). */
 input:not([type='checkbox']):not([type='color']),
 select {
-  height: 32px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--field-border);
   background-color: var(--field);
@@ -172,10 +173,10 @@ input::placeholder {
 
 select {
   appearance: none;
-  padding-right: 30px;
+  padding-right: 26px;
   background-image: var(--chevron);
   background-repeat: no-repeat;
-  background-position: right 10px center;
+  background-position: right 8px center;
   background-size: 12px;
   cursor: pointer;
 }
@@ -191,8 +192,8 @@ select:hover {
 }
 
 input[type='color'] {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 2px;
   border: 1px solid var(--field-border);
   border-radius: var(--radius-sm);
@@ -212,18 +213,19 @@ input.toggle {
   accent-color: var(--accent);
 }
 
+/* Dense like Tessera's settings: 28 px controls, 4 px row padding, 12 px between groups. */
 .form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
 }
 
 .field {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 200px 1fr;
   align-items: center;
-  gap: 4px 16px;
-  padding: 8px 0;
+  gap: 3px 12px;
+  padding: 4px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -290,8 +292,8 @@ input.toggle {
 fieldset.nested {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 8px 14px 4px;
-  margin: 10px 0;
+  padding: 4px 12px 2px;
+  margin: 6px 0;
 }
 
 fieldset.nested legend {
@@ -300,7 +302,7 @@ fieldset.nested legend {
 }
 
 fieldset.nested .field {
-  grid-template-columns: 200px 1fr;
+  grid-template-columns: 176px 1fr;
 }
 
 .chips {
@@ -320,9 +322,17 @@ fieldset.nested .field {
 }
 
 .chip button {
+  min-height: 0;
   border: none;
   background: none;
   padding: 0 6px;
+}
+
+/* A default that applies while the list is empty: shown, but not yet the user's own. */
+.chip.chip-default {
+  background: none;
+  border: 1px dashed var(--field-border-hover);
+  color: var(--text-dim);
 }
 
 .chip-input {
@@ -390,7 +400,7 @@ fieldset.nested .field {
 }
 
 .group {
-  margin-bottom: 24px;
+  margin-bottom: 12px;
 }
 
 .group-head {

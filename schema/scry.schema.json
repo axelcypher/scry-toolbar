@@ -381,12 +381,20 @@
         "timeout": {
           "$ref": "#/$defs/Duration",
           "description": "Time a provider has to answer before its results are dropped (100ms–30s).",
-          "default": "1500ms"
+          "default": "1500ms",
+          "x-range": [
+            "100ms",
+            "30s"
+          ]
         },
         "remote_debounce": {
           "$ref": "#/$defs/Duration",
           "description": "Pause after the last keystroke before remote providers are queried (0–1s). Local\nproviders answer on every keystroke.",
-          "default": "120ms"
+          "default": "120ms",
+          "x-range": [
+            "0ms",
+            "1s"
+          ]
         },
         "max_results": {
           "type": "integer",
@@ -404,7 +412,11 @@
         "frecency_half_life": {
           "$ref": "#/$defs/Duration",
           "description": "Age at which a past choice counts half (1d–365d).",
-          "default": "14d"
+          "default": "14d",
+          "x-range": [
+            "1d",
+            "365d"
+          ]
         },
         "fallback": {
           "type": "string",
@@ -436,7 +448,11 @@
         "audit_retention": {
           "$ref": "#/$defs/Duration",
           "description": "How long audit entries are kept (1d–3650d).",
-          "default": "90d"
+          "default": "90d",
+          "x-range": [
+            "1d",
+            "3650d"
+          ]
         }
       },
       "description": "Action execution."
@@ -517,12 +533,20 @@
         "cache_ttl": {
           "$ref": "#/$defs/Duration",
           "description": "How long resolved secrets are kept in memory (0s–24h).",
-          "default": "10m"
+          "default": "10m",
+          "x-range": [
+            "0s",
+            "24h"
+          ]
         },
         "timeout": {
           "$ref": "#/$defs/Duration",
           "description": "Request timeout (1s–60s).",
-          "default": "10s"
+          "default": "10s",
+          "x-range": [
+            "1s",
+            "60s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls"
@@ -791,7 +815,11 @@
         "timeout": {
           "$ref": "#/$defs/Duration",
           "description": "Time an answer may take before it is cancelled (10s–60m).",
-          "default": "5m"
+          "default": "5m",
+          "x-range": [
+            "10s",
+            "60m"
+          ]
         },
         "working_dir": {
           "type": [
@@ -1111,7 +1139,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1122,7 +1154,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1158,7 +1194,7 @@
             "string",
             "null"
           ],
-          "description": "Icon: a Simple Icons / Dashboard Icons slug (\"immich\") or an image URL."
+          "description": "Icon: the address of an image (`https://…`); without one, a globe."
         },
         "health": {
           "$ref": "#/$defs/HealthCheck",
@@ -1194,8 +1230,8 @@
           "items": {
             "type": "integer",
             "format": "uint16",
-            "minimum": 0,
-            "maximum": 65535
+            "minimum": 100,
+            "maximum": 599
           },
           "description": "Status codes that count as healthy; any 2xx or 3xx when empty."
         }
@@ -1236,7 +1272,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1247,7 +1287,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1312,7 +1356,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1323,7 +1371,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1396,7 +1448,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1407,7 +1463,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1468,7 +1528,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1479,7 +1543,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1537,7 +1605,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1548,7 +1620,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1641,7 +1717,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1652,7 +1732,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1715,7 +1799,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1726,7 +1814,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1782,7 +1874,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1793,7 +1889,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1863,7 +1963,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1874,7 +1978,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -1935,7 +2043,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -1946,7 +2058,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2007,7 +2123,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2018,7 +2138,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2079,7 +2203,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2090,7 +2218,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2141,7 +2273,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2152,7 +2288,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2208,7 +2348,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2219,7 +2363,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2278,7 +2426,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2289,7 +2441,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2365,7 +2521,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2376,7 +2536,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",
@@ -2439,7 +2603,11 @@
               "type": "null"
             }
           ],
-          "description": "Status polling interval (10s–1d); the type's default when unset."
+          "description": "Status polling interval (10s–1d); the type's default when unset.",
+          "x-range": [
+            "10s",
+            "1d"
+          ]
         },
         "timeout": {
           "anyOf": [
@@ -2450,7 +2618,11 @@
               "type": "null"
             }
           ],
-          "description": "Request timeout (1s–120s); the type's default when unset."
+          "description": "Request timeout (1s–120s); the type's default when unset.",
+          "x-range": [
+            "1s",
+            "120s"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/Tls",

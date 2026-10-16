@@ -31,6 +31,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(8),
     poll: Duration::from_secs(30),
     inventory_ttl: Duration::from_secs(10),
+    actions: false,
 };
 
 /// File systems without a disk of their own: always full (squashfs) or memory-backed.

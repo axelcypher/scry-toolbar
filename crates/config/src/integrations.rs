@@ -186,9 +186,11 @@ macro_rules! integration {
             pub mode: $crate::integrations::AccessMode,
             /// Status polling interval (10s–1d); the type's default when unset.
             #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[schemars(extend("x-range" = ["10s", "1d"]))]
             pub poll_interval: Option<$crate::duration::Dur>,
             /// Request timeout (1s–120s); the type's default when unset.
             #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[schemars(extend("x-range" = ["1s", "120s"]))]
             pub timeout: Option<$crate::duration::Dur>,
             /// TLS options.
             #[serde(default, skip_serializing_if = "crate::model::is_default_tls")]

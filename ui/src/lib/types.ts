@@ -139,7 +139,10 @@ export interface UiState {
   version: string;
   language: 'de' | 'en';
   theme: 'dark' | 'light';
+  /** The colour in use: the configured one, else the one of Windows. */
   accent: string;
+  /** The accent colour of Windows (what an unset `appearance.accent` falls back to). */
+  system_accent: string;
   backdrop: 'none' | 'mica' | 'acrylic' | 'blur';
   width: number;
   visible_results: number;
@@ -184,6 +187,8 @@ export interface ProviderInfo {
   icon: Icon | null;
   /** Actions are recorded in the audit log. */
   audit: boolean;
+  /** Has actions that change something: only then does the read-only mode hide anything. */
+  changes: boolean;
 }
 
 export interface ProviderSummary {

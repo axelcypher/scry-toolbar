@@ -31,6 +31,9 @@ pub struct ProviderInfo {
     /// Results describe a moment (open windows, a calculation, a web search for the typed
     /// text): using one is not remembered, so it neither shows up as recent nor ranks higher.
     pub transient: bool,
+    /// Has actions that change something (a risk above "safe": stop a VM, close a window, quit
+    /// Scry). Only for such a provider does the read-only mode hide anything.
+    pub changes: bool,
 }
 
 impl ProviderInfo {
@@ -46,6 +49,7 @@ impl ProviderInfo {
             icon: None,
             audit: true,
             transient: false,
+            changes: false,
         }
     }
 
@@ -84,6 +88,13 @@ impl ProviderInfo {
     /// Leaves the provider's actions out of the audit log (see [`ProviderInfo::audit`]).
     pub fn unaudited(mut self) -> Self {
         self.audit = false;
+        self
+    }
+
+    /// Marks the provider as one with actions that change something (see
+    /// [`ProviderInfo::changes`]).
+    pub fn changes(mut self, changes: bool) -> Self {
+        self.changes = changes;
         self
     }
 

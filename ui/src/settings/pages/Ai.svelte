@@ -68,8 +68,10 @@
 
 <SchemaForm schema={schema.$defs!.Ai!} type="Ai" root={schema} exclude={['claude', 'codex', 'codex_read_files']} bind:value />
 
-{#each tools as tool (tool)}
+<!-- Without the AI tools, the programs' settings do nothing: they are not shown. -->
+{#each value.enabled === false ? [] : tools as tool (tool)}
   {@const l = line(tool)}
+  {@const offered = (value[tool] as Record<string, unknown> | undefined)?.enabled !== false}
   <section class="group">
     <h2>{aiToolName(tool)}</h2>
     {#if l}<p class="status {l.tone}" role="status">{l.text}</p>{/if}
@@ -83,7 +85,7 @@
     {#if tool === 'codex'}
       <!-- Off by default: Codex has no shell and no file access, like Claude Code. -->
       <SchemaForm schema={schema.$defs!.Ai!} type="Ai" root={schema} only={['codex_read_files']} bind:value />
-      <p class="files {value.codex_read_files === true ? 'warn' : 'muted'}" role="note">{tx('ai.codex.files')}</p>
+      {#if offered}<p class="files {value.codex_read_files === true ? 'warn' : 'muted'}" role="note">{tx('ai.codex.files')}</p>{/if}
     {/if}
   </section>
 {/each}

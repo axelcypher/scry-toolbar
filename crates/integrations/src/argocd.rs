@@ -36,6 +36,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(10),
     poll: Duration::from_secs(30),
     inventory_ttl: Duration::from_secs(15),
+    actions: true,
 };
 
 /// Namespace of an application when the server names none (Argo CD's own).

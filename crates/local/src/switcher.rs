@@ -169,6 +169,7 @@ impl SwitcherProvider {
 impl Provider for SwitcherProvider {
     fn info(&self) -> ProviderInfo {
         ProviderInfo::local("windows", if self.german { "Fenster" } else { "Windows" })
+            .changes(true)
             .keyword("w")
             .global(true)
             .weight(1.1)

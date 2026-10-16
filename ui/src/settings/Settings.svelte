@@ -97,13 +97,13 @@
   let localStatus = $state<LocalStatus | null>(null);
   /** The search sources Scry runs (for choices of keywords). */
   let providerList = $state<ProviderSummary[]>([]);
-  /** The accent colour in use (the Windows one while `appearance.accent` is unset). */
-  let appliedAccent = $state<string | null>(null);
+  /** The accent colour of Windows (what an unset `appearance.accent` falls back to). */
+  let systemAccent = $state<string | null>(null);
   setFormContext({
     config: () => draft,
     providers: () => providerList,
     localStatus: () => localStatus,
-    systemAccent: () => appliedAccent,
+    systemAccent: () => systemAccent,
   });
   let localError = $state('');
   let original = $state<Record<string, unknown>>({});
@@ -290,7 +290,7 @@
     void settingsApi.uiState().then((ui) => {
       setLanguage(ui.language);
       applyTheme(ui);
-      appliedAccent = ui.accent;
+      systemAccent = ui.system_accent;
     });
     void load();
     // What fields offer to choose from and show as found: asked once.
@@ -305,7 +305,7 @@
       onConfigChanged((ui) => {
         setLanguage(ui.language);
         applyTheme(ui);
-        appliedAccent = ui.accent;
+        systemAccent = ui.system_accent;
         // Changes made elsewhere show up at once; with unsaved edits here, the user decides.
         settingsApi
           .load()

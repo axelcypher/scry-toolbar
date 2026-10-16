@@ -260,7 +260,9 @@ instance. Every entry has these common keys:
 ### `services`
 
 Web applications to open from the launcher, with an optional health check. Keyword `web`; the
-health check is polled every 60 s and times out after 8 s (no retries).
+health check is polled every 60 s and times out after 8 s (no retries). All entries form one
+search source: its keyword is set under `[providers.services]`, and a `keyword` on an entry is
+ignored with a warning.
 
 | Key | Default | Description |
 |---|---|---|
@@ -268,7 +270,7 @@ health check is polled every 60 s and times out after 8 s (no retries).
 | `description` | | Shown under the title. |
 | `aliases` | `[]` | Additional search terms. |
 | `tags` | `[]` | Free tags for grouping and filtering. |
-| `icon` | | Icon slug (Dashboard Icons / Simple Icons) or image URL (`https://`; fetched by Scry for the launcher, which loads no image from the network itself). |
+| `icon` | | Address of an image (`https://`; fetched by Scry for the launcher, which loads no image from the network itself). Anything else is ignored with a warning; the globe is shown. |
 | `health.enabled` | `true` | Check the service in the status hub. |
 | `health.path` | `"/"` | Path of the check, relative to `url`. |
 | `health.expect_status` | 200–399 | Status codes that count as healthy; when set, they replace the range. |

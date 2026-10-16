@@ -65,6 +65,8 @@ pub struct Kind {
     pub poll: Duration,
     /// How long an inventory (the list of VMs, stacks, …) is used before it is fetched again.
     pub inventory_ttl: Duration,
+    /// Its results have actions that change the system (the read-only mode matters).
+    pub actions: bool,
 }
 
 /// The provider id of an instance: `<type>.<name>` (`proxmox.cluster`).
@@ -85,6 +87,7 @@ pub fn provider_info(kind: &Kind, common: &CommonFields<'_>) -> ProviderInfo {
     )
     .keyword(common.keyword.unwrap_or(kind.keyword))
     .mode(common.mode)
+    .changes(kind.actions)
     .icon(Icon::Builtin(kind.icon.to_owned()))
 }
 

@@ -46,6 +46,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(10),
     poll: Duration::from_secs(60),
     inventory_ttl: Duration::from_secs(60),
+    actions: false,
 };
 
 /// The entry point of the Web API (DSM 6.2 and 7).

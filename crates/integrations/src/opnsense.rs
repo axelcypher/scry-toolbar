@@ -45,6 +45,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(10),
     poll: Duration::from_secs(60),
     inventory_ttl: Duration::from_secs(30),
+    actions: true,
 };
 
 /// Pages of the web interface (OPNsense 24.1 and later).

@@ -18,6 +18,7 @@ pub struct HealthCheck {
     pub path: Option<String>,
     /// Status codes that count as healthy; any 2xx or 3xx when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(range(min = 100, max = 599)))]
     pub expect_status: Vec<u16>,
 }
 
@@ -45,7 +46,7 @@ integration! {
         /// Free tags for grouping and filtering ("media", "k3s").
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub tags: Vec<String>,
-        /// Icon: a Simple Icons / Dashboard Icons slug ("immich") or an image URL.
+        /// Icon: the address of an image (`https://…`); without one, a globe.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub icon: Option<String>,
         #[serde(default)]
@@ -55,6 +56,29 @@ integration! {
 
 impl Validate for ServiceConfig {
     fn validate(&self, check: &mut EntryCheck<'_, '_>) {
+        // All web applications are one search source: its keyword is set under
+        // `[providers.services]`, not per entry.
+        if self.keyword.is_some() {
+            check.warn_text(
+                "keyword",
+                Text::coded(
+                    "service-keyword",
+                    "a web application has no keyword of its own (the source's keyword is set                      under [providers.services]); it is ignored",
+                ),
+            );
+        }
+        if let Some(icon) = &self.icon
+            && !icon.starts_with("https://")
+        {
+            check.warn_text(
+                "icon",
+                Text::coded(
+                    "service-icon-url",
+                    format!("icon {icon:?} is no https:// image address; the globe is shown"),
+                )
+                .arg("icon", icon),
+            );
+        }
         if let Some(path) = &self.health.path
             && !path.starts_with('/')
         {
@@ -149,6 +173,11 @@ timeout = "500ms"
             [
                 (Severity::Error, "integrations.services[1].url", Some(9)),
                 (Severity::Error, "integrations.services[2].name", Some(12)),
+                (
+                    Severity::Warning,
+                    "integrations.services[3].keyword",
+                    Some(18)
+                ),
                 (Severity::Error, "integrations.services[3].health", Some(19)),
                 (
                     Severity::Warning,
@@ -166,10 +195,52 @@ timeout = "500ms"
         );
         assert!(msgs[1].contains("already called \"Photos\""), "{}", msgs[1]);
         assert!(
-            msgs[2].ends_with("the entry \"vault\" is skipped"),
+            msgs[3].ends_with("the entry \"vault\" is skipped"),
             "{}",
-            msgs[2]
+            msgs[3]
         );
+    }
+
+    #[test]
+    fn a_keyword_or_an_icon_without_effect_is_reported() {
+        let l = load_str(
+            "[[integrations.services]]
+name = \"photos\"
+url = \"https://photos.example.internal\"
+             keyword = \"foto\"
+icon = \"immich\"
+",
+        );
+        // A warning, not an error: the entry still works.
+        assert_eq!(l.config.integrations.services.len(), 1);
+        let d: Vec<_> = l
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.as_str(), d.code))
+            .collect();
+        assert_eq!(
+            d,
+            [
+                (
+                    Severity::Warning,
+                    "integrations.services[0].keyword",
+                    Some("service-keyword")
+                ),
+                (
+                    Severity::Warning,
+                    "integrations.services[0].icon",
+                    Some("service-icon-url")
+                ),
+            ]
+        );
+        let ok = load_str(
+            "[[integrations.services]]
+name = \"photos\"
+url = \"https://photos.example.internal\"
+             icon = \"https://photos.example.internal/icon.png\"
+",
+        );
+        assert!(ok.diagnostics.is_empty(), "{:#?}", ok.diagnostics);
     }
 
     #[test]

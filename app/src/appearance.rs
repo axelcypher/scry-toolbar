@@ -14,8 +14,10 @@ pub struct UiState {
     pub language: &'static str,
     /// `dark` or `light`.
     pub theme: &'static str,
-    /// `#rrggbb`.
+    /// `#rrggbb`: the colour in use (the configured one, else the one of Windows).
     pub accent: String,
+    /// `#rrggbb`: the accent colour of Windows, what an unset `appearance.accent` falls back to.
+    pub system_accent: String,
     pub backdrop: Backdrop,
     pub width: u32,
     pub visible_results: u8,
@@ -111,16 +113,20 @@ pub fn resolve(
         Language::En => "en",
         Language::System => system.language,
     };
+    let system_accent = system
+        .accent
+        .clone()
+        .unwrap_or_else(|| DEFAULT_ACCENT.to_owned());
     let accent = a
         .accent
         .map(|c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
-        .or_else(|| system.accent.clone())
-        .unwrap_or_else(|| DEFAULT_ACCENT.to_owned());
+        .unwrap_or_else(|| system_accent.clone());
     UiState {
         version: env!("CARGO_PKG_VERSION"),
         language,
         theme,
         accent,
+        system_accent,
         backdrop: a.backdrop,
         width: a.width,
         visible_results: a.visible_results,
@@ -177,6 +183,8 @@ mod tests {
             (ui.theme, ui.language, ui.accent.as_str()),
             ("dark", "en", "#ff0000")
         );
+        // The settings window shows the Windows colour apart from the configured one.
+        assert_eq!(ui.system_accent, "#0078d4");
         assert!(
             !ui.animations,
             "the system setting can switch animations off"

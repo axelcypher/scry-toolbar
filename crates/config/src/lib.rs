@@ -67,6 +67,88 @@ mod schema_tests {
         );
     }
 
+    /// The range a duration field names in the schema (`x-range`, shown by the settings window)
+    /// is the one the loader accepts: both ends load without a warning, a millisecond beyond
+    /// either end with one.
+    #[test]
+    fn duration_ranges_in_the_schema_match_the_checks() {
+        use crate::duration::Dur;
+        let schema = super::json_schema();
+        let schema = serde_json::to_value(&schema).unwrap();
+        let defs = &schema["$defs"];
+        let target = |node: &serde_json::Value| -> Option<String> {
+            let r = node["$ref"]
+                .as_str()
+                .or_else(|| node["anyOf"][0]["$ref"].as_str())?;
+            Some(r.trim_start_matches("#/$defs/").to_owned())
+        };
+        let warns = |toml: &str| -> bool {
+            let l = super::load_str(toml);
+            assert!(
+                l.diagnostics.iter().all(|d| d.code == Some("out-of-range")
+                    || d.code == Some("poll-interval-range")
+                    || d.code == Some("entry-timeout-range")),
+                "{toml}: {:#?}",
+                l.diagnostics
+            );
+            !l.diagnostics.is_empty()
+        };
+        let ms = |s: &str| -> u128 { s.parse::<Dur>().unwrap().get().as_millis() };
+        let mut checked = Vec::new();
+        let mut check = |table: &str, extra: &str, key: &str, range: &serde_json::Value| {
+            let lo = range[0].as_str().unwrap();
+            let hi = range[1].as_str().unwrap();
+            let doc = |v: &str| {
+                format!(
+                    "{table}
+{extra}{key} = \"{v}\"
+"
+                )
+            };
+            assert!(!warns(&doc(lo)), "{table} {key} = {lo}");
+            assert!(!warns(&doc(hi)), "{table} {key} = {hi}");
+            assert!(
+                warns(&doc(&format!("{}ms", ms(hi) + 1))),
+                "{table} {key} above {hi}"
+            );
+            if ms(lo) > 0 {
+                assert!(
+                    warns(&doc(&format!("{}ms", ms(lo) - 1))),
+                    "{table} {key} below {lo}"
+                );
+            }
+            checked.push(format!("{table}.{key}"));
+        };
+        for (section, node) in schema["properties"].as_object().unwrap() {
+            let Some(def) = target(node) else { continue };
+            let extra = if section == "vault" {
+                "url = \"https://vault.example.internal\"
+token = \"env:SCRY_VAULT_TOKEN\"
+"
+            } else {
+                ""
+            };
+            for (key, prop) in defs[&def]["properties"].as_object().unwrap() {
+                if let Some(range) = prop.get("x-range") {
+                    check(&format!("[{section}]"), extra, key, range);
+                }
+            }
+        }
+        // The fields every integration shares, here on a web application.
+        let common = &defs["ServiceConfig"]["properties"];
+        for key in ["poll_interval", "timeout"] {
+            check(
+                "[[integrations.services]]",
+                "name = \"photos\"
+url = \"https://photos.example.internal\"
+",
+                key,
+                &common[key]["x-range"],
+            );
+        }
+        assert_eq!(checked.len(), 9, "{checked:?}");
+    }
+
     /// The example in the repository loads without any diagnostic.
     #[test]
     fn example_config_is_valid() {

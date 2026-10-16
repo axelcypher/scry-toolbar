@@ -39,6 +39,7 @@ pub const KIND: Kind = Kind {
     timeout: Duration::from_secs(10),
     poll: Duration::from_secs(60),
     inventory_ttl: Duration::from_secs(30),
+    actions: true,
 };
 
 /// Base path of the Integration API on a UniFi OS console.

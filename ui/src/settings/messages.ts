@@ -70,6 +70,8 @@ export const diagnosticTexts: Record<string, string> = {
   'health-path-slash': 'health.path „{path}“ sollte mit „/“ beginnen',
   'health-status-range': 'health.expect_status enthält einen Wert außerhalb von 100–599',
   'empty-aliases': 'Leere Aliase oder Tags werden ignoriert',
+  'service-keyword': 'Eine Webanwendung hat kein eigenes Keyword (das der Quelle steht unter [providers.services]); es wird ignoriert',
+  'service-icon-url': 'Das Symbol „{icon}“ ist keine https://-Bildadresse; angezeigt wird die Weltkugel',
   'integration-setup': '{system} „{name}“ lässt sich nicht einrichten: {detail}',
 };
 

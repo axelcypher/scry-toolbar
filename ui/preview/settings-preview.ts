@@ -39,14 +39,14 @@ mockIPC((cmd) => {
         schema,
         diagnostics: [],
         revision: 'preview',
-        config_file: 'C:\Users\me\AppData\Roaming\Scry\scry.toml',
-        data_dir: 'C:\Users\me\AppData\Local\Scry',
-        log_dir: 'C:\Users\me\AppData\Local\Scry\logs',
+        config_file: String.raw`C:\Users\me\AppData\Roaming\Scry\scry.toml`,
+        data_dir: String.raw`C:\Users\me\AppData\Local\Scry`,
+        log_dir: String.raw`C:\Users\me\AppData\Local\Scry\logs`,
         autostart: { state: 'on', error: null },
       };
     case 'ui_state_get':
       return {
-        version: '0.1.0', language, theme, accent: '#7c5cff', backdrop: 'none', width: 720,
+        version: '0.1.0', language, theme, accent: '#7c5cff', system_accent: '#0078d4', backdrop: 'none', width: 720,
         visible_results: 8, font_scale: 1, animations: false, status_line: true, preview: true,
         hotkey: 'Alt+Space', hotkey_error: null, diagnostics: [],
       };
@@ -54,15 +54,16 @@ mockIPC((cmd) => {
       return [{ target: 'scry/proxmox', user_name: 'scry', comment: 'Scry' }, { target: 'scry/ha', user_name: 'scry', comment: 'Scry' }];
     case 'providers':
       return [
-        ['apps', 'Anwendungen', null, true],
-        ['files', 'Dateien', 'f', true],
-        ['obsidian', 'Obsidian', 'o', true],
-        ['calc', 'Rechner', '=', true],
-        ['web:g', 'Google', 'g', false],
-        ['system', 'System', 'sys', true],
-        ['proxmox.lab', 'Proxmox lab', 'px', false],
-      ].map(([id, name, keyword, global]) => ({
-        info: { id, name, keyword, global, remote: String(id).includes('.'), mode: 'full', weight: 1, icon: null },
+        ['apps', 'Anwendungen', null, true, false],
+        ['files', 'Dateien', 'f', true, false],
+        ['obsidian', 'Obsidian', 'o', true, false],
+        ['calc', 'Rechner', '=', true, false],
+        ['web.g', 'Google', 'g', false, false],
+        ['windows', 'Fenster', 'w', true, true],
+        ['system', 'System', 'sys', true, true],
+        ['proxmox.lab', 'Proxmox lab', 'px', false, true],
+      ].map(([id, name, keyword, global, changes]) => ({
+        info: { id, name, keyword, global, remote: String(id).startsWith('proxmox.'), mode: 'full', weight: 1, icon: null, audit: true, changes },
         enabled: true,
         global,
         keyword,

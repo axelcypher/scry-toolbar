@@ -888,6 +888,7 @@ impl SystemProvider {
 impl Provider for SystemProvider {
     fn info(&self) -> ProviderInfo {
         ProviderInfo::local("system", "System")
+            .changes(true)
             .keyword("sys")
             .global(true)
             .weight(1.0)
