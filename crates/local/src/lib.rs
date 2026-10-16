@@ -21,6 +21,7 @@ pub mod files;
 #[cfg(windows)]
 pub mod files_win;
 pub mod obsidian;
+pub mod shell;
 pub mod switcher;
 #[cfg(windows)]
 pub mod switcher_win;
@@ -38,6 +39,7 @@ pub use files::{FileHit, FileIndex, FileIndexError, FilesProvider};
 #[cfg(windows)]
 pub use files_win::EverythingIndex;
 pub use obsidian::ObsidianProvider;
+pub use shell::{Shell, ShellProvider, Terminal, Warp};
 pub use switcher::{SwitcherProvider, WindowEntry, WindowSource};
 #[cfg(windows)]
 pub use switcher_win::WinWindows;

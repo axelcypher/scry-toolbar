@@ -167,6 +167,7 @@ pub fn register_providers(app: &AppHandle, state: &Arc<AppState>) {
     providers.extend(crate::sources::local_providers(
         &state.local_sources,
         &state.copies,
+        &state.platform,
         &config,
         ui.language,
     ));

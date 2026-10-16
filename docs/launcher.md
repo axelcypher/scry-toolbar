@@ -65,10 +65,13 @@ under [`[providers.<id>]`](configuration.md#providersid).
 | Web search | `g`, `ddg`, `gh`, `yt`, `wiki`, `maps` | A web search for the rest of the input |
 | System | `sys` | Lock, sleep, restart …, Windows settings pages and tools |
 | Windows | `w` | The open windows |
+| PowerShell | `ps` | Runs the rest of the input as a PowerShell command in a new tab of Warp |
+| Command Prompt | `cmd` | Runs the rest of the input as a cmd command in a new tab of Warp |
 | Recently copied | `cb` | What Scry copied in this session |
 | Status | `!` | The checks of the homelab systems: `!` alone what needs attention, `! *` all of them, `! text` the matching ones |
 | Web applications | `web` | The service catalogue (`[[integrations.services]]`) |
 | Homelab systems | `px`, `pbs`, `ko`, `dk`, `gl`, `k8s`, `argo` | Proxmox VE, Proxmox Backup Server, Komodo, Docker, Glances, Kubernetes, Argo CD; each instance can have its own keyword |
+| Twitch | `tw` | The followed channels that are live ([Twitch](integrations.md#twitch-twitch)) |
 | AI tools | `cc`, `cx`, `ai` | A question to Claude Code, Codex or the default one; sent only on Enter (see [AI tools](ai.md)) |
 
 **Applications.** Programs from the Start menu (yours and the machine's) and the Apps folder,
@@ -150,6 +153,23 @@ running while the launcher is hidden. How the programs are started and what they
 
 Results that describe a moment (a calculation, a web search, an open window, a question to an
 AI tool) are not remembered as recently used.
+
+**PowerShell and cmd.** `ps Get-Service w*` or `cmd dir /s *.log` shows the command as one
+result; Enter runs it in a new tab of [Warp](https://www.warp.dev), in Warp's active window
+(Warp starts if it is not running), where the output stays and the tab can be used on. Further
+action: copy the command. Only with the keyword: a search without it never offers to run
+anything. Scry writes a tab config into Warp's folder (`%APPDATA%\warp\Warp\data\tab_configs`,
+file `scry-run-<time>-<n>.toml`, its only pane runs the command) and opens
+`warp://tab_config/<name>`; it removes its own tab configs a minute later, as Warp lists every
+tab config in its "+" menu, and never touches others. PowerShell commands run in Warp's shell
+as typed; cmd commands run as `cmd.exe --% /c <command>`, so that quotes, `&` and `|` reach cmd
+unchanged. Both assume PowerShell as Warp's shell, the default on Windows. A command must be a
+single line, at most 4000 characters, without `{{` (Warp would take it for a parameter of the
+tab config and ask for it). Without Warp's folder (Warp not installed, or never started), the
+launcher says so. Running a command changes the system: it is hidden in read-only mode, recorded
+in the audit log (with the command), and not remembered as a recent result. The sources are
+`powershell` and `cmd` under [`[providers.<id>]`](configuration.md#providersid), where their
+keywords can be changed (to `>` for example).
 
 ## Confirmation
 

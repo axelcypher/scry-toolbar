@@ -121,7 +121,7 @@ describe('which fields a form shows', () => {
     const marked = providers.filter(([, t]) => /\.changes\(true\)/.test(t)).map(([f]) => f);
     expect(marked).toEqual(changing);
     const short = (f: string) => f.replace(/\\/g, '/').replace(/^.*\/(crates|app)\//, '$1/');
-    expect(changing.map(short).sort()).toEqual(['app/src/builtin.rs', 'crates/local/src/switcher.rs', 'crates/local/src/system.rs']);
+    expect(changing.map(short).sort()).toEqual(['app/src/builtin.rs', 'crates/local/src/shell.rs', 'crates/local/src/switcher.rs', 'crates/local/src/system.rs']);
   });
 
   it('the integrations with actions: the module, its Kind and the rules agree', () => {

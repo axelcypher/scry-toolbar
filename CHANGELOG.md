@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### PowerShell and cmd in Warp
+
+- New sources `powershell` (keyword `ps`) and `cmd` (keyword `cmd`): the rest of the input runs
+  as a command in a new tab of Warp, through a short-lived tab config and
+  `warp://tab_config/<name>`; cmd commands go through `cmd.exe --% /c`. Single-line commands,
+  hidden in read-only mode, recorded in the audit log, not remembered as recent.
+
 ### Twitch
 
 - New integration `[[integrations.twitch]]` (keyword `tw`): the followed channels that are live,

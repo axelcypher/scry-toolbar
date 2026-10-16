@@ -171,6 +171,7 @@ impl std::fmt::Debug for LocalSources {
 pub fn local_providers(
     cache: &Mutex<LocalSources>,
     copies: &Arc<scry_local::CopyLog>,
+    platform: &Arc<dyn scry_core::Platform>,
     config: &Config,
     language: &str,
 ) -> Vec<Arc<dyn Provider>> {
@@ -215,6 +216,15 @@ pub fn local_providers(
         copies.clone(),
         german,
     )));
+    // PowerShell and cmd commands, run in a new tab of Warp.
+    let warp: Arc<dyn scry_local::Terminal> = Arc::new(scry_local::Warp::new(platform.clone()));
+    for shell in [scry_local::Shell::PowerShell, scry_local::Shell::Cmd] {
+        out.push(Arc::new(scry_local::ShellProvider::new(
+            shell,
+            warp.clone(),
+            german,
+        )));
+    }
     out
 }
 
