@@ -273,6 +273,10 @@ pub trait Provider: Send + Sync {
     /// shown again. The history keeps a copy of the result as it was used; a provider whose
     /// actions depend on settings (what Enter does) returns them as it would offer them now.
     /// `item_id` is the provider's own id. The default keeps the copy as it is.
+    ///
+    /// Runs in the search, for every recent result of the provider: it must be quick and must
+    /// not wait for the network or the disk. The engine keeps the id, checks the actions as for
+    /// a search result and keeps only safe ones; after a panic the result is left out.
     fn refresh(&self, item_id: &str, item: Item) -> Item {
         let _ = item_id;
         item

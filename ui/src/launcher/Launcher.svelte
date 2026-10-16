@@ -445,7 +445,11 @@
           // A move made before the results of this input arrived was one on the old list.
           if (update?.query.raw !== next.query.raw) moved = false;
           // The panel's result is gone: its actions would apply to another one.
-          if (panelOpen && !next.items.some((r) => r.item.id === panelFor)) panelOpen = false;
+          if (panelOpen && !next.items.some((r) => r.item.id === panelFor)) {
+            panelOpen = false;
+            // The panel had the keyboard: typing goes to the search box again.
+            void tick().then(() => input?.focus());
+          }
           // Rows move: a pointer that rests where one comes now does not choose it.
           pointer = null;
           // The open action panel and a pending confirmation belong to their result: it stays

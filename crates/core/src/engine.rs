@@ -1099,6 +1099,28 @@ fn strip_local_references(item: &mut Item) {
 }
 
 /// Ranks one provider's results: filter, score, apply the access mode, prefix ids.
+/// What every result of a provider goes through before the launcher sees it, from a search or
+/// refreshed for the recent list: actions it may not offer are dropped (results of remote
+/// systems only open web addresses, a read-only provider shows no changes), and results of
+/// remote systems lose references to local files. `false`: no action is left.
+fn sanitize(registered: &Registered, item: &mut Item) -> bool {
+    let read_only = registered.info.mode == AccessMode::ReadOnly;
+    item.actions.retain(|a| {
+        let allowed = action_allowed(&registered.info, a);
+        if let Err(reason) = &allowed {
+            tracing::debug!(provider = %registered.info.id, %reason, "action dropped");
+        }
+        allowed.is_ok() && (!read_only || a.risk == Risk::Safe)
+    });
+    if item.actions.is_empty() {
+        return false;
+    }
+    if registered.info.remote {
+        strip_local_references(item);
+    }
+    true
+}
+
 fn rank_batch(
     inner: &Inner,
     config: &EngineConfig,
@@ -1121,19 +1143,8 @@ fn rank_batch(
         let Some(m) = matcher.match_quality(&item) else {
             continue;
         };
-        let read_only = registered.info.mode == AccessMode::ReadOnly;
-        item.actions.retain(|a| {
-            let allowed = action_allowed(&registered.info, a);
-            if let Err(reason) = &allowed {
-                tracing::debug!(provider = %registered.info.id, %reason, "action dropped");
-            }
-            allowed.is_ok() && (!read_only || a.risk == Risk::Safe)
-        });
-        if item.actions.is_empty() {
+        if !sanitize(registered, &mut item) {
             continue;
-        }
-        if registered.info.remote {
-            strip_local_references(&mut item);
         }
         item.id = format!("{}:{}", registered.info.id, item.id);
         let f = history.map_or(0.0, |h| h.frecency(&item.id, &query.text));
@@ -1208,11 +1219,21 @@ fn recent_items(inner: &Inner, generation: u64, providers: &[Arc<Registered>]) -
         else {
             continue;
         };
-        // As the provider would offer it now; like the copy itself, only with safe actions, and
-        // only if the default one is safe (the recent list never runs anything else on Enter).
-        let native = item.id[provider_id.len() + 1..].to_owned();
-        let mut item = r.provider.refresh(&native, item);
-        if item.actions.first().is_none_or(|a| a.risk != Risk::Safe) {
+        // As the provider would offer it now: under the id it was kept as (a provider cannot move
+        // it elsewhere), through the same checks as a search result, and like the copy itself
+        // only with safe actions and only if Enter is safe (the recent list runs nothing else).
+        // A result its provider fails to refresh is left out: its copy may no longer be right.
+        let id = item.id.clone();
+        let native = id[provider_id.len() + 1..].to_owned();
+        let provider = Arc::clone(&r.provider);
+        let Ok(mut item) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            provider.refresh(&native, item)
+        })) else {
+            tracing::warn!(provider = %r.info.id, "refreshing a recent result failed");
+            continue;
+        };
+        item.id = id;
+        if !sanitize(r, &mut item) || item.actions.first().is_none_or(|a| a.risk != Risk::Safe) {
             continue;
         }
         item.actions.retain(|a| a.risk == Risk::Safe);

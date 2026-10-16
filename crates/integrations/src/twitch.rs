@@ -526,6 +526,9 @@ pub struct Twitch {
     avatars: Mutex<HashMap<String, String>>,
     /// When Twitch last confirmed the token (see [`VALIDATE_EVERY`]).
     validated: Mutex<Option<std::time::Instant>>,
+    /// Channels a fresh list just showed offline, and when: Enter on one of them again within
+    /// the cache time does not ask Twitch again.
+    offline: Mutex<HashMap<String, std::time::Instant>>,
     streamlink: Option<PathBuf>,
     chatterino: Option<PathBuf>,
     /// Set by the app ([`Twitch::set_desktop`]); without it only the engine's actions work.
@@ -579,6 +582,7 @@ impl Twitch {
             cache: Cache::new(KIND.inventory_ttl),
             avatars: Mutex::new(HashMap::new()),
             validated: Mutex::new(None),
+            offline: Mutex::new(HashMap::new()),
             streamlink,
             chatterino,
             desktop: Mutex::new(None),
@@ -962,13 +966,30 @@ impl Twitch {
         if self.cache.last().is_some_and(|inv| live(&inv)) {
             return Ok(());
         }
-        if live(&*self.inventory().await?) {
-            Ok(())
-        } else {
-            Err(ProviderError::invalid(format!(
+        let not_live = || {
+            ProviderError::invalid(format!(
                 "{login} {}",
                 ctx.tr("ist gerade nicht live", "is not live right now")
-            )))
+            ))
+        };
+        // Shown offline by a fresh list a moment ago: not asked again.
+        let recently = self
+            .offline
+            .lock()
+            .get(login)
+            .is_some_and(|at| at.elapsed() < KIND.inventory_ttl);
+        if recently {
+            return Err(not_live());
+        }
+        // Asked now: a channel may have gone live since the list was read.
+        if live(&*self.cache.get_fresh(|| self.fetch()).await?) {
+            self.offline.lock().remove(login);
+            Ok(())
+        } else {
+            let mut offline = self.offline.lock();
+            offline.retain(|_, at| at.elapsed() < KIND.inventory_ttl);
+            offline.insert(login.to_owned(), std::time::Instant::now());
+            Err(not_live())
         }
     }
 
@@ -1218,6 +1239,8 @@ impl Provider for TwitchProvider {
     fn refresh(&self, item_id: &str, mut item: Item) -> Item {
         if valid_login(item_id) {
             item.actions = self.0.actions(item_id);
+            // The viewers of then; whether the channel is live now shows when it is opened.
+            item.badges.clear();
         }
         item
     }
