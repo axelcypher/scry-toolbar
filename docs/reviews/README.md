@@ -43,6 +43,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 3 – Local sources (Nachtrag) | 5 | 9.0 | bestanden | [phase-3-attempt-5.md](phase-3-attempt-5.md) |
 | 3 – Local sources (Nachtrag) | 6 | 8.9 | bestanden | [phase-3-attempt-6.md](phase-3-attempt-6.md) |
 | 3 – Local sources (Nachtrag) | 7 | 9.0 | bestanden | [phase-3-attempt-7.md](phase-3-attempt-7.md) |
+| 3 – Local sources (Nachtrag, PowerShell/cmd in Warp) | 8 | 7.9 | nicht bestanden | [phase-3-attempt-8.md](phase-3-attempt-8.md) |
 | 4 – Infrastructure | 1 | 8.0 | nicht bestanden | [phase-4-attempt-1.md](phase-4-attempt-1.md) |
 | 4 – Infrastructure | 2 | 8.6 | bestanden | [phase-4-attempt-2.md](phase-4-attempt-2.md) |
 | 4 – Infrastructure (Nachtrag) | 3 | 8.7 | bestanden | [phase-4-attempt-3.md](phase-4-attempt-3.md) |
@@ -239,6 +240,42 @@ Gegenstand die Obergrenze der Everything-Frist aus `d068804`: eine Abfrage warte
 zurück, und Tests mit `set_instance` ohne Stand-in fragen das echte Everything; die Kappung hat
 keinen Test (P3v7-N1). Aus Versuch 5 unverändert: P3v5-N1, P3v5-N2, Rest von P3v4-N2, P3v3-N4.
 Reviewer-Tests: `review-tests/phase-3-attempt-7.rs` (ein ignorierter Langläufer).
+
+**Phase 3, Nachtrag PowerShell/cmd in Warp (Stand nach Versuch 8, Note 7.9):** nicht
+bestanden. Geprüft wurde `39c784a` auf Branch `warp` (auf `392cf1f`).
+
+In Ordnung:
+
+- nur mit Keyword, auch mit `global = true` und als Ersatzsuche;
+- die TOML-Maskierung (mit `tomllib` gegengeprüft);
+- Nur-Lesen, Audit vor dem Lauf, `transient`;
+- das Aufräumen ohne Rennen mit Warp, fremde Dateien bleiben;
+- die Meldung ohne Warp.
+
+Offen:
+
+- Mittel:
+  - Jedes Ergebnis heißt `run`. Ausgeführt und bestätigt wird der zuletzt
+    zwischengespeicherte Befehl, nicht der angezeigte (P3v8-M1).
+  - `cmd.exe --% /c` reicht cmd-Befehle nicht unverändert weiter. Ein maskiertes Pipe-Zeichen
+    lässt den Rest in PowerShell laufen. Programm und Argument in Anführungszeichen findet cmd
+    nicht. Gemessen; die Doku verspricht das Gegenteil (M2).
+- Niedrig:
+  - Abgelehnte Befehle verschwinden ohne Grund, die Engine verwirft Ergebnisse ohne Aktion
+    (N1).
+  - Im Nur-Lesen-Modus sagt der Untertitel „ausführen“, Enter kopiert (N2).
+  - Die letzte Tab-Konfiguration bleibt für immer in Warps „+“-Menü. Die Doku sagt „a minute
+    later“ (N3).
+  - Keywords: Die Doku schlägt `>` vor, das Scrys Befehlen gehört; `ps`/`cmd` schlucken
+    App-Suchen wie „ps remote play“ (N4).
+  - Steuerzeichen außer CR/LF gehen an das Terminal (N5).
+  - Befehle mit Geheimnissen liegen 90 Tage im Klartext im Audit-Log, ohne Hinweis in
+    `SECURITY.md` (N6).
+  - Kleinigkeiten: Warps Shell wird vorausgesetzt, Warp Preview fehlt, Startordner und
+    fehlende Rückfrage sind nicht beschrieben (N7).
+- Aus Versuch 7 und früher unverändert: P3v7-N1, P3v5-N1, P3v5-N2, Rest von P3v4-N2, P3v3-N4.
+- Reviewer-Tests: `review-tests/phase-3-attempt-8.rs` (nach `app/tests/review_phase3_v8.rs`):
+  6 Gegenproben, 6 `befund_`-Tests (M1 zweimal, M2 zweimal, N1, N2).
 
 **Phase 4 (Stand nach Versuch 4, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `495c6b1` auf
 `898d2d6`. Alle Befunde aus Versuch 1 und 2 sind behoben. Aus Versuch 3 sind behoben:
