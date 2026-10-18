@@ -33,6 +33,7 @@ export const fields: Record<string, Entry> = {
   'Search.max_results': { label: L('Maximale Ergebnisse', 'Maximum results') , help: L('Ergebnisse, die eine Suche insgesamt behält.', 'Results one search keeps in total.') },
   'Search.frecency': { label: L('Häufig Genutztes bevorzugen', 'Prefer frequently used'), help: L('Oft und kürzlich gewählte Ergebnisse stehen weiter oben.', 'Results chosen often and recently rank higher.') },
   'Search.frecency_half_life': { label: L('Halbwertszeit', 'Half-life'), help: L('Nach dieser Zeit zählt eine Auswahl nur noch halb.', 'A past choice counts half after this time.') },
+  'Search.recent': { label: L('Zuletzt verwendet anzeigen', 'Show recently used'), help: L('Der leere Launcher zeigt zuletzt gewählte Ergebnisse. Aus: er bleibt leer (der Verlauf für die Reihenfolge bleibt; „> Verlauf leeren“ löscht ihn).', 'The empty launcher shows results chosen recently. Off: it stays empty (the history for the ranking stays; "> Clear history" deletes it).') },
   'Search.fallback': { label: L('Ersatzsuche', 'Fallback'), help: L('Diese Quelle bekommt die ganze Eingabe, wenn nichts gefunden wird; „Aus“ schaltet das ab.', 'This source gets the whole input when nothing matches; "Off" switches that off.') },
 
   'Actions.confirm': { label: L('Nachfragen bei', 'Ask before'), help: L('Gefährliche Aktionen (Stoppen, Neustarten) fragen immer nach.', 'Dangerous actions (stop, reboot) always ask.') },

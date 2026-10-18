@@ -649,6 +649,30 @@ async fn empty_query_shows_recent_results() {
     assert!(u.items.is_empty());
 }
 
+#[tokio::test]
+async fn recent_results_can_be_switched_off() {
+    let p = Arc::new(Mock::new("p", &["alpha"]));
+    let s = setup(
+        vec![p.clone()],
+        EngineConfig {
+            recent: false,
+            ..config()
+        },
+        IndexMap::new(),
+    );
+    let _ = last(s.engine.search("alpha")).await;
+    s.engine
+        .execute("p:alpha", "open", None, "alpha")
+        .await
+        .unwrap();
+    let (u, _) = last(s.engine.search("")).await;
+    assert!(u.items.is_empty(), "{:?}", ids(&u));
+    // The use still counts for the ranking, and the list comes back when switched on again.
+    s.engine.set_config(config());
+    let (u, _) = last(s.engine.search("")).await;
+    assert_eq!(ids(&u), ["p:alpha"]);
+}
+
 /// A provider whose Enter depends on a setting that changes after a result was used.
 struct Fresh {
     inner: Mock,

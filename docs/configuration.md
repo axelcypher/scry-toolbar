@@ -91,6 +91,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 | `max_results` | `100` | 10–500 | Results kept per query. |
 | `frecency` | `true` | | Rank by how often and how recently a result was chosen. |
 | `frecency_half_life` | `"14d"` | 1d–365d | Age at which a past choice counts half. |
+| `recent` | `true` | | The empty launcher lists recently used results. Off: it stays empty; the history for the ranking stays (`> Clear history` deletes it). |
 | `fallback` | `"g"` | keyword | Providers with this keyword are asked with the whole input when nothing matched; `""` disables it. |
 
 ### Keywords

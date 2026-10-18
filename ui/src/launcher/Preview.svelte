@@ -24,6 +24,9 @@
 
 <style>
   .preview {
+    /* No taller than the result list next to it (set by the launcher); the rest scrolls. */
+    max-height: var(--list-max, 60vh);
+    box-sizing: border-box;
     padding: 12px 16px;
     overflow-y: auto;
     border-left: 1px solid var(--border);

@@ -618,8 +618,10 @@
   <div class="sr-only" aria-live="polite">{announcement}</div>
 
   {#if items.length > 0}
-    <div class="body" class:with-preview={showPreview}>
-      <div class="results" style:max-height="calc(var(--row-height) * {ui?.visible_results ?? 8} + 12px)">
+    <!-- The list and the preview are at most `visible_results` rows tall; a longer preview
+         (a long note) scrolls inside, so the window never grows past it. -->
+    <div class="body" class:with-preview={showPreview} style:--list-max="calc(var(--row-height) * {ui?.visible_results ?? 8} + 12px)">
+      <div class="results">
         {#if isRecent}<div class="section">{t('search.recent')}</div>{/if}
         {#if update?.fallback}<div class="section">{t('search.fallback')}</div>{/if}
         <ul id="results" role="listbox" bind:this={list}>
@@ -887,6 +889,7 @@
   }
 
   .results {
+    max-height: var(--list-max);
     overflow-y: auto;
     padding: 6px 0;
   }

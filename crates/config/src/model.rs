@@ -239,6 +239,8 @@ pub struct Search {
     /// Age at which a past choice counts half (1d–365d).
     #[schemars(extend("x-range" = ["1d", "365d"]))]
     pub frecency_half_life: Dur,
+    /// Show recently used results while the search box is empty.
+    pub recent: bool,
     /// Shortcut of the web search used when nothing matches (see the web search provider);
     /// empty disables the fallback.
     #[schemars(extend("x-empty-disables" = true))]
@@ -253,6 +255,7 @@ impl Default for Search {
             max_results: 100,
             frecency: true,
             frecency_half_life: Dur::secs(14 * 86_400),
+            recent: true,
             fallback: "g".to_owned(),
         }
     }

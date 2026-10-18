@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Recently used can be switched off; the preview stays inside the window
+
+- `search.recent` (settings, *Search*: "Show recently used", default on): off, the empty
+  launcher stays empty.
+- The preview next to the results is no taller than the list (`appearance.visible_results`
+  rows) and scrolls inside: a long note no longer made the window grow out of the screen.
+
 ### Recently used results follow today's settings
 
 - A source can bring a result of the recent list up to date before it is shown

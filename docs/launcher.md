@@ -48,6 +48,7 @@ out of the list, the panel closes.
 **Recently used.** The empty launcher lists results you used recently. They are copies kept
 from when you used them; before they are shown, their source may bring them up to date (Twitch
 gives a channel the actions its entry sets now, so Enter does what *Enter opens* says).
+*Show recently used* (settings, *Search*; `search.recent`) switches the list off.
 
 ## Keywords
 
@@ -223,7 +224,8 @@ change nothing.
 
 From a width of 900 (see [`appearance.width`](configuration.md#appearance)) the preview of the
 selected result appears next to the list when `appearance.preview` is on. In a narrower window,
-`Ctrl+I` shows it. Without Mica or acrylic support (Windows 10), the windows draw an opaque
+`Ctrl+I` shows it. The preview is no taller than the list (*Visible results* rows); a longer one,
+such as a long note, scrolls inside it. Without Mica or acrylic support (Windows 10), the windows draw an opaque
 background.
 
 ## Tray icon

@@ -44,6 +44,8 @@ pub struct EngineConfig {
     pub confirmation_ttl: Duration,
     /// Keyword of the providers asked when nothing else matched; empty disables it.
     pub fallback: String,
+    /// The empty launcher lists recently used results.
+    pub recent: bool,
 }
 
 impl Default for EngineConfig {
@@ -65,6 +67,7 @@ impl From<&scry_config::Config> for EngineConfig {
             frecency_half_life: c.search.frecency_half_life.get(),
             confirmation_ttl: CONFIRMATION_TTL,
             fallback: c.search.fallback.to_lowercase(),
+            recent: c.search.recent,
         }
     }
 }
@@ -817,9 +820,13 @@ async fn run_search(
         Vec::new()
     };
 
-    // An empty launcher shows recently used results.
+    // An empty launcher shows recently used results (unless they are switched off).
     if raw.trim().is_empty() {
-        let items = recent_items(&inner, generation, &providers);
+        let items = if config.recent {
+            recent_items(&inner, generation, &providers)
+        } else {
+            Vec::new()
+        };
         let _ = tx.send(SearchUpdate {
             generation,
             query,

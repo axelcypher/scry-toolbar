@@ -129,6 +129,24 @@ describe('Launcher', () => {
     expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('a long preview is no taller than the result list', async () => {
+    const input = await setup();
+    await userEvent.type(input, 'note');
+    const long = { ...row('o:1', 'Long note'), item: { ...row('o:1', 'Long note').item, preview: { type: 'markdown' as const, value: Array.from({ length: 200 }, (_, i) => `Line ${i}`).join('\n\n') } } };
+    await emit('search-update', update(1, [long]));
+    await screen.findAllByRole('option');
+    await fireEvent.keyDown(window, { key: 'i', ctrlKey: true });
+    const preview = await screen.findByRole('complementary');
+    // List and preview share one limit, `visible_results` rows; the preview scrolls inside it.
+    const body = preview.closest('.body') as HTMLElement;
+    expect(body.style.getPropertyValue('--list-max')).toBe('calc(var(--row-height) * 8 + 12px)');
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const css = readFileSync(resolve(import.meta.dirname, 'Preview.svelte'), 'utf8');
+    expect(css).toMatch(/\.preview \{[^}]*max-height: var\(--list-max/);
+    expect(css).toMatch(/\.preview \{[^}]*overflow-y: auto/);
+  });
+
   it('ignores updates of older searches', async () => {
     await setup();
     await emit('search-update', update(5, [row('px:new', 'new result')]));
