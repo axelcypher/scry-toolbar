@@ -40,6 +40,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Auswahl beim Suchen) | 13 | 8.6 | bestanden | [phase-2-attempt-13.md](phase-2-attempt-13.md) |
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 14 | 8.4 | nicht bestanden | [phase-2-attempt-14.md](phase-2-attempt-14.md) |
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 15 | 8.8 | bestanden | [phase-2-attempt-15.md](phase-2-attempt-15.md) |
+| 2 – Launcher shell (Nachtrag, Zuletzt verwendet aus, Vorschauhöhe) | 16 | 8.7 | bestanden | [phase-2-attempt-16.md](phase-2-attempt-16.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -329,6 +330,38 @@ Offen (Niedrig, kein weiterer Nachtrags-Review nötig):
   Auswahl offen. Aus Versuch 11, 9 und 7 unverändert.
 - Reviewer-Tests: `review-tests/phase-2-attempt-15.rs` (nach
   `crates/core/tests/review_phase2_v15.rs`): 5 Gegenproben, kein `befund_`-Test.
+
+**Phase 2, Nachtrag Zuletzt verwendet aus, Vorschauhöhe (Stand nach Versuch 16, Note 8.7):**
+bestanden. Geprüft wurde `a557f2a` auf Branch `recent-toggle-preview` (auf `dede743`).
+
+In Ordnung:
+
+- *Zuletzt verwendet anzeigen* (`search.recent`) steht im Einstellungsfenster, Abschnitt
+  *Suche*, wirkt nach dem Speichern beim nächsten Anzeigen. Aus: Die leere Eingabe fragt keinen
+  Provider, der Launcher zeigt nur das Suchfeld; der Verlauf für die Rangfolge bleibt.
+- Die Vorschau ist so hoch wie die Grenze der Liste (`visible_results` Zeilen) und scrollt
+  innen. In headless Edge gemessen: eine Notiz mit 11 872 px Inhalt ergibt 428 px Vorschau und
+  547 px Fenster, breit, schmal mit `Ctrl+I` und mit offenem Aktionspanel.
+
+Offen:
+
+- Mittel: Das Fenster ist nicht gegen den Bildschirm begrenzt (P2v16-M1). `MAX_HEIGHT` (900)
+  ist kleiner als die größte erlaubte Liste (20 Zeilen, 1 171 px gemessen); `resize` kennt den
+  Arbeitsbereich nicht. Abgeleitet: Bei Full HD und 100 % ragt das Fenster ab 14 Zeilen heraus,
+  bei 150 % schon mit dem Standard plus Hinweis, Rückfrage oder Fehlerbereich.
+- Niedrig:
+  - Die deutsche Hilfe nennt „> Verlauf leeren“, der Befehl heißt „Verlauf löschen“ (N1).
+  - Der Fehlerbereich (`Ctrl+I` bei gescheiterten Quellen) hat keine Grenze: 12 Quellen
+    machen ihn 216 px hoch (gemessen) (N2).
+  - Kleinigkeiten: Hilfe zu *Sichtbare Ergebnisse*, ein nicht umbrochener Absatz in
+    `docs/launcher.md`, Tests des Autors zum leeren Launcher und zu `visible_results` (N3).
+- P2v15-N1 und N2 unverändert; die Reviewer-Tests aus Versuch 15 sind nicht übernommen (gegen
+  `a557f2a` grün). Aus Versuch 14, 13, 12, 11, 9 und 7 unverändert.
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-16.test.ts` (nach `ui/src/review/`): 4 Gegenproben,
+    3 `befund_`-Tests (M1, N1, N2);
+  - `review-tests/phase-2-attempt-16-layout.{sh,ts,html}` (nach `ui/preview/launcher-layout.*`):
+    Layout-Messung in headless Edge.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
