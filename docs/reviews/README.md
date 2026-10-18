@@ -41,6 +41,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 14 | 8.4 | nicht bestanden | [phase-2-attempt-14.md](phase-2-attempt-14.md) |
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 15 | 8.8 | bestanden | [phase-2-attempt-15.md](phase-2-attempt-15.md) |
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet aus, Vorschauhöhe) | 16 | 8.7 | bestanden | [phase-2-attempt-16.md](phase-2-attempt-16.md) |
+| 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm) | 17 | 8.5 | bestanden | [phase-2-attempt-17.md](phase-2-attempt-17.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -362,6 +363,46 @@ Offen:
     3 `befund_`-Tests (M1, N1, N2);
   - `review-tests/phase-2-attempt-16-layout.{sh,ts,html}` (nach `ui/preview/launcher-layout.*`):
     Layout-Messung in headless Edge.
+
+**Phase 2, Nachtrag Fenster auf dem Bildschirm (Stand nach Versuch 17, Note 8.5):** bestanden,
+knapp. Geprüft wurde `3a2c367` auf Branch `launcher-fit` (auf `5719511`).
+
+Behoben:
+
+- P2v16-M1 weitgehend: `resize` begrenzt das Fenster auf den Arbeitsbereich seines Monitors und
+  schiebt es nach oben, beim Schrumpfen zurück (`scry_win::monitor::fit`). Die Suchansicht kürzt
+  Liste und Vorschau auf die gemeldete Höhe. In headless Edge gemessen: 693 px verfügbar,
+  12 oder 20 Zeilen ergeben 575 px Liste; mit dem Standard ändert sich nichts. Die Rückkopplung
+  schwingt nicht.
+- P2v16-N1, P2v16-N2 (Fehlerbereich 156 px, scrollt), P2v15-N1.
+- P2v15-N2 weitgehend: Die Reviewer-Tests laufen als `crates/core/tests/review_phase2_v15.rs`.
+  Ebenso P5v9 als `crates/integrations/tests/review_phase5_v9.rs` und v16 als
+  `ui/src/review/phase-2-attempt-16.test.ts`; die Anpassung des M1-Tests ist zulässig.
+
+Offen:
+
+- Mittel: Die Antwortansicht der KI kennt die verfügbare Höhe nicht; sie ist nur über
+  `visible_results` begrenzt (P2v17-M1). Gemessen: 12 Zeilen bei 693 px ergeben 786 px, 20 bei
+  1 040 px ergeben 1 202 px. Rückfragefeld und Fußzeile liegen unter der Fensterkante. Vor dem
+  Merge empfohlen.
+- Niedrig:
+  - `show` begrenzt nicht mit `fit`, und die Oberfläche fragt beim Anzeigen nicht neu. Ein
+    Monitorwechsel mit gleich hohem Inhalt reicht über die Unterkante. Abgeleitet (N1).
+  - Kleinigkeiten (N2):
+    - Mit bekannter Höhe ist das Fenster `available + 1`, das ist der Rand von `.body`.
+    - Beim Schrumpfen wird die Position vor der Größe gesetzt.
+    - `launcher_top` hängt von der Höhe beim Anzeigen ab.
+    - In der Doku fehlt die KI-Ansicht. Aus P2v16-N3 offen: `docs/configuration.md:79`, der
+      Umbruch in `docs/launcher.md:233`.
+    - Der Test des Autors misst mit `chrome = 0`.
+- Aus Versuch 14, 13, 12, 11, 9 und 7 unverändert.
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-17.test.ts` (nach `ui/src/review/`): 3 Gegenproben,
+    2 `befund_`-Tests (M1, N1);
+  - `review-tests/phase-2-attempt-17.rs` (nach `crates/win/tests/review_phase2_v17.rs`):
+    3 Gegenproben zu `fit`;
+  - `review-tests/phase-2-attempt-17-layout.{sh,ts}` (mit `-16-layout.html`, nach
+    `ui/preview/launcher-layout.*`): Messung mit begrenzter Höhe, Antwortansicht und Rückfrage.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
