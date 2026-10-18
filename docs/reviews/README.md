@@ -42,6 +42,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet/Panel) | 15 | 8.8 | bestanden | [phase-2-attempt-15.md](phase-2-attempt-15.md) |
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet aus, Vorschauhöhe) | 16 | 8.7 | bestanden | [phase-2-attempt-16.md](phase-2-attempt-16.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm) | 17 | 8.5 | bestanden | [phase-2-attempt-17.md](phase-2-attempt-17.md) |
+| 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm, KI-Antwort) | 18 | 8.9 | bestanden | [phase-2-attempt-18.md](phase-2-attempt-18.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -403,6 +404,39 @@ Offen:
     3 Gegenproben zu `fit`;
   - `review-tests/phase-2-attempt-17-layout.{sh,ts}` (mit `-16-layout.html`, nach
     `ui/preview/launcher-layout.*`): Messung mit begrenzter Höhe, Antwortansicht und Rückfrage.
+
+**Phase 2, Nachtrag Fenster auf dem Bildschirm und KI-Antwort (Stand nach Versuch 18, Note
+8.9):** bestanden. Geprüft wurde `5692437` auf Branch `launcher-fit-2` (auf `3dbd53e`).
+
+Behoben:
+
+- P2v17-M1: Die Antwortansicht der KI richtet sich nach der verfügbaren Höhe (`answerMax`,
+  `data-fill` am `.log`). In headless Edge gemessen: 12 Zeilen bei 693 px ergeben 692 px statt
+  786, 20 Zeilen bei 1 040 px 1 039 statt 1 202. Rückfragefeld und Fußzeile bleiben auch bei 400
+  und 300 px im Fenster.
+- P2v17-N1: `show` begrenzt mit `fit`, die Oberfläche misst beim Anzeigen neu. Gemessen: von
+  1 400 auf 693 px gekürzt, von 693 auf 1 400 px zurück auf `visible_results`.
+- P2v17-N2 weitgehend: Die Suchansicht ist genau `available` hoch. `resize` setzt Position und
+  Größe je nach Richtung. `launcher_top` ist die Fünftel-Linie. Die Doku ist ergänzt. Die
+  Reviewer-Tests aus Versuch 17 laufen als `ui/src/review/phase-2-attempt-17.test.ts` und
+  `crates/win/tests/review_phase2_v17.rs`.
+
+Offen:
+
+- Niedrig:
+  - Die Antwortansicht ist 1 px kürzer als möglich: Der Rand von `.log` wird abgezogen, obwohl
+    `max-height` ihn unter `border-box` schon einschließt (N1). Abgeschnitten wird nichts.
+  - Keine eigenen Tests des Autors. Der übernommene M1-Test prüft nur „nicht die alte Grenze“,
+    und der Test in `Launcher.test.ts` misst weiter mit `chrome = 0`. Die Hilfe zu *Sichtbare
+    Ergebnisse* nennt die KI-Antwort nicht. Die Formel der Antworthöhe steht doppelt (N2).
+- P2v16-N3 (Test des Autors zum leeren Launcher) offen. Aus Versuch 14, 13, 12, 11, 9 und 7
+  unverändert.
+- Reviewer-Tests:
+  - `review-tests/phase-2-attempt-18.test.ts` (nach `ui/src/review/`): 8 Gegenproben;
+  - `review-tests/phase-2-attempt-18.rs` (nach `crates/win/tests/review_phase2_v18.rs`):
+    4 Gegenproben zur Rechnung in `show`;
+  - `review-tests/phase-2-attempt-18-layout.{sh,ts}` (mit `-16-layout.html`, nach
+    `ui/preview/launcher-layout.*`): Messung mit Antwortansicht, Rückweg und erneutem Anzeigen.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
