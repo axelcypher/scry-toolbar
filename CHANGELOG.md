@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The launcher stays on the screen
+
+- The window is no taller than its monitor's work area: growing past its bottom edge, it moves
+  up (and back when it shrinks); when the work area is too small for *Visible results* rows, the
+  list and the preview get fewer. The details of failing sources scroll in their own area.
+- German help of *Show recently used* names the command "Verlauf löschen".
+
 ### Recently used can be switched off; the preview stays inside the window
 
 - `search.recent` (settings, *Search*: "Show recently used", default on): off, the empty

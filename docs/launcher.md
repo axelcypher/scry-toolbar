@@ -225,7 +225,12 @@ change nothing.
 From a width of 900 (see [`appearance.width`](configuration.md#appearance)) the preview of the
 selected result appears next to the list when `appearance.preview` is on. In a narrower window,
 `Ctrl+I` shows it. The preview is no taller than the list (*Visible results* rows); a longer one,
-such as a long note, scrolls inside it. Without Mica or acrylic support (Windows 10), the windows draw an opaque
+such as a long note, scrolls inside it.
+
+The window is as tall as its content and stays on the monitor's work area (without the
+taskbar): growing past its bottom edge, it moves up as far as needed and back when it shrinks;
+when even the whole work area is too little, the list and the preview show fewer rows. Many
+failing sources (`Ctrl+I`) scroll in their own area. Without Mica or acrylic support (Windows 10), the windows draw an opaque
 background.
 
 ## Tray icon

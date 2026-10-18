@@ -26,7 +26,8 @@ export const api = {
     invoke('execute', { itemId, actionId, confirmation, query }),
   forget: (itemId: string): Promise<void> => invoke('forget', { itemId }),
   hide: (): Promise<void> => invoke('launcher_hide'),
-  resize: (height: number): Promise<void> => invoke('launcher_resize', { height }),
+  /** Sets the window height; returns the height the window can have on its monitor (0: unknown). */
+  resize: (height: number): Promise<number> => invoke('launcher_resize', { height }),
   openSettings: (section?: string): Promise<void> => invoke('settings_open', { section: section ?? null }),
   /** Asks Claude Code or Codex; returns the conversation, the answer arrives as `ai-event`s. */
   aiAsk: (tool: AiTool | null, question: string): Promise<number> => invoke('ai_ask', { tool, question }),

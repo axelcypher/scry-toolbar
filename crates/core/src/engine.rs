@@ -1105,7 +1105,6 @@ fn strip_local_references(item: &mut Item) {
     }
 }
 
-/// Ranks one provider's results: filter, score, apply the access mode, prefix ids.
 /// What every result of a provider goes through before the launcher sees it, from a search or
 /// refreshed for the recent list: actions it may not offer are dropped (results of remote
 /// systems only open web addresses, a read-only provider shows no changes), and results of
@@ -1128,6 +1127,7 @@ fn sanitize(registered: &Registered, item: &mut Item) -> bool {
     true
 }
 
+/// Ranks one provider's results: filter, score, apply the access mode, prefix ids.
 fn rank_batch(
     inner: &Inner,
     config: &EngineConfig,

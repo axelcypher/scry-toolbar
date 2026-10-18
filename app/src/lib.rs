@@ -179,6 +179,7 @@ pub fn run() -> Result<(), StartError> {
         last_hidden: Mutex::new(None),
         launcher_focused: AtomicBool::new(false),
         shown_at: Mutex::new(None),
+        launcher_top: Mutex::new(None),
         watcher: Mutex::new(None),
         appearance_watcher: Mutex::new(None),
         settings_dirty: AtomicBool::new(false),

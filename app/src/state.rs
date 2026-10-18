@@ -45,6 +45,9 @@ pub struct AppState {
     pub launcher_focused: AtomicBool,
     /// When the launcher was last shown; focus changes right after showing are transient.
     pub shown_at: Mutex<Option<Instant>>,
+    /// Top edge (physical pixels) the launcher was placed at when shown; it moves up only while
+    /// its content would reach below the work area.
+    pub launcher_top: Mutex<Option<i32>>,
     pub watcher: Mutex<Option<ConfigWatcher>>,
     pub appearance_watcher: Mutex<Option<AppearanceWatcher>>,
     /// The settings window has unsaved changes (it asks before closing).

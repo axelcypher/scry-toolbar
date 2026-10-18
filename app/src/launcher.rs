@@ -15,7 +15,8 @@ pub const LABEL: &str = "launcher";
 const KEEP_QUERY_FOR: Duration = Duration::from_secs(60);
 /// Focus changes this soon after showing are not the user leaving the launcher.
 pub const SETTLE_TIME: Duration = Duration::from_millis(400);
-/// Bounds of the window height the user interface may ask for (logical pixels).
+/// Bounds of the window height the user interface may ask for (logical pixels). The upper one
+/// applies only when the monitor is unknown; otherwise its work area is the limit.
 const MIN_HEIGHT: f64 = 56.0;
 const MAX_HEIGHT: f64 = 900.0;
 
@@ -96,6 +97,8 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
     let (x, y) = scry_win::monitor::place(&monitor, pw, ph);
     let _ = w.set_size(LogicalSize::new(width, height_logical));
     let _ = w.set_position(PhysicalPosition::new(x, y));
+    // Where the launcher belongs while it fits; growing past the work area moves it up (resize).
+    *state.launcher_top.lock() = Some(y);
 
     let reset = should_reset(state.last_hidden.lock().map(|t| t.elapsed()));
     tracing::debug!(
@@ -151,17 +154,43 @@ pub fn hide(app: &AppHandle) {
     let _ = w.emit("launcher-hidden", ());
 }
 
-/// Sets the height the user interface needs (logical pixels), keeping the top edge in place.
+/// The height the launcher can have on its monitor (logical pixels): the work area's, without
+/// the taskbar. `None` when the window or its monitor is unknown.
+pub fn available_height(app: &AppHandle) -> Option<f64> {
+    let w = window(app)?;
+    let m = hwnd(&w).and_then(scry_win::monitor::of_window)?;
+    Some(f64::from(m.work.height()) / m.scale)
+}
+
+/// Sets the height the user interface needs (logical pixels). The top edge stays where the
+/// launcher was placed while the window fits on its monitor's work area; a taller window moves
+/// up as far as needed and is at most as tall as the work area (`scry_win::monitor::fit`).
 pub fn resize(app: &AppHandle, height: f64) {
     let Some(w) = window(app) else { return };
     let state = app.state::<Arc<AppState>>();
     let width = f64::from(state.config().appearance.width);
     let height = if height.is_finite() {
-        height.clamp(MIN_HEIGHT, MAX_HEIGHT)
+        height.max(MIN_HEIGHT)
     } else {
         MIN_HEIGHT
     };
-    let _ = w.set_size(LogicalSize::new(width, height));
+    let Some(m) = hwnd(&w).and_then(scry_win::monitor::of_window) else {
+        let _ = w.set_size(LogicalSize::new(width, height.min(MAX_HEIGHT)));
+        return;
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let wanted_height = (height * m.scale).round() as i32;
+    let position = w.outer_position().ok();
+    let wanted_top = (*state.launcher_top.lock())
+        .or(position.map(|p| p.y))
+        .unwrap_or(m.work.top);
+    let (top, physical) = scry_win::monitor::fit(&m, wanted_top, wanted_height);
+    if let Some(p) = position
+        && p.y != top
+    {
+        let _ = w.set_position(PhysicalPosition::new(p.x, top));
+    }
+    let _ = w.set_size(LogicalSize::new(width, f64::from(physical) / m.scale));
 }
 
 /// Applies backdrop, theme and corner style to a window. If Windows refuses the backdrop, the

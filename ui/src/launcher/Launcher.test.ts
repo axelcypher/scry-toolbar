@@ -147,6 +147,42 @@ describe('Launcher', () => {
     expect(css).toMatch(/\.preview \{[^}]*overflow-y: auto/);
   });
 
+  it('shortens the list when the monitor has less room than the visible results need', async () => {
+    // A ResizeObserver that reports at once (the stub of the test setup never does).
+    const Stub = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe(): void {
+        this.cb([], this as unknown as ResizeObserver);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      mockIPC(
+        (cmd, args) => {
+          calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+          if (cmd === 'ui_state_get') return ui;
+          if (cmd === 'status_get') return statusLine;
+          // The backend says how tall the window may be on its monitor.
+          if (cmd === 'launcher_resize') return 300;
+          return null;
+        },
+        { shouldMockEvents: true },
+      );
+      const input = await setup();
+      await userEvent.type(input, 'web');
+      await emit('search-update', update(1, [row('px:1', 'web-01')]));
+      await screen.findAllByRole('option');
+      await waitFor(() => expect(cmds('launcher_resize').length).toBeGreaterThan(0));
+      const body = document.querySelector('.body') as HTMLElement;
+      // jsdom measures nothing (the rest of the launcher is 0 px tall here).
+      await waitFor(() => expect(body.style.getPropertyValue('--list-max')).toBe('min(calc(var(--row-height) * 8 + 12px), 300px)'));
+    } finally {
+      globalThis.ResizeObserver = Stub;
+    }
+  });
+
   it('ignores updates of older searches', async () => {
     await setup();
     await emit('search-update', update(5, [row('px:new', 'new result')]));

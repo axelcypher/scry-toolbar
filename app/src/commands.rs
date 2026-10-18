@@ -112,10 +112,14 @@ pub fn launcher_hide(app: AppHandle) {
     let _ = app.run_on_main_thread(move || launcher::hide(&handle));
 }
 
+/// Resizes the launcher to `height` (logical pixels) and returns the height it can have on its
+/// monitor (0 when unknown), so the user interface can shorten its list to fit.
 #[tauri::command]
-pub fn launcher_resize(app: AppHandle, height: f64) {
+pub fn launcher_resize(app: AppHandle, height: f64) -> f64 {
+    let available = launcher::available_height(&app).unwrap_or(0.0);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || launcher::resize(&handle, height));
+    available
 }
 
 #[tauri::command]

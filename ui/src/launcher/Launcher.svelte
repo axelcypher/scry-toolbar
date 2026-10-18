@@ -66,6 +66,17 @@
   let enterDown = false;
   let input = $state<HTMLInputElement>();
   let root = $state<HTMLElement>();
+  let body = $state<HTMLElement>();
+  /** The height the window can have on its monitor (logical pixels; 0 until the backend says). */
+  let available = $state(0);
+  /** Everything but the list and preview: search box, notices, details, footer. */
+  let chrome = $state(0);
+  /** The list (and the preview next to it): `visible_results` rows, and no more than leaves room
+   *  for the rest on the monitor. */
+  const listMax = $derived.by(() => {
+    const rows = `calc(var(--row-height) * ${ui?.visible_results ?? 8} + 12px)`;
+    return available > 0 ? `min(${rows}, ${Math.max(available - chrome, 60)}px)` : rows;
+  });
   let list = $state<HTMLElement>();
   let windowWidth = $state(760);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -513,7 +524,16 @@
 
     // The window is exactly as tall as its content.
     const observer = new ResizeObserver(() => {
-      if (root) void api.resize(Math.ceil(root.getBoundingClientRect().height));
+      if (root) {
+        const height = root.getBoundingClientRect().height;
+        chrome = Math.ceil(height - (body?.getBoundingClientRect().height ?? 0));
+        void api
+          .resize(Math.ceil(height))
+          .then((a) => {
+            if (typeof a === 'number' && a > 0) available = a;
+          })
+          .catch(() => {});
+      }
       windowWidth = window.innerWidth;
     });
     if (root) observer.observe(root);
@@ -620,7 +640,7 @@
   {#if items.length > 0}
     <!-- The list and the preview are at most `visible_results` rows tall; a longer preview
          (a long note) scrolls inside, so the window never grows past it. -->
-    <div class="body" class:with-preview={showPreview} style:--list-max="calc(var(--row-height) * {ui?.visible_results ?? 8} + 12px)">
+    <div class="body" class:with-preview={showPreview} style:--list-max={listMax} bind:this={body}>
       <div class="results">
         {#if isRecent}<div class="section">{t('search.recent')}</div>{/if}
         {#if update?.fallback}<div class="section">{t('search.fallback')}</div>{/if}
@@ -785,6 +805,9 @@
   }
 
   .problems {
+    /* Many failing sources scroll here instead of growing the window. */
+    max-height: calc(var(--row-height) * 3);
+    overflow-y: auto;
     padding: 8px 16px;
     border-top: 1px solid var(--border);
     font-size: 0.82em;

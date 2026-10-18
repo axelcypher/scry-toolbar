@@ -1,7 +1,9 @@
 //! Monitors and the placement of the launcher window.
 
 use scry_config::WindowPosition;
-use windows::Win32::Foundation::{LPARAM, POINT, RECT};
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
@@ -120,6 +122,12 @@ fn of_foreground() -> Option<Monitor> {
     describe(unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) })
 }
 
+/// The monitor a window is on (the nearest one).
+pub fn of_window(hwnd: isize) -> Option<Monitor> {
+    // SAFETY: plain query with a window handle that may be stale (handled by the API).
+    describe(unsafe { MonitorFromWindow(HWND(hwnd as *mut c_void), MONITOR_DEFAULTTONEAREST) })
+}
+
 fn primary() -> Option<Monitor> {
     // SAFETY: plain query.
     describe(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) })
@@ -140,6 +148,17 @@ pub fn choose(policy: WindowPosition, avoid: Option<isize>) -> Option<Monitor> {
         }
         (m, _) => m,
     }
+}
+
+/// Top edge and height (physical pixels) of a window on `monitor` that wants its top at
+/// `wanted` (where it was placed) and is `height` tall: no taller than the work area, the top
+/// where it was while the window fits below it, else as far up as needed (never above the work
+/// area). The launcher grows downward as results arrive; this keeps it on the screen.
+pub fn fit(monitor: &Monitor, wanted: i32, height: i32) -> (i32, i32) {
+    let w = monitor.work;
+    let height = height.clamp(0, w.height().max(0));
+    let top = wanted.min(w.bottom - height).max(w.top);
+    (top, height)
 }
 
 /// Top-left corner (physical pixels) for a window of `width` × `height` physical pixels:
@@ -180,6 +199,37 @@ mod tests {
         assert_eq!(y, 40);
         // Wider than the monitor: starts at the left edge.
         assert_eq!(place(&m, 4000, 100).0, 1920);
+    }
+
+    #[test]
+    fn a_growing_window_stays_on_the_screen() {
+        let m = Monitor {
+            handle: 1,
+            bounds: Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            work: Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            },
+            scale: 1.0,
+            primary: true,
+        };
+        // Fits below its place: stays there.
+        assert_eq!(fit(&m, 208, 500), (208, 500));
+        // Would reach below the taskbar: moves up just enough.
+        assert_eq!(fit(&m, 208, 900), (140, 900));
+        // Taller than the work area: as tall as it, at its top.
+        assert_eq!(fit(&m, 208, 1300), (0, 1040));
+        // Shrinks again: back to where it was placed.
+        assert_eq!(fit(&m, 208, 300), (208, 300));
+        // A place above the work area (another monitor's coordinates) is pulled in.
+        assert_eq!(fit(&m, -50, 300), (0, 300));
     }
 
     #[test]
