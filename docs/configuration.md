@@ -76,7 +76,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 | `accent` | Windows accent | colour | Accent colour. |
 | `backdrop` | `"mica"` | | `"none"`, `"mica"`, `"acrylic"`, `"blur"`. |
 | `width` | `760` | 480–1600 | Width in logical pixels. |
-| `visible_results` | `8` | 3–20 | Rows without scrolling. |
+| `visible_results` | `8` | 3–20 | Rows without scrolling; also the height of the preview and of an AI answer. Fewer when the monitor's work area is too small. |
 | `font_scale` | `1.0` | 0.8–1.5 | Text scale. |
 | `animations` | `true` | | Short transitions inside the windows (selection, action panel); also follows the Windows animation setting. |
 | `status_line` | `true` | | Homelab health line under the search box. |

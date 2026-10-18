@@ -94,11 +94,14 @@ pub fn show(app: &AppHandle, reason: ShowReason, query: Option<String>) {
         (width * monitor.scale).round() as i32,
         (height_logical * monitor.scale).round() as i32,
     );
-    let (x, y) = scry_win::monitor::place(&monitor, pw, ph);
-    let _ = w.set_size(LogicalSize::new(width, height_logical));
+    // Its place is the fifth line of the work area; a window taller than fits there moves up,
+    // and none is taller than the work area (also after moving to a smaller monitor).
+    let (x, place) = scry_win::monitor::place(&monitor, pw, 0);
+    let (y, ph) = scry_win::monitor::fit(&monitor, place, ph);
+    let _ = w.set_size(LogicalSize::new(width, f64::from(ph) / monitor.scale));
     let _ = w.set_position(PhysicalPosition::new(x, y));
     // Where the launcher belongs while it fits; growing past the work area moves it up (resize).
-    *state.launcher_top.lock() = Some(y);
+    *state.launcher_top.lock() = Some(place);
 
     let reset = should_reset(state.last_hidden.lock().map(|t| t.elapsed()));
     tracing::debug!(
@@ -185,12 +188,23 @@ pub fn resize(app: &AppHandle, height: f64) {
         .or(position.map(|p| p.y))
         .unwrap_or(m.work.top);
     let (top, physical) = scry_win::monitor::fit(&m, wanted_top, wanted_height);
-    if let Some(p) = position
-        && p.y != top
-    {
-        let _ = w.set_position(PhysicalPosition::new(p.x, top));
+    let size = LogicalSize::new(width, f64::from(physical) / m.scale);
+    let moved = position.filter(|p| p.y != top);
+    // Growing: up first, then taller; shrinking: shorter first, then down. The window never
+    // reaches below the work area in between.
+    match moved {
+        Some(p) if top < p.y => {
+            let _ = w.set_position(PhysicalPosition::new(p.x, top));
+            let _ = w.set_size(size);
+        }
+        Some(p) => {
+            let _ = w.set_size(size);
+            let _ = w.set_position(PhysicalPosition::new(p.x, top));
+        }
+        None => {
+            let _ = w.set_size(size);
+        }
     }
-    let _ = w.set_size(LogicalSize::new(width, f64::from(physical) / m.scale));
 }
 
 /// Applies backdrop, theme and corner style to a window. If Windows refuses the backdrop, the

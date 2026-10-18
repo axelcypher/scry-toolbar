@@ -66,17 +66,40 @@
   let enterDown = false;
   let input = $state<HTMLInputElement>();
   let root = $state<HTMLElement>();
-  let body = $state<HTMLElement>();
   /** The height the window can have on its monitor (logical pixels; 0 until the backend says). */
   let available = $state(0);
-  /** Everything but the list and preview: search box, notices, details, footer. */
+  /** Everything but the part that fills (`data-fill`: the list with the preview, or the answer
+   *  of an AI tool): search box, notices, details, footer, borders. */
   let chrome = $state(0);
-  /** The list (and the preview next to it): `visible_results` rows, and no more than leaves room
-   *  for the rest on the monitor. */
-  const listMax = $derived.by(() => {
-    const rows = `calc(var(--row-height) * ${ui?.visible_results ?? 8} + 12px)`;
-    return available > 0 ? `min(${rows}, ${Math.max(available - chrome, 60)}px)` : rows;
-  });
+  /** `base` (the height in result rows), and no more than leaves room for the rest on the
+   *  monitor. */
+  function fillMax(base: string): string {
+    return available > 0 ? `min(${base}, ${Math.max(available - chrome, 60)}px)` : base;
+  }
+  const listMax = $derived(fillMax(`calc(var(--row-height) * ${ui?.visible_results ?? 8} + 12px)`));
+  const answerMax = $derived(fillMax(`calc(var(--row-height) * ${ui?.visible_results ?? 8} + 40px)`));
+
+  /** Measures what does not fill and asks for the window height; the backend answers with the
+   *  height the monitor allows. */
+  function measure(): void {
+    if (!root) return;
+    const height = root.getBoundingClientRect().height;
+    // The filling part without its borders: they count to the rest.
+    const fill = root.querySelector<HTMLElement>('[data-fill]');
+    let filled = 0;
+    if (fill) {
+      const style = getComputedStyle(fill);
+      const borders = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+      filled = fill.getBoundingClientRect().height - borders;
+    }
+    chrome = Math.ceil(height - filled);
+    void api
+      .resize(Math.ceil(height))
+      .then((a) => {
+        if (typeof a === 'number' && a > 0) available = a;
+      })
+      .catch(() => {});
+  }
   let list = $state<HTMLElement>();
   let windowWidth = $state(760);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -482,6 +505,8 @@
         }
       }),
       onShown((s) => {
+        // Shown again, perhaps on another monitor: how much room there is is asked anew.
+        measure();
         // A running answer is shown again; a finished one stays until the launcher resets.
         if (answer && (s.reset || s.query) && !isRunning(answer)) answer = null;
         if (answer) {
@@ -524,16 +549,7 @@
 
     // The window is exactly as tall as its content.
     const observer = new ResizeObserver(() => {
-      if (root) {
-        const height = root.getBoundingClientRect().height;
-        chrome = Math.ceil(height - (body?.getBoundingClientRect().height ?? 0));
-        void api
-          .resize(Math.ceil(height))
-          .then((a) => {
-            if (typeof a === 'number' && a > 0) available = a;
-          })
-          .catch(() => {});
-      }
+      measure();
       windowWidth = window.innerWidth;
     });
     if (root) observer.observe(root);
@@ -562,6 +578,7 @@
       {answer}
       terminal={answerTerminal}
       rows={ui?.visible_results ?? 8}
+      maxHeight={available > 0 ? answerMax : null}
       {toast}
       onback={() => void closeAnswer()}
       oncancel={cancelAi}
@@ -640,7 +657,7 @@
   {#if items.length > 0}
     <!-- The list and the preview are at most `visible_results` rows tall; a longer preview
          (a long note) scrolls inside, so the window never grows past it. -->
-    <div class="body" class:with-preview={showPreview} style:--list-max={listMax} bind:this={body}>
+    <div class="body" data-fill class:with-preview={showPreview} style:--list-max={listMax}>
       <div class="results">
         {#if isRecent}<div class="section">{t('search.recent')}</div>{/if}
         {#if update?.fallback}<div class="section">{t('search.fallback')}</div>{/if}

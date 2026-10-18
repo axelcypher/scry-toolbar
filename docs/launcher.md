@@ -228,10 +228,11 @@ selected result appears next to the list when `appearance.preview` is on. In a n
 such as a long note, scrolls inside it.
 
 The window is as tall as its content and stays on the monitor's work area (without the
-taskbar): growing past its bottom edge, it moves up as far as needed and back when it shrinks;
-when even the whole work area is too little, the list and the preview show fewer rows. Many
-failing sources (`Ctrl+I`) scroll in their own area. Without Mica or acrylic support (Windows 10), the windows draw an opaque
-background.
+taskbar), also when it opens on another monitor: growing past its bottom edge, it moves up as
+far as needed and back when it shrinks; when even the whole work area is too little, the list
+and the preview, or the answer of an AI tool, get less room. Many failing sources (`Ctrl+I`)
+scroll in their own area. Without Mica or acrylic support (Windows 10), the windows draw an
+opaque background.
 
 ## Tray icon
 

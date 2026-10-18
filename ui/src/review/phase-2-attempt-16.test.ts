@@ -4,7 +4,8 @@
 // mit dem Präfix `befund_`: P2v16-M1, N1, N2) bestehen nach der Behebung.
 //
 // Angepasst: Der Test zu M1 erkennt die Begrenzung jetzt an der abgeleiteten Grenze `listMax`
-// (`min(${rows}, …px)`), die die Oberfläche aus der vom Backend gemeldeten Höhe bildet; dazu
+// (`min(${rows}, …px)`, seit Versuch 18 `fillMax`: `min(${base}, …px)`), die die Oberfläche
+// aus der vom Backend gemeldeten Höhe bildet; dazu
 // begrenzt `scry_win::monitor::fit` das Fenster auf den Arbeitsbereich.
 // Die Layout-Messung des Reviewers (headless Edge) bleibt unter review-tests/.
 
@@ -148,7 +149,7 @@ describe('Review P2v16: Höhe von Liste und Vorschau', () => {
     expect(rows).toBe(20);
     const needed = 56 + 26 + rows * 52 + 12 + 1 + 34 + 2;
     // Erfüllt, wenn das Fenster groß genug werden darf oder die Liste die verfügbare Höhe kennt.
-    const bounded = /min\(\$\{rows\}, \$\{Math\.max\(available - chrome/.test(read('ui/src/launcher/Launcher.svelte'));
+    const bounded = /min\(\$\{base\}, \$\{Math\.max\(available - chrome/.test(read('ui/src/launcher/Launcher.svelte'));
     expect(max >= needed || bounded).toBe(true);
   });
 });

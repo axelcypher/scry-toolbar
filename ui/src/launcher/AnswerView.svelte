@@ -11,6 +11,7 @@
     answer,
     terminal = false,
     rows = 8,
+    maxHeight = null,
     toast = null,
     onback,
     oncancel,
@@ -24,6 +25,8 @@
     terminal?: boolean;
     /** Height of the answer area in result rows. */
     rows?: number;
+    /** A tighter limit of the answer area (CSS length) when the monitor has less room. */
+    maxHeight?: string | null;
     toast?: { text: string; tone: 'info' | 'error' } | null;
     onback: () => void;
     oncancel: () => void;
@@ -167,7 +170,7 @@
     {/if}
   </header>
 
-  <div class="log" bind:this={log} {onscroll} style:max-height="calc(var(--row-height) * {rows} + 40px)">
+  <div class="log" data-fill bind:this={log} {onscroll} style:max-height={maxHeight ?? `calc(var(--row-height) * ${rows} + 40px)`}>
     {#each answer.exchanges as e, i (i)}
       <div class="question">{e.question}</div>
       {#if e.answer || shown(i, e.answer)}

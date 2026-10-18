@@ -8,6 +8,8 @@
   up (and back when it shrinks); when the work area is too small for *Visible results* rows, the
   list and the preview get fewer. The details of failing sources scroll in their own area.
 - German help of *Show recently used* names the command "Verlauf löschen".
+- The answer of an AI tool keeps to the room as well; shown on another monitor, the launcher
+  fits that one at once.
 
 ### Recently used can be switched off; the preview stays inside the window
 
