@@ -8,8 +8,9 @@
   after its time limit (1.5 s by default) or at the next key press; a renewal ended between
   Twitch's answer and the write to the Credential Manager lost the new token pair. Twitch
   accepts a refresh token only once, so the next renewal was refused and the sign-in removed.
-- A refused refresh token no longer removes a sign-in that another program (a second Scry, the
-  command line) renewed meanwhile: the entry's newer pair is used.
+- A refused refresh token no longer removes a sign-in that was renewed meanwhile: the entry's
+  newer pair is used. A removed sign-in is logged at level `info`.
+- An account that was already signed out has to sign in once more.
 
 ### The launcher stays on the screen
 

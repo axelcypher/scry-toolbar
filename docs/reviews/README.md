@@ -65,6 +65,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag, Twitch-Chat) | 7 | 8.7 | bestanden | [phase-5-attempt-7.md](phase-5-attempt-7.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 8 | 8.9 | bestanden | [phase-5-attempt-8.md](phase-5-attempt-8.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 9 | 8.9 | bestanden | [phase-5-attempt-9.md](phase-5-attempt-9.md) |
+| 5 – Network, home and services (Nachtrag, Twitch-Token-Erneuerung) | 10 | 8.8 | bestanden | [phase-5-attempt-10.md](phase-5-attempt-10.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -783,6 +784,15 @@ Offen (Niedrig):
 Reviewer-Tests: `review-tests/phase-5-attempt-9.rs` (nach
 `crates/integrations/tests/review_phase5_v9.rs`): 4 Gegenproben, 1 Messung (N1).
 
+
+**Phase 5, Nachtrag Twitch-Token-Erneuerung (Stand nach Versuch 10, Note 8.8):** bestanden.
+Geprüft wurde `fb237a4`: Die Erneuerung läuft in einem eigenen Task und übersteht den Abbruch der
+Suche; eine abgelehnte Erneuerung löscht keinen inzwischen erneuerten Eintrag. Nach dem Review
+erledigt: P5v10-N3 (Doku, „command line“ gestrichen, `docs/integrations.md` ergänzt), aus P5v10-N2
+die Protokollierung des Löschens auf `info`; die Reviewer-Tests laufen als
+`crates/integrations/tests/review_phase5_v10.rs`. Offen (Niedrig): P5v10-N1 (Nebenwirkungen nach
+einer abgebrochenen Suche), der Rest von P5v10-N2 (Schreib- und Lesefehler, enges Fenster zwischen
+zwei Prozessen) und P5v10-N4 (gemeinsamer Sperrname und feste Wartezeiten in den Unit-Tests).
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
 `4448dc4` behoben. P6v2-M1 ist mit `d3ad31e` weitgehend behoben:

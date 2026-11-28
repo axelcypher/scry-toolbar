@@ -563,8 +563,8 @@ impl Renewer {
             }
             // A refresh token that is used up or revoked: only a new sign-in helps. The entry
             // goes, so nothing asks Twitch with it again and the settings window offers to sign
-            // in. Unless the entry holds another refresh token by now: another program (a
-            // second Scry, the command line) renewed it meanwhile, and its pair is used.
+            // in. Unless the entry holds another refresh token by now (renewed meanwhile, e.g.
+            // by a second Scry during an update): its pair is used.
             Err(e) if matches!(e.http_status(), Some(400 | 401)) => {
                 tracing::debug!(error = %e, "Twitch refresh token refused");
                 match Session::read(&self.ctx, &self.target) {
@@ -575,6 +575,7 @@ impl Renewer {
                     Ok(None) => return Err(signed_out(&self.ctx, false)),
                     _ => {}
                 }
+                tracing::info!("Twitch refused the refresh token; the sign-in is removed");
                 if let Err(e) = self.ctx.secrets.store().delete(&self.target) {
                     tracing::warn!(error = %e, "expired Twitch sign-in not removed");
                 }
