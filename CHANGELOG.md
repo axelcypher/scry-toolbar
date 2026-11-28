@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Twitch no longer signs out on its own
+
+- A renewal of the Twitch token now finishes in a task of its own. The search ends a source
+  after its time limit (1.5 s by default) or at the next key press; a renewal ended between
+  Twitch's answer and the write to the Credential Manager lost the new token pair. Twitch
+  accepts a refresh token only once, so the next renewal was refused and the sign-in removed.
+- A refused refresh token no longer removes a sign-in that another program (a second Scry, the
+  command line) renewed meanwhile: the entry's newer pair is used.
+
 ### The launcher stays on the screen
 
 - The window is no taller than its monitor's work area: growing past its bottom edge, it moves

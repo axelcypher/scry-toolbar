@@ -512,15 +512,87 @@ pub fn find_program_in(
         .find(|p| is_exe(p))
 }
 
+/// What reading and renewing a sign-in needs, shared with the task that does it (see
+/// [`Twitch::session`]).
+struct Renewer {
+    ctx: Ctx,
+    id: Http,
+    target: String,
+    client_id: String,
+    /// See [`sign_in_lock`].
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Renewer {
+    /// The sign-in with a valid access token, and whether it was renewed just now.
+    async fn session(
+        &self,
+        refused: Option<&SecretString>,
+    ) -> Result<(Session, bool), ProviderError> {
+        let _one = self.lock.lock().await;
+        let Some(s) = Session::read(&self.ctx, &self.target)? else {
+            return Err(signed_out(&self.ctx, false));
+        };
+        let refused = refused.is_some_and(|r| *r == s.access);
+        if refused || s.expires_at - now_secs() < RENEW_BEFORE_SECS {
+            Ok((self.renew(&s).await?, true))
+        } else {
+            Ok((s, false))
+        }
+    }
+
+    /// Renews the token (the caller holds the lock).
+    async fn renew(&self, s: &Session) -> Result<Session, ProviderError> {
+        self.id.set_secret("refresh_token", s.refresh.expose());
+        let req = self.id.post("token")?.form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", s.refresh.expose()),
+            ("client_id", self.client_id.as_str()),
+        ]);
+        match self.id.json::<TokenResponse>(req).await {
+            Ok(t) => {
+                let next = Session {
+                    user_id: s.user_id.clone(),
+                    login: s.login.clone(),
+                    access: t.access_token,
+                    refresh: t.refresh_token,
+                    expires_at: now_secs() + t.expires_in,
+                };
+                next.write(&self.ctx, &self.target)?;
+                Ok(next)
+            }
+            // A refresh token that is used up or revoked: only a new sign-in helps. The entry
+            // goes, so nothing asks Twitch with it again and the settings window offers to sign
+            // in. Unless the entry holds another refresh token by now: another program (a
+            // second Scry, the command line) renewed it meanwhile, and its pair is used.
+            Err(e) if matches!(e.http_status(), Some(400 | 401)) => {
+                tracing::debug!(error = %e, "Twitch refresh token refused");
+                match Session::read(&self.ctx, &self.target) {
+                    Ok(Some(now)) if now.refresh != s.refresh => {
+                        tracing::debug!("Twitch sign-in renewed elsewhere; using that one");
+                        return Ok(now);
+                    }
+                    Ok(None) => return Err(signed_out(&self.ctx, false)),
+                    _ => {}
+                }
+                if let Err(e) = self.ctx.secrets.store().delete(&self.target) {
+                    tracing::warn!(error = %e, "expired Twitch sign-in not removed");
+                }
+                Err(signed_out(&self.ctx, true))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 /// A Twitch account: search provider (no status source).
 pub struct Twitch {
     cfg: TwitchConfig,
     ctx: Ctx,
     api: Http,
     id: Http,
-    target: String,
-    /// See [`sign_in_lock`].
-    lock: Arc<tokio::sync::Mutex<()>>,
+    /// Reads and renews the sign-in, in a task of its own (see [`Renewer`]).
+    renewer: Arc<Renewer>,
     cache: Cache<Inventory>,
     /// Profile picture (https address) by user id.
     avatars: Mutex<HashMap<String, String>>,
@@ -572,9 +644,15 @@ impl Twitch {
         let api = client(&cfg, &endpoints.api)?;
         let id = client(&cfg, &endpoints.id)?;
         let target = credential_target(&cfg.name);
-        Ok(Arc::new(Self {
+        let renewer = Arc::new(Renewer {
+            ctx: ctx.clone(),
+            id: id.clone(),
+            target: target.clone(),
+            client_id: cfg.client_id.trim().to_owned(),
             lock: sign_in_lock(&target),
-            target,
+        });
+        Ok(Arc::new(Self {
+            renewer,
             cfg,
             ctx,
             api,
@@ -620,58 +698,41 @@ impl Twitch {
     /// unless the Credential Manager holds another one by now (renewed by another instance, or
     /// a new sign-in), it is renewed. The Credential Manager is read every time, so a sign-in or
     /// sign-out in the settings window counts at once.
+    ///
+    /// The work runs in a task of its own ([`Renewer::session`]): the search ends a provider
+    /// that takes longer than its time limit, or whose query was replaced by the next key
+    /// press. Twitch accepts a refresh token once, so a renewal ended between Twitch's answer
+    /// and the write to the Credential Manager would lose the new pair and sign the user out
+    /// at the next renewal. The task finishes and stores the pair even when nobody waits for
+    /// it any more.
     async fn session(
         &self,
         refused: Option<&SecretString>,
     ) -> Result<(String, SecretString), ProviderError> {
-        let _one = self.lock.lock().await;
-        let Some(s) = Session::read(&self.ctx, &self.target)? else {
-            // Signed out: the list of the account that was signed in is not shown any more.
-            self.cache.invalidate();
-            return Err(signed_out(&self.ctx, false));
+        let renewer = Arc::clone(&self.renewer);
+        let refused = refused.cloned();
+        let task = tokio::spawn(async move { renewer.session(refused.as_ref()).await });
+        let outcome = match task.await {
+            Ok(outcome) => outcome,
+            Err(e) => Err(ProviderError::failed(format!(
+                "the Twitch sign-in could not be read: {e}"
+            ))),
         };
-        let refused = refused.is_some_and(|r| *r == s.access);
-        let s = if refused || s.expires_at - now_secs() < RENEW_BEFORE_SECS {
-            self.renew(&s).await?
-        } else {
-            s
-        };
-        Ok((s.user_id, s.access))
-    }
-
-    /// Renews the token (the caller holds the lock).
-    async fn renew(&self, s: &Session) -> Result<Session, ProviderError> {
-        self.id.set_secret("refresh_token", s.refresh.expose());
-        let req = self.id.post("token")?.form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", s.refresh.expose()),
-            ("client_id", self.client_id()),
-        ]);
-        match self.id.json::<TokenResponse>(req).await {
-            Ok(t) => {
-                let next = Session {
-                    user_id: s.user_id.clone(),
-                    login: s.login.clone(),
-                    access: t.access_token,
-                    refresh: t.refresh_token,
-                    expires_at: now_secs() + t.expires_in,
-                };
-                next.write(&self.ctx, &self.target)?;
-                *self.validated.lock() = None;
-                Ok(next)
-            }
-            // A refresh token that is used up or revoked: only a new sign-in helps. The entry
-            // goes, so nothing asks Twitch with it again and the settings window offers to sign
-            // in.
-            Err(e) if matches!(e.http_status(), Some(400 | 401)) => {
-                tracing::debug!(error = %e, "Twitch refresh token refused");
-                if let Err(e) = self.ctx.secrets.store().delete(&self.target) {
-                    tracing::warn!(error = %e, "expired Twitch sign-in not removed");
+        match outcome {
+            Ok((s, renewed)) => {
+                if renewed {
+                    *self.validated.lock() = None;
                 }
-                self.cache.invalidate();
-                Err(signed_out(&self.ctx, true))
+                Ok((s.user_id, s.access))
             }
-            Err(e) => Err(e.into()),
+            Err(e) => {
+                // Signed out (or the sign-in expired): the list of the account that was signed
+                // in is not shown any more.
+                if e.code.as_deref() == Some("twitch-signed-out") {
+                    self.cache.invalidate();
+                }
+                Err(e)
+            }
         }
     }
 
@@ -1623,6 +1684,73 @@ mod tests {
         assert_eq!(e.code.as_deref(), Some("twitch-signed-out"));
         assert!(e.message.contains("expired"), "{}", e.message);
         assert!(!e.message.contains("used-refresh"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn a_renewal_finishes_when_the_search_is_ended() {
+        // The search ends a provider at its time limit or at the next key press. Twitch has
+        // used up the old refresh token once it answers, so the new pair must be stored all
+        // the same, or the next renewal signs the user out.
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "old-access", "old-refresh", 30);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(
+                json(r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":14000}"#)
+                    .set_delay(Duration::from_millis(400)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_streams(&server, "new-access").await;
+        let t = Twitch::with_endpoints(cfg(), ctx.clone(), &endpoints(&server), None).unwrap();
+        let search = {
+            let t = Arc::clone(&t);
+            tokio::spawn(async move { t.inventory().await.map(|_| ()) })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        search.abort();
+        assert!(search.await.unwrap_err().is_cancelled());
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let s = Session::read(&ctx, "scry/twitch/me").unwrap().unwrap();
+        assert_eq!(s.access.expose(), "new-access");
+        assert_eq!(s.refresh.expose(), "new-refresh");
+        // The next search uses the stored pair without renewing again (`expect(1)`).
+        assert_eq!(t.inventory().await.unwrap().streams.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_refresh_token_used_up_elsewhere_keeps_the_new_sign_in() {
+        // Another program (a second Scry, the command line) renewed the sign-in while this one
+        // asked Twitch with the same refresh token: Twitch refuses it, but the entry holds the
+        // other program's new pair, which is used instead of signing the user out.
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "old-access", "shared-refresh", 0);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .set_body_raw(
+                        r#"{"status":400,"message":"Invalid refresh token"}"#,
+                        "application/json",
+                    )
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        mock_streams(&server, "other-access").await;
+        let t = Twitch::with_endpoints(cfg(), ctx.clone(), &endpoints(&server), None).unwrap();
+        let search = {
+            let t = Arc::clone(&t);
+            tokio::spawn(async move { t.inventory().await.map(|i| i.streams.len()) })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        store(&ctx, "other-access", "other-refresh", 14_000);
+        assert_eq!(search.await.unwrap().unwrap(), 2);
+        let s = Session::read(&ctx, "scry/twitch/me").unwrap().unwrap();
+        assert_eq!(s.refresh.expose(), "other-refresh");
     }
 
     #[tokio::test]
