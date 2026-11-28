@@ -199,6 +199,13 @@ mod tests {
         std::fs::write(path, b"").unwrap();
     }
 
+    /// `dir` joined with the parts of `rel` (written with `\\`), one folder at a time, so the
+    /// npm layout is built the same way on every platform.
+    fn join(dir: &Path, rel: &str) -> PathBuf {
+        rel.split('\\')
+            .fold(dir.to_path_buf(), |p, part| p.join(part))
+    }
+
     fn path_of(dirs: &[&Path]) -> OsString {
         std::env::join_paths(dirs).unwrap()
     }
@@ -258,9 +265,10 @@ mod tests {
         assert!(e.message.contains("codex.exe"), "{}", e.message);
 
         // With the package layout of npm, its native program is used.
-        let native = npm
-            .join(r"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64")
-            .join(r"vendor\x86_64-pc-windows-msvc\bin\codex.exe");
+        let native = join(
+            &npm,
+            r"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe",
+        );
         touch(&native);
         let found = locate(Tool::Codex, None, Some(&path)).unwrap();
         assert_eq!(found.program, native);
@@ -277,9 +285,10 @@ mod tests {
     #[test]
     fn a_hoisted_arm64_package_is_found_too() {
         let tmp = tempfile::tempdir().unwrap();
-        let native = tmp
-            .path()
-            .join(r"node_modules\@openai\codex-win32-arm64\vendor\aarch64-pc-windows-msvc\codex\codex.exe");
+        let native = join(
+            tmp.path(),
+            r"node_modules\@openai\codex-win32-arm64\vendor\aarch64-pc-windows-msvc\codex\codex.exe",
+        );
         touch(&native);
         assert_eq!(npm_codex(tmp.path()), Some(native));
     }

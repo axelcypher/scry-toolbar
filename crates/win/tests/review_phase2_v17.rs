@@ -7,6 +7,8 @@
 // der Test des Autors nicht abdeckt: Taskleiste oben, Monitor über dem Hauptmonitor (negative
 // Koordinaten), Fenster genau so hoch wie der Arbeitsbereich, unsinnige Höhen.
 
+#![cfg(windows)]
+
 use scry_win::monitor::{Monitor, Rect, fit};
 
 fn monitor(work: Rect) -> Monitor {
