@@ -30,9 +30,15 @@ pub enum MenuAction {
     RunInBackground(AppCommand),
 }
 
+/// Id of the entry *Install update x.y.z…*, shown while an update is offered.
+pub const UPDATE_ENTRY: &str = "update";
+
 pub fn menu_action(id: &str) -> Option<MenuAction> {
     Some(match id {
         "open" => MenuAction::Show,
+        UPDATE_ENTRY => MenuAction::Run(AppCommand::Settings(Some(
+            crate::updates::CONFIRM_SECTION.to_owned(),
+        ))),
         "settings" => MenuAction::Run(AppCommand::Settings(None)),
         "reload" => MenuAction::RunInBackground(AppCommand::Reload),
         "quit" => MenuAction::Run(AppCommand::Quit),
@@ -48,7 +54,25 @@ pub fn label(id: &str, language: &str) -> Option<&'static str> {
         .map(|(_, de, en)| if language == "de" { *de } else { *en })
 }
 
-fn menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<Wry>> {
+/// The label of the update entry for `version` in `language`.
+pub fn update_label(version: &str, language: &str) -> String {
+    if language == "de" {
+        format!("Update {version} installieren …")
+    } else {
+        format!("Install update {version}…")
+    }
+}
+
+/// The tooltip: "Scry", with the version offered.
+pub fn tooltip(update: Option<&str>, language: &str) -> String {
+    match update {
+        Some(v) if language == "de" => format!("Scry – Update {v} verfügbar"),
+        Some(v) => format!("Scry – update {v} available"),
+        None => "Scry".to_owned(),
+    }
+}
+
+fn menu(app: &AppHandle, language: &str, update: Option<&str>) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str| {
         MenuItem::with_id(
             app,
@@ -58,7 +82,7 @@ fn menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<Wry>> {
             None::<&str>,
         )
     };
-    Menu::with_items(
+    let menu = Menu::with_items(
         app,
         &[
             &item("open")?,
@@ -67,17 +91,29 @@ fn menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &item("quit")?,
         ],
-    )
+    )?;
+    if let Some(version) = update {
+        let entry = MenuItem::with_id(
+            app,
+            UPDATE_ENTRY,
+            update_label(version, language),
+            true,
+            None::<&str>,
+        )?;
+        menu.insert(&entry, 2)?;
+    }
+    Ok(menu)
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let state = app.state::<Arc<AppState>>();
     let language = crate::appearance::ui_state(&state).language;
     *state.tray_language.lock() = language;
+    let update = state.update_available.lock().clone();
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Scry")
-        .menu(&menu(app, language)?)
+        .tooltip(tooltip(update.as_deref(), language))
+        .menu(&menu(app, language, update.as_deref())?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match menu_action(event.id().as_ref()) {
             Some(MenuAction::Show) => show(app),
@@ -125,7 +161,9 @@ pub fn relabel(app: &AppHandle, language: &'static str) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    match menu(app, language) {
+    let update = state.update_available.lock().clone();
+    let _ = tray.set_tooltip(Some(tooltip(update.as_deref(), language)));
+    match menu(app, language, update.as_deref()) {
         Ok(m) => {
             if tray.set_menu(Some(m)).is_ok() {
                 *current = language;
@@ -133,6 +171,15 @@ pub fn relabel(app: &AppHandle, language: &'static str) {
         }
         Err(e) => tracing::warn!(error = %e, "cannot relabel the tray menu"),
     }
+}
+
+/// Builds menu and tooltip again (the update offered changed). Call on the main thread.
+pub fn refresh(app: &AppHandle) {
+    let state = app.state::<Arc<AppState>>();
+    let language = crate::appearance::ui_state(&state).language;
+    // `relabel` rebuilds only when the language changed: forget the one in use.
+    *state.tray_language.lock() = "";
+    relabel(app, language);
 }
 
 fn show(app: &AppHandle) {
@@ -164,5 +211,26 @@ mod tests {
             Some(MenuAction::RunInBackground(AppCommand::Reload))
         );
         assert_eq!(menu_action("nope"), None);
+        assert_eq!(
+            menu_action(UPDATE_ENTRY),
+            Some(MenuAction::Run(AppCommand::Settings(Some(
+                "updates:confirm".to_owned()
+            ))))
+        );
+    }
+
+    #[test]
+    fn the_update_offered_shows_in_menu_and_tooltip() {
+        assert_eq!(update_label("0.2.0", "de"), "Update 0.2.0 installieren …");
+        assert_eq!(update_label("0.2.0", "en"), "Install update 0.2.0…");
+        assert_eq!(tooltip(None, "de"), "Scry");
+        assert_eq!(
+            tooltip(Some("0.2.0"), "de"),
+            "Scry – Update 0.2.0 verfügbar"
+        );
+        assert_eq!(
+            tooltip(Some("0.2.0"), "en"),
+            "Scry – update 0.2.0 available"
+        );
     }
 }

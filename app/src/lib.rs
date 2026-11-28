@@ -17,6 +17,7 @@ mod sources;
 mod state;
 mod status;
 mod tray;
+mod updates;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -202,6 +203,9 @@ pub fn run() -> Result<(), StartError> {
         tray_language: Mutex::new(""),
         twitch_sign_ins: Mutex::new(std::collections::HashMap::new()),
         quitting: AtomicBool::new(false),
+        updater: std::sync::OnceLock::new(),
+        update_available: Mutex::new(None),
+        update_toast: Mutex::new(None),
         ipc_shutdown: tokio_util::sync::CancellationToken::new(),
         ai,
     });
@@ -268,6 +272,10 @@ pub fn run() -> Result<(), StartError> {
             commands::ai_copy,
             commands::ai_open_terminal,
             commands::ai_check,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install,
+            updates::update_open_page,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -302,6 +310,7 @@ pub fn run() -> Result<(), StartError> {
                 launcher::style(&state, &w, ui.backdrop, ui.theme == "dark");
             }
             tray::create(&handle)?;
+            updates::start(&handle, &state);
 
             // Follow Windows when theme, accent or display language change.
             let theme_handle = handle.clone();

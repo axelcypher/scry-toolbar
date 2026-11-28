@@ -39,6 +39,10 @@ const COMMANDS: &[&str] = &[
     "ai_copy",
     "ai_open_terminal",
     "ai_check",
+    "update_status",
+    "update_check",
+    "update_install",
+    "update_open_page",
 ];
 
 fn main() {

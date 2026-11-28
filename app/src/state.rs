@@ -77,6 +77,12 @@ pub struct AppState {
     pub ai: scry_ai::AiHub,
     /// Ends the IPC server when Scry exits.
     pub ipc_shutdown: tokio_util::sync::CancellationToken,
+    /// The update task (absent until the setup started it, or if it could not start).
+    pub updater: std::sync::OnceLock<scry_update::Handle>,
+    /// The version the update task offers (tray entry and tooltip).
+    pub update_available: Mutex<Option<String>>,
+    /// The last update notification, kept so that a click on it still opens the confirmation.
+    pub update_toast: Mutex<Option<scry_win::toast::Toast>>,
     /// Twitch sign-ins waiting for the user to confirm the code, by instance name.
     pub twitch_sign_ins:
         Mutex<std::collections::HashMap<String, Arc<crate::commands::TwitchSignIn>>>,
