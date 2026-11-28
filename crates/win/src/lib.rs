@@ -36,6 +36,8 @@ pub mod shell;
 #[cfg(windows)]
 pub mod theme;
 #[cfg(windows)]
+pub mod toast;
+#[cfg(windows)]
 pub mod toplevel;
 #[cfg(windows)]
 pub mod window;
