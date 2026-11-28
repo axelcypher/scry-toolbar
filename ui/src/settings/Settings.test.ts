@@ -51,6 +51,14 @@ beforeEach(() => {
           return { language: 'en', theme: 'dark', accent: '#7c5cff', backdrop: 'mica', font_scale: 1, animations: false, version: '0.1.0', diagnostics: [] };
         case 'providers':
           return [];
+        case 'update_status':
+          return {
+            current: '0.1.0', enabled: true, channel: 'stable', interval_hours: 6, activity: 'idle',
+            available: { version: '0.2.0', tag: 'v0.2.0', name: 'Scry 0.2.0', notes: '', page: 'https://github.com/axelcypher/scry-toolbar/releases/tag/v0.2.0', published_at: null, prerelease: false, installer: 'Scry-0.2.0-windows-x64.msi', installer_size: 1 },
+            last_check: null, next_check: null, last_error: null, install_error: null, downloaded: 0, total: null,
+            installable: true, elevated: false, token: null, token_target: 'latinum/github/releases', checks: 0, installs: 0,
+            releases_page: 'https://github.com/axelcypher/scry-toolbar/releases', repository: 'axelcypher/scry-toolbar',
+          };
         default:
           return null;
       }
@@ -385,5 +393,21 @@ describe('Settings: local sources', () => {
     await waitFor(() => expect(cmds('settings_save').length).toBe(2));
     // The only entry is gone: an empty list, so the built-in engines do not come back.
     expect(cmds('settings_save')[1]!.args.ops).toEqual([{ path: ['web', 'engines'], value: [] }]);
+  });
+});
+
+describe('Settings: updates', () => {
+  it('opens the confirmation of the update offered from the tray or the notification', async () => {
+    render(Settings);
+    await screen.findByLabelText('Start with Windows');
+    await emit('settings-section', 'updates:confirm');
+    expect(await screen.findByRole('dialog', { name: 'Install Scry 0.2.0?' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Updates');
+    // Saving the quick choice writes the section [update].
+    await fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    await fireEvent.click(screen.getByRole('radio', { name: /Prereleases/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('settings_save').length).toBe(1));
+    expect(cmds('settings_save')[0]!.args.ops).toEqual([{ path: ['update'], value: { enabled: true, channel: 'prerelease' } }]);
   });
 });

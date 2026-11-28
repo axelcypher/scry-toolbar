@@ -233,6 +233,63 @@ export const settingsApi = {
   aiCheck: (): Promise<AiToolStatus[]> => invoke('ai_check'),
 };
 
+/** A problem of the updater: a stable code, the English text and the values in it. */
+export interface UpdateProblem {
+  code: string;
+  message: string;
+  args?: Record<string, string>;
+}
+
+/** A release newer than the running version (`scry_update::ReleaseInfo`). */
+export interface ReleaseInfo {
+  version: string;
+  tag: string;
+  name: string;
+  /** Markdown, cut to 8 KiB. */
+  notes: string;
+  page: string;
+  published_at: string | null;
+  prerelease: boolean;
+  installer: string;
+  installer_size: number;
+}
+
+export type UpdateActivity = 'idle' | 'checking' | 'downloading' | 'installing';
+
+/** The updater's status (`scry_update::UpdateStatus`). */
+export interface UpdateStatus {
+  current: string;
+  enabled: boolean;
+  channel: 'stable' | 'prerelease';
+  interval_hours: number;
+  activity: UpdateActivity;
+  available: ReleaseInfo | null;
+  /** Unix time of the last successful check. */
+  last_check: number | null;
+  next_check: number | null;
+  last_error: UpdateProblem | null;
+  install_error: UpdateProblem | null;
+  downloaded: number;
+  total: number | null;
+  /** Installed with the MSI: only then Scry installs an update itself. */
+  installable: boolean;
+  elevated: boolean;
+  /** Whether the last request carried a token (null: not known yet). */
+  token: boolean | null;
+  token_target: string;
+  checks: number;
+  installs: number;
+  releases_page: string;
+  repository: string;
+}
+
+export const updateApi = {
+  status: (): Promise<UpdateStatus> => invoke('update_status'),
+  check: (): Promise<void> => invoke('update_check'),
+  install: (version: string): Promise<void> => invoke('update_install', { version }),
+  openPage: (url: string): Promise<void> => invoke('update_open_page', { url }),
+};
+
 export function onSection(cb: (section: string) => void): Promise<UnlistenFn> {
   return listen<string>('settings-section', (e) => cb(e.payload));
 }
