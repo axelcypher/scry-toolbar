@@ -834,7 +834,7 @@ async fn an_etag_selected_for_another_running_version_is_not_sent() {
 /// with the download's deadline and progress.
 #[tokio::test]
 async fn an_installer_served_by_the_api_itself_is_downloaded_with_progress() {
-    let env = Env::new("direct");
+    let env = Env::new("direct-progress");
     env.serve(&[("v0.2.1", false)], b"msi");
     env.http.answer(&asset_url("v0.2.1", 0), 200, b"msi", None);
     let mut u = env.updater("0.2.0");
