@@ -370,6 +370,7 @@ pub fn load_str(text: &str) -> Loaded {
             "apps" => config.apps = ctx.load_tolerant(&["apps"], value),
             "obsidian" => config.obsidian = ctx.load_tolerant(&["obsidian"], value),
             "ai" => config.ai = ctx.load_tolerant(&["ai"], value),
+            "update" => config.update = ctx.load_section(&["update"], value),
             "providers" => config.providers = ctx.load_providers(value),
             "integrations" => match value.as_table() {
                 Some(t) => config.integrations = Integrations::load(t, &mut ctx),
@@ -409,6 +410,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "ai",
     "providers",
     "integrations",
+    "update",
 ];
 
 /// A segment of a path inside a section that is being repaired.

@@ -151,6 +151,15 @@
       "$ref": "#/$defs/Integrations",
       "description": "Connections to homelab systems.",
       "default": {}
+    },
+    "update": {
+      "$ref": "#/$defs/Update",
+      "description": "Automatic updates.",
+      "default": {
+        "enabled": true,
+        "channel": "stable",
+        "interval_hours": 6
+      }
     }
   },
   "description": "The complete configuration.",
@@ -2800,6 +2809,46 @@
         }
       ],
       "description": "The chat opened together with a channel (and by the action \"Open chat\")."
+    },
+    "Update": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Look for a new version of Scry about a minute after the start and then every\n`interval_hours` (an HTTPS request to api.github.com). \"Check now\" in the settings looks\non request also when this is off.",
+          "default": true
+        },
+        "channel": {
+          "$ref": "#/$defs/UpdateChannel",
+          "description": "Which releases are offered: `stable` (releases only) or `prerelease` (also release\ncandidates and test builds).",
+          "default": "stable"
+        },
+        "interval_hours": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Hours between checks (1–720).",
+          "maximum": 720,
+          "default": 6
+        }
+      },
+      "description": "Automatic updates: Scry looks for a new release on GitHub and installs it only after you\nconfirm."
+    },
+    "UpdateChannel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "stable",
+          "description": "Releases only."
+        },
+        {
+          "type": "string",
+          "const": "prerelease",
+          "description": "Releases and prereleases (release candidates, test builds)."
+        }
+      ],
+      "description": "Which releases are offered."
     }
   }
 }
