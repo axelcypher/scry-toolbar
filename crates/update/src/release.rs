@@ -154,6 +154,25 @@ impl PartialOrd for Version {
     }
 }
 
+/// Lower case hex of `bytes` (checksums).
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether `url` is a page of Scry's releases on GitHub ([`RELEASES_PAGE`] or below it, without
+/// whitespace or quotes): the only pages the updater shows or opens.
+pub fn is_release_page(url: &str) -> bool {
+    (url == RELEASES_PAGE || url.starts_with(RELEASE_PAGE_PREFIX))
+        && !url.chars().any(|c| c.is_whitespace() || c == '"')
+}
+
+/// Whether `channel` offers a release that GitHub marks as a prerelease (`flagged`) or not, with
+/// the version `version`: the stable channel offers neither a flagged release nor a version with
+/// a prerelease label (`-rc.1`).
+fn channel_offers(channel: UpdateChannel, flagged: bool, version: &Version) -> bool {
+    channel == UpdateChannel::Prerelease || !(flagged || version.is_prerelease())
+}
+
 /// The name of the installer of a version (`Scry-0.2.0-windows-x64.msi`).
 pub fn installer_name(version: &str) -> String {
     format!("Scry-{version}-windows-x64.msi")
@@ -201,7 +220,8 @@ pub struct ReleaseInfo {
     pub page: String,
     /// When it was published (ISO 8601, as GitHub reports it).
     pub published_at: Option<String>,
-    /// Whether GitHub marks it as a prerelease, or the version has a prerelease label.
+    /// Whether GitHub marks it as a prerelease, or the version has a prerelease label (always
+    /// `true` for such a version, see [`ReleaseInfo::is_genuine`]).
     pub prerelease: bool,
     /// The installer's file name.
     pub installer: String,
@@ -215,18 +235,30 @@ pub struct ReleaseInfo {
 
 impl ReleaseInfo {
     /// Whether the release names exactly what [`select_release`] accepts: a normalized version,
-    /// its tag `v<version>`, the installer [`installer_name`], two different asset addresses of
-    /// the repository's API and a page of the repository. A release read back from the
+    /// its tag `v<version>` (no second `v`, no build metadata), `prerelease` set for a version
+    /// with a prerelease label, the installer [`installer_name`], two different asset addresses
+    /// of the repository's API and a page of the repository. A release read back from the
     /// updater's state file (which every process of the user can write) is used only then.
     pub fn is_genuine(&self) -> bool {
-        Version::parse(&self.version).is_ok_and(|v| v.to_string() == self.version)
+        Version::parse(&self.version)
+            .is_ok_and(|v| v.to_string() == self.version && (self.prerelease || !v.is_prerelease()))
             && self.tag == format!("v{}", self.version)
             && self.installer == installer_name(&self.version)
             && is_asset_api_url(&self.installer_url)
             && is_asset_api_url(&self.checksums_url)
             && self.installer_url != self.checksums_url
-            && (self.page == RELEASES_PAGE || self.page.starts_with(RELEASE_PAGE_PREFIX))
-            && !self.page.chars().any(|c| c.is_whitespace() || c == '"')
+            && is_release_page(&self.page)
+    }
+
+    /// Whether `channel` offers this release to the running version `current`: it is genuine
+    /// ([`Self::is_genuine`]), newer than `current`, and in the stable channel neither marked
+    /// as a prerelease nor labelled as one. [`select_release`] picks only such a release; the
+    /// updater checks the release it remembers with the same test before it offers or installs
+    /// it.
+    pub fn offered(&self, channel: UpdateChannel, current: &Version) -> bool {
+        self.is_genuine()
+            && Version::parse(&self.version)
+                .is_ok_and(|v| v > *current && channel_offers(channel, self.prerelease, &v))
     }
 }
 
@@ -281,10 +313,11 @@ fn cut(text: &str, max: usize) -> String {
 /// offers and that is newer than `current`, or `None`.
 ///
 /// Drafts are skipped; the stable channel skips releases GitHub marks as prereleases and versions
-/// with a prerelease label. A release counts only with its tag `v<version>`, the installer
-/// [`installer_name`] and [`CHECKSUM_FILE`], both uploaded completely to this release (their
-/// browser address names the tag) and with an API address of the repository (a release whose
-/// files are still being uploaded is offered at the next check).
+/// with a prerelease label. A release counts only with its tag exactly `v<version>` (a tag such
+/// as `vv0.2.1` or `v0.2.1+build.7` is skipped), the installer [`installer_name`] and
+/// [`CHECKSUM_FILE`], both uploaded completely to this release (their browser address names the
+/// tag) and with an API address of the repository (a release whose files are still being
+/// uploaded is offered at the next check). What it returns passes [`ReleaseInfo::offered`].
 pub fn select_release(
     json: &[u8],
     channel: UpdateChannel,
@@ -303,7 +336,8 @@ pub fn select_release(
         let Ok(version) = Version::parse(text) else {
             continue;
         };
-        if channel == UpdateChannel::Stable && (r.prerelease || version.is_prerelease()) {
+        // The tag must be exactly `v<version>`: the installer checks the release with that test.
+        if r.tag_name != format!("v{version}") || !channel_offers(channel, r.prerelease, &version) {
             continue;
         }
         if version <= *current || best.as_ref().is_some_and(|(b, _)| version <= *b) {
@@ -323,8 +357,6 @@ pub fn select_release(
         let (Some(msi), Some(sums)) = (asset(&installer), asset(CHECKSUM_FILE)) else {
             continue;
         };
-        let page_ok = r.html_url.starts_with(RELEASE_PAGE_PREFIX)
-            && !r.html_url.chars().any(|c| c.is_whitespace() || c == '"');
         let info = ReleaseInfo {
             version: name,
             tag: r.tag_name.clone(),
@@ -334,7 +366,7 @@ pub fn select_release(
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| format!("Scry {version}")),
             notes: cut(r.body.as_deref().unwrap_or("").trim(), MAX_NOTES_LEN),
-            page: if page_ok {
+            page: if is_release_page(&r.html_url) {
                 r.html_url.clone()
             } else {
                 RELEASES_PAGE.to_owned()
@@ -346,6 +378,9 @@ pub fn select_release(
             installer_size: msi.size,
             checksums_url: sums.url.clone(),
         };
+        if !info.offered(channel, current) {
+            continue;
+        }
         best = Some((version, info));
     }
     Ok(best.map(|(_, info)| info))
@@ -519,7 +554,7 @@ mod tests {
             panic!("offered")
         };
         assert!(info.is_genuine());
-        let bad: [fn(&mut ReleaseInfo); 9] = [
+        let bad: [fn(&mut ReleaseInfo); 11] = [
             |r| r.installer = "..\\evil.msi".into(),
             |r| r.installer_url = "https://evil.example/Scry-0.2.1-windows-x64.msi".into(),
             |r| r.checksums_url = format!("{ASSET_API_PREFIX}12/../../x"),
@@ -529,6 +564,8 @@ mod tests {
             |r| r.page = "file:///C:/Windows/System32/cmd.exe".into(),
             |r| r.page = format!("{RELEASE_PAGE_PREFIX}tag/v0.2.1 \"x"),
             |r| r.installer_url = format!("{DOWNLOAD_PREFIX}v0.2.1/Scry-0.2.1-windows-x64.msi"),
+            |r| r.tag = "vv0.2.1".into(),
+            |r| r.tag = "v0.2.1+build.7".into(),
         ];
         for change in bad {
             let mut r = info.clone();
@@ -540,6 +577,92 @@ mod tests {
         r["assets"][0]["browser_download_url"] =
             format!("{DOWNLOAD_PREFIX}v0.1.0/Scry-0.2.1-windows-x64.msi").into();
         assert_eq!(select(&[r], UpdateChannel::Stable, "0.2.0"), None);
+    }
+
+    /// A tag other than exactly `v<version>` is skipped, even with the files of that version
+    /// under it: installing would refuse it.
+    #[test]
+    fn tags_must_be_v_and_the_version() {
+        for tag in ["v0.2.1+build.7", "vv0.2.1", "V0.2.1", "v0.2.1 ", "0.2.1"] {
+            let mut r = release("v0.2.1", false, false, true);
+            r["tag_name"] = tag.into();
+            for asset in 0..2 {
+                let url = r["assets"][asset]["browser_download_url"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace("/v0.2.1/", &format!("/{tag}/"));
+                r["assets"][asset]["browser_download_url"] = url.into();
+            }
+            assert_eq!(
+                select(&[r], UpdateChannel::Prerelease, "0.2.0"),
+                None,
+                "{tag:?}"
+            );
+        }
+    }
+
+    /// The installer and the state file test a release with [`ReleaseInfo::offered`]; whatever
+    /// the selection picks passes it, and a prerelease is never offered in the stable channel,
+    /// whatever its flag says.
+    #[test]
+    fn selection_and_offer_agree() {
+        let current = v("0.2.0");
+        for (tag, flagged) in [
+            ("v0.2.1", false),
+            ("v0.3.0-rc.1", true),
+            ("v0.3.0-rc.1", false),
+        ] {
+            let json =
+                serde_json::to_vec(&[release(tag, flagged, false, true)]).unwrap_or_default();
+            for channel in [UpdateChannel::Stable, UpdateChannel::Prerelease] {
+                match select_release(&json, channel, &current) {
+                    Ok(Some(info)) => assert!(info.offered(channel, &current), "{tag} {channel:?}"),
+                    Ok(None) => {}
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        }
+        let json =
+            serde_json::to_vec(&[release("v0.3.0-rc.1", true, false, true)]).unwrap_or_default();
+        let Ok(Some(mut pre)) = select_release(&json, UpdateChannel::Prerelease, &current) else {
+            panic!("offered")
+        };
+        assert!(pre.prerelease && pre.offered(UpdateChannel::Prerelease, &current));
+        assert!(!pre.offered(UpdateChannel::Stable, &current));
+        assert!(
+            !pre.offered(UpdateChannel::Prerelease, &v("0.3.0")),
+            "not newer"
+        );
+        // A state file that calls the prerelease a release: not genuine, never offered.
+        pre.prerelease = false;
+        assert!(!pre.is_genuine());
+        assert!(!pre.offered(UpdateChannel::Stable, &current));
+        assert!(!pre.offered(UpdateChannel::Prerelease, &current));
+        // A release flagged as a prerelease is offered in the prerelease channel only.
+        let json = serde_json::to_vec(&[release("v0.2.1", true, false, true)]).unwrap_or_default();
+        let Ok(Some(flagged)) = select_release(&json, UpdateChannel::Prerelease, &current) else {
+            panic!("offered")
+        };
+        assert!(flagged.is_genuine() && !flagged.offered(UpdateChannel::Stable, &current));
+    }
+
+    #[test]
+    fn only_release_pages_are_shown() {
+        assert!(is_release_page(RELEASES_PAGE));
+        assert!(is_release_page(
+            "https://github.com/axelcypher/scry-toolbar/releases/tag/v0.2.0"
+        ));
+        assert!(!is_release_page(
+            "https://github.com/axelcypher/scry-toolbar/releasesX"
+        ));
+        assert!(!is_release_page("https://evil.example/"));
+        assert!(!is_release_page("file:///C:/Windows/System32/cmd.exe"));
+        assert!(!is_release_page(
+            "https://github.com/axelcypher/scry-toolbar/releases/tag/v1 \"x"
+        ));
+        assert!(!is_release_page(
+            "https://github.com/axelcypher/scry-toolbar/releases/tag/v1\tx"
+        ));
     }
 
     #[test]

@@ -32,17 +32,33 @@ Start menu entry and the `PATH` entry. Scry's own files stay and can be deleted 
 
 ## Automatic updates
 
-Scry looks for a new version on GitHub about a minute after the start and then every 6 hours
-(page *Updates* in the settings, section [`[update]`](configuration.md#update)). A version found
-for the first time is announced once: a Windows notification, the tray entry *Install update
-x.y.z …* and a note in the tray tooltip. Nothing is installed without your confirmation.
+Scry looks for a new version on GitHub every 6 hours (page *Updates* in the settings, section
+[`[update]`](configuration.md#update)): an interval after the last successful check, which it
+remembers across restarts, and not before a minute after the start. The first check after a
+start is therefore due at the later of "start + 1 minute" and "last check + interval"; *Check
+now* works at any time. A version found for the first time is announced once: a Windows
+notification, the tray entry *Install update x.y.z …* and a note in the tray tooltip. Nothing is
+installed without your confirmation.
 
 **Installing.** *Install …* (on the settings page, in the tray or by clicking the notification)
 shows the installed and the new version with the release notes. *Install now* downloads the
 MSI, checks it against `SHA256SUMS.txt` of the release (and its size), keeps it locked against
 changes and starts `msiexec /i … /passive /norestart`. Windows asks for administrator rights;
 the installer closes Scry, replaces it and starts it again quietly in the tray
-(`AUTOLAUNCHAPP`, started with `--autostart`). Cancelling the prompt leaves the update offered.
+(`AUTOLAUNCHAPP`, started with `--after-update`). Cancelling the prompt leaves the update
+offered. If the installer reports exit code 3010, the update is installed but Windows must be
+restarted to finish (files in use are replaced then); the page says so, and the previous version
+keeps running until then.
+
+**Rights after the restart.** The installer starts Scry from inside the installation, which runs
+with administrator rights after the prompt, so the new Scry may come back elevated. Scry does not
+rely on how the installer starts it: started with `--after-update` and elevated, it asks the
+desktop's Explorer to start it again (with `--autostart`, through the shell's
+`IShellDispatch2::ShellExecute`), so that the new process gets the user's normal rights, and ends
+before its tray, hotkey or IPC exist. The new start carries no `--after-update`, so this happens
+at most once. If it fails (no Explorer, no answer within 10 s), Scry keeps running elevated and
+logs a warning; it then installs no update and `scryctl` does not reach it until it is started
+normally.
 The installer and its log (`install-<version>.log`) are kept in `%LOCALAPPDATA%\Scry\updates`
 until the next update; what the updater remembers (last check, the release found, which
 version was announced) is in `%LOCALAPPDATA%\Scry\update.json`.
@@ -67,12 +83,15 @@ of requests per hour.
 **Copies without the installer** (built with `cargo`, or copied elsewhere) are recognised: Scry
 asks Windows Installer for the folder of the installed product (by its upgrade code) and
 compares it with the folder of the running `scry.exe`. Such a copy only shows the new version
-and opens the release page. A Scry that runs with administrator rights does not start the
-installer either.
+and opens the release page: page and tray say *x.y.z on the release page …* instead of
+*Install …*, and the page says why. A Scry that runs with administrator rights does not start
+the installer either.
 
 Not yet verified on a real Windows installation: that the installer's Restart Manager closes
-the running Scry (it ends on `WM_ENDSESSION`), that `AUTOLAUNCHAPP` starts it again, and the
-notification (it needs the Start menu entry of the MSI, which carries Scry's app ID).
+the running Scry (it ends on `WM_ENDSESSION`), that `AUTOLAUNCHAPP` starts it again, with which
+rights it does (Task Manager, column *Elevated*), that the restart through Explorer then leaves
+exactly one Scry with normal rights (log line "starting it again with the user's rights"), and
+the notification (it needs the Start menu entry of the MSI, which carries Scry's app ID).
 
 ## Without the installer
 

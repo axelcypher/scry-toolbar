@@ -1,10 +1,12 @@
 //! The update task: when to look for a new version, what was found, the download, the checks
 //! and the installation.
 //!
-//! Modelled on Tessera's updater: Scry looks for a new version quietly shortly after the start
-//! ([`STARTUP_DELAY_SECS`]) and then every `[update] interval_hours` (default six hours), tells
-//! you once per version when it found one (a notification, an entry in the tray menu and the
-//! settings page *Updates*) and installs it only after you confirm:
+//! Modelled on Tessera's updater: Scry looks for a new version quietly every `[update]
+//! interval_hours` (default six hours) after the last successful check, which `update.json`
+//! remembers across restarts, and never earlier than [`STARTUP_DELAY_SECS`] after the start
+//! (the first check is due at `max(start + 60 s, last check + interval)`). It tells you once per
+//! version when it found one (a notification, an entry in the tray menu and the settings page
+//! *Updates*) and installs it only after you confirm:
 //!
 //! 1. **Check:** `GET` the GitHub API's list of releases ([`RELEASES_API_URL`]) with the ETag of
 //!    the last answer (an unchanged list costs a "304 Not Modified", which GitHub does not count
@@ -22,14 +24,18 @@
 //!    without the token. The installer is used only if its size and its SHA-256 checksum match.
 //! 4. **Install:** `msiexec /i … /passive` (Windows asks for administrator rights). The
 //!    installer closes Scry (Windows Installer's Restart Manager) and starts it again
-//!    (`AUTOLAUNCHAPP`). A copy that was not installed with the installer is never replaced: the
-//!    settings offer the release page instead.
+//!    (`AUTOLAUNCHAPP`, with [`crate::restart::AFTER_UPDATE_ARG`]; a Scry that comes back
+//!    elevated starts itself again with the user's rights, see [`crate::restart`]). Exit code
+//!    3010 (installed, Windows must be restarted) is shown on the settings page
+//!    ([`UpdateStatus::restart_required`]). A copy that was not installed with the installer is
+//!    never replaced: the settings offer the release page instead.
 //!
 //! What a check found survives restarts in `update.json` in the data folder, so the tray entry
 //! is back at once and a version is announced only once. Every process of the user can write
 //! that file, so a release read back from it is used only if it names exactly the files of its
-//! tag ([`ReleaseInfo::is_genuine`]); it is checked again before an installation. The token is
-//! never written there, never logged and never sent to another host than [`API_HOST`].
+//! tag and is still offered ([`ReleaseInfo::offered`], the test [`select_release`] passes); it is
+//! checked again before an installation. The token is never written there, never logged and
+//! never sent to another host than [`API_HOST`].
 //!
 //! The task's decisions are a plain state machine ([`Updater`]) over the [`Http`], [`Clock`],
 //! [`System`] and [`TokenSource`] traits, tested without a network.
@@ -50,7 +56,7 @@ use tokio::sync::mpsc;
 use crate::release::{
     CHECKSUM_FILE, MAX_API_SIZE, MAX_CHECKSUM_SIZE, MAX_INSTALLER_SIZE, RELEASES_API_URL,
     RELEASES_PAGE, REPOSITORY, ReleaseInfo, STORAGE_HOSTS, TOKEN_TARGET, Version, expected_sha256,
-    select_release, storage_url,
+    hex, select_release, storage_url,
 };
 use crate::schedule::{Clock, Schedule, next_check};
 
@@ -262,6 +268,9 @@ pub struct UpdateStatus {
     pub last_error: Option<Problem>,
     /// Why the last installation failed or was cancelled.
     pub install_error: Option<Problem>,
+    /// The version the installer installed with exit code 3010: Windows must be restarted to
+    /// finish (files in use are replaced then). Until then the running version stays.
+    pub restart_required: Option<String>,
     /// Bytes of the installer downloaded so far.
     pub downloaded: u64,
     /// The installer's size, once known.
@@ -355,17 +364,6 @@ impl std::fmt::Debug for Updater {
 
 fn lock(shared: &Mutex<UpdateStatus>) -> std::sync::MutexGuard<'_, UpdateStatus> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Lower case hex.
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Whether `release` is still offered: newer than `current` and of the channel.
-fn offered(release: &ReleaseInfo, current: &Version, channel: UpdateChannel) -> bool {
-    Version::parse(&release.version).is_ok_and(|v| v > *current)
-        && (channel == UpdateChannel::Prerelease || !release.prerelease)
 }
 
 /// The problem an answer of the API with `status` means (`token`: the request carried one).
@@ -472,7 +470,7 @@ impl Updater {
         // After an update (or a change of the channel) the release found may no longer be newer.
         // A release that names other files than those of its tag was not written by Scry.
         if let Some(r) = &saved.release
-            && (!offered(r, &parsed, config.channel) || !r.is_genuine())
+            && !r.offered(config.channel, &parsed)
         {
             if !r.is_genuine() {
                 tracing::warn!(path = %paths.state.display(), "the release in the update state is not used");
@@ -598,7 +596,7 @@ impl Updater {
                 .saved
                 .release
                 .clone()
-                .filter(|r| offered(r, &self.current, config.channel));
+                .filter(|r| r.offered(config.channel, &self.current));
             self.set_release(keep);
             self.failures = 0;
             self.last_failure = None;
@@ -668,7 +666,7 @@ impl Updater {
                 .saved
                 .release
                 .clone()
-                .filter(|r| offered(r, &self.current, channel))),
+                .filter(|r| r.offered(channel, &self.current))),
             status => Err(api_problem(status, token.is_some())),
         }
     }
@@ -681,7 +679,13 @@ impl Updater {
     }
 
     async fn try_install(&mut self, confirmed: &str) {
-        let Some(release) = self.saved.release.clone().filter(ReleaseInfo::is_genuine) else {
+        let (channel, current) = (self.config.channel, &self.current);
+        let Some(release) = self
+            .saved
+            .release
+            .clone()
+            .filter(|r| r.offered(channel, current))
+        else {
             self.status.install_error = Some(no_update());
             self.publish();
             return;
@@ -703,11 +707,17 @@ impl Updater {
             self.publish();
             return;
         }
-        let result = self.download_and_install(&release).await;
-        if let Err(e) = &result {
-            tracing::warn!(version = %release.version, error = %e, "the update was not installed");
+        match self.download_and_install(&release).await {
+            Ok(code) => {
+                if code == MSI_RESTART_REQUIRED {
+                    self.status.restart_required = Some(release.version.clone());
+                }
+            }
+            Err(e) => {
+                tracing::warn!(version = %release.version, error = %e, "the update was not installed");
+                self.status.install_error = Some(e);
+            }
         }
-        self.status.install_error = result.err();
     }
 
     /// Downloads an asset through its API address: the token goes to the API only, the
@@ -781,7 +791,9 @@ impl Updater {
         Ok(response.body)
     }
 
-    async fn download_and_install(&mut self, release: &ReleaseInfo) -> Result<(), Problem> {
+    /// Downloads, verifies and installs `release`; returns the installer's exit code when it
+    /// succeeded (0, or [`MSI_RESTART_REQUIRED`]).
+    async fn download_and_install(&mut self, release: &ReleaseInfo) -> Result<i32, Problem> {
         self.status.downloaded = 0;
         self.status.total = (release.installer_size > 0).then_some(release.installer_size);
         self.set_activity(UpdateActivity::Downloading);
@@ -870,11 +882,11 @@ impl Updater {
         match code {
             0 => {
                 tracing::info!(version = %release.version, "the update was installed");
-                Ok(())
+                Ok(code)
             }
             MSI_RESTART_REQUIRED => {
                 tracing::info!(version = %release.version, "the update was installed; Windows must be restarted");
-                Ok(())
+                Ok(code)
             }
             MSI_CANCELLED => Err(Problem::new("cancelled", "the installation was cancelled")),
             code => Err(Problem::new(

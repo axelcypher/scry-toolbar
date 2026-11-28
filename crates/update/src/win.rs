@@ -11,13 +11,13 @@ use windows::Win32::System::ApplicationInstallationAndServicing::{
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{HSTRING, PWSTR};
 
+use crate::release::hex;
+use crate::restart::AFTER_UPDATE_ARG;
 use crate::updater::{Problem, System};
 
 /// The upgrade code of Scry's MSI (`bundle.windows.wix.upgradeCode` in `app/tauri.conf.json`;
 /// the value Tauri derives from the product name, written down so that it cannot change).
 pub const UPGRADE_CODE: &str = "{163883BD-13D3-50AC-8F41-0E76E7CB6C9C}";
-/// What the installer passes to Scry when it starts it again: started quietly, as at sign-in.
-pub const RESTART_ARGS: &str = "--autostart";
 
 /// The folders the installed Scry products are installed in (`InstallLocation`).
 fn installed_folders() -> Vec<String> {
@@ -66,7 +66,7 @@ fn in_folder(exe: &Path, folders: &[String]) -> bool {
         .any(|f| !f.trim().is_empty() && normalise(f) == dir)
 }
 
-/// Whether the current process runs elevated.
+/// Whether the current process runs elevated (`TokenElevation`).
 fn current_process_elevated() -> bool {
     let mut token = HANDLE::default();
     // SAFETY: the pseudo handle of the current process needs no closing; `token` receives a
@@ -117,11 +117,7 @@ fn verified_open(path: &Path, sha256: &str) -> Result<std::fs::File, Problem> {
         }
         hasher.update(&buffer[..n]);
     }
-    let actual: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let actual = hex(&hasher.finalize());
     if actual != sha256 {
         return Err(Problem::new(
             "changed",
@@ -136,7 +132,8 @@ fn verified_open(path: &Path, sha256: &str) -> Result<std::fs::File, Problem> {
 }
 
 /// The arguments of `msiexec`: install with a progress bar and no questions, no restart of
-/// Windows, a verbose log, and Scry started again afterwards (`AUTOLAUNCHAPP` of Tauri's MSI).
+/// Windows, a verbose log, and Scry started again afterwards (`AUTOLAUNCHAPP` of Tauri's MSI)
+/// with [`AFTER_UPDATE_ARG`] (one word: `LAUNCHAPPARGS` needs no quotes).
 fn msiexec_args(msi: &Path, log: &Path) -> Vec<std::ffi::OsString> {
     vec![
         "/i".into(),
@@ -146,7 +143,7 @@ fn msiexec_args(msi: &Path, log: &Path) -> Vec<std::ffi::OsString> {
         "/l*v".into(),
         log.as_os_str().to_owned(),
         "AUTOLAUNCHAPP=1".into(),
-        format!("LAUNCHAPPARGS={RESTART_ARGS}").into(),
+        format!("LAUNCHAPPARGS={AFTER_UPDATE_ARG}").into(),
     ]
 }
 
@@ -235,7 +232,7 @@ mod tests {
                 "/l*v",
                 r"C:\d\i.log",
                 "AUTOLAUNCHAPP=1",
-                "LAUNCHAPPARGS=--autostart"
+                "LAUNCHAPPARGS=--after-update"
             ]
         );
     }
@@ -246,12 +243,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Scry-0.2.1-windows-x64.msi");
         std::fs::write(&path, b"installer").unwrap();
-        let actual: String = {
+        let actual = {
             use sha2::{Digest as _, Sha256};
-            Sha256::digest(b"installer")
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
+            hex(&Sha256::digest(b"installer"))
         };
         assert!(verified_open(&path, &"0".repeat(64)).is_err());
         let lock = verified_open(&path, &actual).unwrap();

@@ -54,13 +54,24 @@ pub fn label(id: &str, language: &str) -> Option<&'static str> {
         .map(|(_, de, en)| if language == "de" { *de } else { *en })
 }
 
-/// The label of the update entry for `version` in `language`.
-pub fn update_label(version: &str, language: &str) -> String {
-    if language == "de" {
-        format!("Update {version} installieren …")
-    } else {
-        format!("Install update {version}…")
+/// The label of the update entry for `version` in `language`: installing it, or, for a copy
+/// that cannot install it itself (`installable` false), the way to the release page.
+pub fn update_label(version: &str, language: &str, installable: bool) -> String {
+    match (language == "de", installable) {
+        (true, true) => format!("Update {version} installieren …"),
+        (true, false) => format!("Update {version} auf der Release-Seite …"),
+        (false, true) => format!("Install update {version}…"),
+        (false, false) => format!("Update {version} on the release page…"),
     }
+}
+
+/// Whether this copy installs updates itself (see [`crate::updates::can_install`]).
+fn installable(app: &AppHandle) -> bool {
+    let state = app.state::<Arc<AppState>>();
+    state
+        .updater
+        .get()
+        .is_none_or(|u| crate::updates::can_install(&u.status()))
 }
 
 /// The tooltip: "Scry", with the version offered.
@@ -96,7 +107,7 @@ fn menu(app: &AppHandle, language: &str, update: Option<&str>) -> tauri::Result<
         let entry = MenuItem::with_id(
             app,
             UPDATE_ENTRY,
-            update_label(version, language),
+            update_label(version, language, installable(app)),
             true,
             None::<&str>,
         )?;
@@ -221,8 +232,20 @@ mod tests {
 
     #[test]
     fn the_update_offered_shows_in_menu_and_tooltip() {
-        assert_eq!(update_label("0.2.0", "de"), "Update 0.2.0 installieren …");
-        assert_eq!(update_label("0.2.0", "en"), "Install update 0.2.0…");
+        assert_eq!(
+            update_label("0.2.0", "de", true),
+            "Update 0.2.0 installieren …"
+        );
+        assert_eq!(update_label("0.2.0", "en", true), "Install update 0.2.0…");
+        // A copy that cannot install it shows the way to the release page instead.
+        assert_eq!(
+            update_label("0.2.0", "de", false),
+            "Update 0.2.0 auf der Release-Seite …"
+        );
+        assert_eq!(
+            update_label("0.2.0", "en", false),
+            "Update 0.2.0 on the release page…"
+        );
         assert_eq!(tooltip(None, "de"), "Scry");
         assert_eq!(
             tooltip(Some("0.2.0"), "de"),

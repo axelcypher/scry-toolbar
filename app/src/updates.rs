@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use scry_update::release::{RELEASE_PAGE_PREFIX, RELEASES_PAGE};
+use scry_update::release::is_release_page;
 use scry_update::{Problem, Services, UpdateNotice, UpdateStatus};
 use tauri::{AppHandle, Manager, State};
 
@@ -18,6 +18,38 @@ pub const CONFIRM_SECTION: &str = "updates:confirm";
 /// The `AppUserModelID` of the installed Scry (`identifier` in `tauri.conf.json`; the MSI's
 /// Start menu shortcut carries it, which Windows needs to show a notification).
 const APP_ID: &str = "dev.scry.launcher";
+
+/// Scry was started by the installer after an update (`args`, without the program name,
+/// carry the marker) and runs elevated: starts it again through the desktop's Explorer with the
+/// user's normal rights. `true`: the new start is on its way and this process must end now. On
+/// failure Scry keeps running (elevated) and logs a warning; the new start carries no marker, so
+/// it never restarts again.
+pub fn restarted_as_user(args: impl IntoIterator<Item = String>) -> bool {
+    if !scry_update::restart::restart_unelevated(args, scry_update::running_elevated()) {
+        return false;
+    }
+    tracing::info!(
+        "Scry runs with administrator rights after the update; starting it again with the user's rights"
+    );
+    let restarted = std::env::current_exe()
+        .map_err(|e| format!("the program is not known: {e}"))
+        .and_then(|exe| {
+            scry_win::unelevated::start_as_user(&exe, scry_update::restart::RESTARTED_ARGS)
+        });
+    match restarted {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(error = %e, "Scry could not start itself again with the user's rights and keeps running with administrator rights; scryctl and the Tessera widget do not reach it, and it installs no updates, until it is started normally");
+            false
+        }
+    }
+}
+
+/// Whether the updater can install an update itself (installed with the MSI, not elevated);
+/// otherwise the release page is offered.
+pub fn can_install(status: &UpdateStatus) -> bool {
+    status.installable && !status.elevated
+}
 
 /// Starts the update task. Call after the tray was created.
 pub fn start(app: &AppHandle, state: &Arc<AppState>) {
@@ -88,7 +120,10 @@ pub fn notification_text(language: &str, version: &str, installable: bool) -> (S
 /// Shows the notification; a click opens the confirmation in the settings window.
 fn announce(app: &AppHandle, state: &Arc<AppState>, version: &str) {
     let language = appearance::ui_state(state).language;
-    let installable = state.updater.get().is_some_and(|u| u.status().installable);
+    let installable = state
+        .updater
+        .get()
+        .is_some_and(|u| can_install(&u.status()));
     let (title, text) = notification_text(language, version, installable);
     let handle = app.clone();
     let shown = scry_win::toast::show(APP_ID, &title, &text, move || {
@@ -105,13 +140,6 @@ fn announce(app: &AppHandle, state: &Arc<AppState>, version: &str) {
         // shows the update anyway.
         Err(e) => tracing::debug!(error = %e, "the update notification was not shown"),
     }
-}
-
-/// Whether `url` is a page of Scry's releases on GitHub (the only pages the settings may open
-/// through the updater).
-pub fn is_release_page(url: &str) -> bool {
-    (url == RELEASES_PAGE || url.starts_with(RELEASE_PAGE_PREFIX))
-        && !url.chars().any(|c| c.is_whitespace() || c == '"')
 }
 
 fn updater(state: &AppState) -> Result<&scry_update::Handle, Problem> {
@@ -157,7 +185,7 @@ mod tests {
 
     #[test]
     fn only_release_pages_are_opened() {
-        assert!(is_release_page(RELEASES_PAGE));
+        assert!(is_release_page(scry_update::release::RELEASES_PAGE));
         assert!(is_release_page(
             "https://github.com/axelcypher/scry-toolbar/releases/tag/v0.2.0"
         ));
@@ -181,10 +209,27 @@ mod tests {
     }
 
     #[test]
-    fn the_installer_restarts_scry_quietly() {
+    fn the_restart_after_an_update_is_quiet() {
+        // Scry started again with the user's rights runs in the tray, as at sign-in.
         assert_eq!(
-            scry_update::win::RESTART_ARGS,
+            scry_update::restart::RESTARTED_ARGS,
             scry_win::autostart::AUTOSTART_ARG
         );
+        assert_ne!(
+            scry_update::restart::AFTER_UPDATE_ARG,
+            scry_win::autostart::AUTOSTART_ARG
+        );
+    }
+
+    #[test]
+    fn only_an_installed_unelevated_copy_installs() {
+        let status = |installable, elevated| UpdateStatus {
+            installable,
+            elevated,
+            ..UpdateStatus::default()
+        };
+        assert!(can_install(&status(true, false)));
+        assert!(!can_install(&status(false, false)));
+        assert!(!can_install(&status(true, true)));
     }
 }

@@ -269,6 +269,8 @@ export interface UpdateStatus {
   next_check: number | null;
   last_error: UpdateProblem | null;
   install_error: UpdateProblem | null;
+  /** The version installed with exit code 3010: Windows must be restarted to finish. */
+  restart_required: string | null;
   downloaded: number;
   total: number | null;
   /** Installed with the MSI: only then Scry installs an update itself. */

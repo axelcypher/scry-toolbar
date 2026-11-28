@@ -3,6 +3,7 @@
   // confirmation before an update is installed. The updater decides; this page shows and asks.
   import { onMount, untrack } from 'svelte';
   import { Download, ExternalLink, RefreshCw } from '@lucide/svelte';
+  import { trapFocus } from '../../lib/focus';
   import { updateApi, type JsonSchema, type ReleaseInfo, type UpdateStatus } from '../../lib/ipc';
   import SchemaForm from '../SchemaForm.svelte';
   import { tx, type TextKey } from '../texts';
@@ -200,6 +201,9 @@
       {#if status.install_error}
         <p class="warn" role="alert">{tx('updates.install.failed', { error: problemText(status.install_error) })}</p>
       {/if}
+      {#if status.restart_required}
+        <p class="warn" role="status">{tx('updates.restart', { version: status.restart_required })}</p>
+      {/if}
       {#if status.last_error || status.install_error}
         <p class="muted">
           {tx('updates.page.hint')}
@@ -220,8 +224,13 @@
         {#if status.available}
           {@const release = status.available}
           <button class="primary" onclick={() => (confirming = release)} disabled={busy}>
-            <Download size={14} />
-            {tx('updates.install', { version: release.version })}
+            {#if canInstall}
+              <Download size={14} />
+              {tx('updates.install', { version: release.version })}
+            {:else}
+              <ExternalLink size={14} />
+              {tx('updates.install.page', { version: release.version })}
+            {/if}
           </button>
         {/if}
         <button class="link" onclick={() => openPage(pageOf(status!))}>
@@ -242,7 +251,7 @@
 {#if confirming && status}
   {@const release = confirming}
   <div class="backdrop">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="update-confirm-title">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="update-confirm-title" tabindex="-1" {@attach trapFocus}>
       <h2 id="update-confirm-title">
         {canInstall ? tx('updates.confirm.title', { name: release.name }) : tx('updates.confirm.open.title', { name: release.name })}
       </h2>
@@ -258,7 +267,7 @@
         <p class="muted">{status.elevated && status.installable ? tx('updates.elevated') : tx('updates.portable')}</p>
       {/if}
       <p class="row end">
-        <button class="ghost" onclick={() => (confirming = null)}>{tx('updates.confirm.later')}</button>
+        <button class="ghost" data-autofocus onclick={() => (confirming = null)}>{tx('updates.confirm.later')}</button>
         {#if canInstall}
           <button class="primary" onclick={() => install(release)}>{tx('updates.confirm.install')}</button>
         {:else}

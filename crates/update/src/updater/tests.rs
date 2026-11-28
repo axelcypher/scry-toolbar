@@ -710,6 +710,7 @@ async fn installer_exit_codes_are_reported() {
     let s = u.status();
     assert_eq!(code(s.install_error.as_ref()), Some("cancelled"));
     assert!(s.available.is_some(), "a cancelled update stays offered");
+    assert_eq!(s.restart_required, None);
     env.system.0.lock().unwrap().exit_code = 1603;
     u.install("0.2.1").await;
     let error = u.status().install_error.unwrap();
@@ -723,7 +724,14 @@ async fn installer_exit_codes_are_reported() {
     );
     env.system.0.lock().unwrap().exit_code = MSI_RESTART_REQUIRED;
     u.install("0.2.1").await;
-    assert_eq!(u.status().install_error, None);
+    let s = u.status();
+    assert_eq!(s.install_error, None);
+    // Installed, but Windows must be restarted: the settings page says so.
+    assert_eq!(s.restart_required.as_deref(), Some("0.2.1"));
+    assert!(
+        s.available.is_some(),
+        "the running version stays until the restart"
+    );
     // Only the newest installer is kept (the fake installer writes no log).
     let files = std::fs::read_dir(env.dir.join("updates")).unwrap().count();
     assert_eq!(files, 1);

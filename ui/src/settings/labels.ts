@@ -207,7 +207,7 @@ export const fields: Record<string, Entry> = {
   'HealthCheck.path': { label: L('Pfad', 'Path'), help: L('Relativ zur Adresse, z. B. „/api/health“; leer: „/“.', 'Relative to the address, e.g. "/api/health"; empty: "/".') },
   'HealthCheck.expect_status': { label: L('Erwartete Statuscodes', 'Expected status codes'), help: L('Leer: jeder Code 2xx oder 3xx.', 'Empty: any 2xx or 3xx code.') },
 
-  'Update.enabled': { label: L('Automatisch nach Updates suchen', 'Look for updates automatically'), help: L('Etwa eine Minute nach dem Start und dann regelmäßig; „Jetzt prüfen“ geht immer.', 'About a minute after the start and then regularly; "Check now" always works.') },
+  'Update.enabled': { label: L('Automatisch nach Updates suchen', 'Look for updates automatically'), help: L('Ein Prüfintervall nach der letzten Prüfung, auch über Neustarts hinweg, frühestens eine Minute nach dem Start; „Jetzt prüfen“ geht immer.', 'One check interval after the last check, also across restarts, and not before a minute after the start; "Check now" always works.') },
   'Update.channel': { label: L('Kanal', 'Channel'), help: L('Nur Releases oder auch Vorabversionen (Release-Kandidaten, Testversionen).', 'Releases only, or also prereleases (release candidates, test builds).') },
   'Update.interval_hours': { label: L('Prüfintervall (Stunden)', 'Check interval (hours)'), help: L('Stunden zwischen zwei Prüfungen (1 bis 720).', 'Hours between two checks (1 to 720).') },
   'Ai.enabled': { label: L('KI-Werkzeuge anbieten', 'Offer the AI tools'), help: L('Fragen an Claude Code und Codex im Launcher (Keywords ai, cc, cx).', 'Questions to Claude Code and Codex in the launcher (keywords ai, cc, cx).') },

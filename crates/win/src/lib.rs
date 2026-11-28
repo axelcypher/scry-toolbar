@@ -40,6 +40,8 @@ pub mod toast;
 #[cfg(windows)]
 pub mod toplevel;
 #[cfg(windows)]
+pub mod unelevated;
+#[cfg(windows)]
 pub mod window;
 
 #[cfg(windows)]

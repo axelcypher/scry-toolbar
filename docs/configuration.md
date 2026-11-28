@@ -233,8 +233,9 @@ path = 'C:\Users\me\.local\bin\claude.exe'
 ## `[update]`
 
 Automatic updates from Scry's releases on GitHub (see [installation](installation.md#automatic-updates)).
-Scry looks about a minute after the start and then every `interval_hours`, tells you once per
-version (notification and tray entry) and installs only after you confirm.
+Scry looks every `interval_hours` after the last successful check (remembered across restarts),
+never earlier than a minute after the start, tells you once per version (notification and tray
+entry) and installs only after you confirm.
 
 | Key | Default | Description |
 |---|---|---|

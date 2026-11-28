@@ -8,11 +8,14 @@
 //!   without a network.
 //! * [`http`]: the HTTP client (`scry-net`); [`token`]: the token from the Credential Manager;
 //!   `win`: whether this copy was installed with the MSI, and `msiexec` (Windows only).
+//! * [`restart`]: whether a Scry the installer started after an update must start itself again
+//!   with the user's normal rights.
 //!
 //! See `docs/configuration.md` (`[update]`) and `docs/installation.md` (*Automatic updates*).
 
 pub mod http;
 pub mod release;
+pub mod restart;
 pub mod schedule;
 pub mod token;
 pub mod updater;
@@ -39,6 +42,12 @@ pub fn platform_system() -> std::sync::Arc<dyn System> {
     {
         std::sync::Arc::new(Unsupported)
     }
+}
+
+/// Whether this process runs with administrator rights (`TokenElevation` on Windows; elsewhere
+/// never). See [`restart::restart_unelevated`].
+pub fn running_elevated() -> bool {
+    platform_system().elevated()
 }
 
 /// Updates are only installed on Windows.

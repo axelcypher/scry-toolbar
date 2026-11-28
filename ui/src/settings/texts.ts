@@ -279,6 +279,11 @@ const texts = {
   'updates.token.unknown': ['Ob ein Token hinterlegt ist, zeigt die nächste Prüfung.', 'The next check shows whether a token is stored.'],
   'updates.check': ['Jetzt prüfen', 'Check now'],
   'updates.install': ['{version} installieren …', 'Install {version}…'],
+  'updates.install.page': ['{version} auf der Release-Seite …', '{version} on the release page…'],
+  'updates.restart': [
+    'Scry {version} ist installiert. Windows neu starten, damit das Installationsprogramm die Installation abschließen und alte Dateien entfernen kann; bis dahin läuft die bisherige Version.',
+    'Scry {version} is installed. Restart Windows so that the installer can finish and remove old files; until then the previous version runs.',
+  ],
   'updates.page': ['Release-Seite', 'Release page'],
   'updates.page.open': ['Release-Seite öffnen', 'Open the release page'],
   'updates.portable': [

@@ -32,6 +32,7 @@ const base = (): UpdateStatus => ({
   next_check: null,
   last_error: null,
   install_error: null,
+  restart_required: null,
   downloaded: 0,
   total: null,
   installable: true,
@@ -169,6 +170,51 @@ describe('Updates page', () => {
     expect(within(dialog).queryByRole('button', { name: 'Jetzt installieren' })).toBeNull();
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Release-Seite öffnen' }));
     await waitFor(() => expect(cmds('update_open_page')[0]?.args).toEqual({ url: release().page }));
+  });
+
+  it('names the release page instead of installing for a copy that cannot install', async () => {
+    for (const s of [{ installable: false }, { elevated: true }]) {
+      status = { ...base(), available: release(), ...s };
+      const r = render(Updates, { props: { schema, value: value() } });
+      expect(await screen.findByRole('button', { name: '0.2.0 auf der Release-Seite …' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /installieren/ })).toBeNull();
+      expect(screen.getByRole('note').textContent).toMatch(s.elevated ? /Administratorrechten/ : /nicht mit dem Installationsprogramm/);
+      r.unmount();
+    }
+  });
+
+  it('says that Windows must be restarted after exit code 3010', async () => {
+    status = { ...base(), available: release(), restart_required: '0.2.0' };
+    render(Updates, { props: { schema, value: value() } });
+    expect(await screen.findByText(/^Scry 0\.2\.0 ist installiert\. Windows neu starten/)).toBeTruthy();
+  });
+
+  it('keeps the focus in the confirmation and gives it back', async () => {
+    status = { ...base(), available: release() };
+    render(Updates, { props: { schema, value: value() } });
+    const opener = await screen.findByRole('button', { name: /0\.2\.0 installieren/ });
+    opener.focus();
+    await fireEvent.click(opener);
+    const dialog = screen.getByRole('dialog');
+    const later = within(dialog).getByRole('button', { name: 'Später' });
+    const install = within(dialog).getByRole('button', { name: 'Jetzt installieren' });
+    // The least risky answer has the focus.
+    expect(document.activeElement).toBe(later);
+    // Tab and Shift+Tab stay in the dialog.
+    install.focus();
+    await fireEvent.keyDown(install, { key: 'Tab' });
+    expect(document.activeElement).toBe(later);
+    await fireEvent.keyDown(later, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(install);
+    // Focus outside (a click on the page behind) is brought back by the next Tab.
+    opener.focus();
+    await fireEvent.keyDown(opener, { key: 'Tab' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    // Closed: the focus is back on the button that opened it.
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(cmds('update_install')).toHaveLength(0);
   });
 
   it('shows why an installation was refused', async () => {

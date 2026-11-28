@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../lib/i18n';
+import { backendCodes } from './testing/backendCodes';
 import { offerOf, problemText, problemTexts, withOffer } from './updates';
 
 beforeEach(() => setLanguage('de'));
@@ -24,14 +25,12 @@ describe('updates', () => {
   });
 
   it('knows every code of the updater', () => {
-    for (const code of [
-      'network', 'bad-answer', 'bad-status', 'rate-limited', 'repo-private', 'token-no-access', 'token-invalid',
-      'token-unreadable', 'no-update', 'not-offered', 'not-installable', 'elevated', 'busy', 'not-running',
-      'checksum-missing', 'download-failed', 'redirect-refused', 'too-large', 'size-mismatch', 'checksum-mismatch',
-      'changed', 'cancelled', 'installer-failed', 'io', 'unsupported',
-    ]) {
-      expect(problemTexts[code], code).toBeTruthy();
+    const codes = backendCodes();
+    // The search finds the codes (a sample of each source file).
+    for (const code of ['network', 'too-large', 'token-unreadable', 'installer-failed', 'unsupported', 'not-running']) {
+      expect(codes, code).toContain(code);
     }
+    for (const code of codes) expect(problemTexts[code], code).toBeTruthy();
   });
 
   it('maps the quick choice to the section and back', () => {

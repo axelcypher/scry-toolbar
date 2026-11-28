@@ -248,6 +248,11 @@ installs nothing without the user's confirmation and only from `axelcypher/scry-
   asset of the same repository. The installer would still have to match the checksum listed for
   the exact file name, and whoever can write `%LOCALAPPDATA%\Scry` can change Scry anyway.
 - A Scry running with administrator rights refuses to start the installer.
+- The installer starts Scry again from inside the (elevated) installation. A Scry started that
+  way (`--after-update`) and elevated starts itself again through the desktop's Explorer with
+  the user's normal rights and ends before it opens its IPC pipe or registers hotkeys, so the
+  launcher does not start programs elevated after an update. If that fails, it keeps running
+  elevated with a warning in the log (and installs no update). Not yet measured on Windows.
 
 ## Reporting a vulnerability
 
