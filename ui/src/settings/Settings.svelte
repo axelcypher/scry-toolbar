@@ -3,6 +3,7 @@
   import {
     Activity,
     CircleCheck,
+    Download,
     HardDrive,
     Info,
     KeyRound,
@@ -40,6 +41,7 @@
   import LocalStatusLine from './pages/LocalStatus.svelte';
   import Providers from './pages/Providers.svelte';
   import Secrets from './pages/Secrets.svelte';
+  import UpdatesPage from './pages/Updates.svelte';
   import VaultPage from './pages/Vault.svelte';
   import { tx, type TextKey } from './texts';
   import { setFormContext } from './context';
@@ -57,6 +59,7 @@
     | 'ai'
     | 'secrets'
     | 'vault'
+    | 'updates'
     | 'diagnostics'
     | 'audit'
     | 'about';
@@ -72,6 +75,7 @@
     { id: 'ai', icon: Sparkles },
     { id: 'secrets', icon: KeyRound },
     { id: 'vault', icon: VaultIcon },
+    { id: 'updates', icon: Download },
     { id: 'diagnostics', icon: Activity },
     { id: 'audit', icon: ListChecks },
     { id: 'about', icon: Info },
@@ -119,6 +123,8 @@
   let closeAsked = $state(false);
   /** The question is about quitting Scry ("Quit" in the tray or `>quit`), not only the window. */
   let quitAsked = $state(false);
+  /** The confirmation of the update offered was asked for (tray entry, notification). */
+  let updateConfirm = $state(false);
 
   const dirty = $derived(!equal(original, draft));
   const errorCount = $derived(snapshot?.diagnostics.filter((d) => d.severity === 'error').length ?? 0);
@@ -156,9 +162,19 @@
     };
   });
 
-  function sectionFromHash(): Section | null {
-    const id = location.hash.replace('#', '');
-    return nav.some((n) => n.id === id) ? (id as Section) : null;
+  /** The page asked to show to confirm the update offered. */
+  const UPDATE_CONFIRM = 'updates:confirm';
+
+  /** Shows the page `id` names; returns whether it is one. */
+  function showSection(id: string): boolean {
+    if (id === UPDATE_CONFIRM) {
+      section = 'updates';
+      updateConfirm = true;
+      return true;
+    }
+    if (!nav.some((n) => n.id === id)) return false;
+    section = id as Section;
+    return true;
   }
 
   /** Shows the file as it is now; returns whether it could be read. */
@@ -286,7 +302,7 @@
   }
 
   onMount(() => {
-    section = sectionFromHash() ?? 'general';
+    if (!showSection(location.hash.replace('#', ''))) section = 'general';
     void settingsApi.uiState().then((ui) => {
       setLanguage(ui.language);
       applyTheme(ui);
@@ -299,9 +315,7 @@
       .then((p) => (providerList = p))
       .catch(() => {});
     const unlisten = [
-      onSection((s) => {
-        if (nav.some((n) => n.id === s)) section = s as Section;
-      }),
+      onSection((s) => void showSection(s)),
       onConfigChanged((ui) => {
         setLanguage(ui.language);
         applyTheme(ui);
@@ -449,6 +463,14 @@
         schema={snapshot.schema}
         saved={(original.vault ?? null) as Record<string, unknown> | null}
         bind:value={() => (draft.vault ?? null) as Record<string, unknown> | null, (v) => (draft = { ...draft, vault: v })}
+      />
+    {:else if section === 'updates'}
+      <UpdatesPage
+        schema={snapshot.schema}
+        dirty={!equal(original.update, draft.update)}
+        settingsDirty={dirty}
+        bind:confirm={updateConfirm}
+        bind:value={() => (draft.update ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, update: v })}
       />
     {:else if section === 'diagnostics'}
       <Diagnostics diagnostics={snapshot.diagnostics} />

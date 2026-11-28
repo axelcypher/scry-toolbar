@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Builds the Scry installer: dist\Scry-<version>.<build>-windows-x64.msi with scry.exe and
-  scryctl.exe, and dist\SHA256SUMS.txt.
+  Builds the Scry installer: dist\Scry-<version>-windows-x64.msi with scry.exe and scryctl.exe,
+  and dist\SHA256SUMS.txt (<version> is the app version, e.g. 0.2.0 or 0.2.0-rc.1).
 
 .DESCRIPTION
   1. builds the user interface (ui\dist, embedded into scry.exe),
@@ -10,8 +10,11 @@
   3. runs the Tauri bundler for the MSI with a configuration overlay: scryctl as external
      binary, packaging\sign.ps1 as signCommand (signs nothing without SCRY_SIGN_PFX), the WiX
      fragment that puts the install folder on PATH, and the MSI version <version>.<build>,
-  4. copies the MSI to dist\ under a name with that version and writes its SHA-256; with -Out,
-     also to that folder (with Scry-<version>.<build>-SHA256SUMS.txt), where earlier builds stay.
+  4. copies the MSI to dist\ under the fixed name Scry-<version>-windows-x64.msi and writes its
+     SHA-256 to dist\SHA256SUMS.txt. The release publishes both files under these names; Scry's
+     updater looks for exactly them. With -Out, the MSI also goes to that folder as
+     Scry-<version>.<build>-windows-x64.msi (with Scry-<version>.<build>-SHA256SUMS.txt), where
+     earlier builds stay.
 
   The build number tells builds of one version apart (Windows Installer versions are numeric:
   0.1.0.<build>). It is SCRY_BUILD_NUMBER when set (CI: the run number), else the next number of
@@ -109,7 +112,8 @@ $msi = Get-ChildItem (Join-Path $target 'release\bundle\msi') -Filter '*.msi' |
 if (-not $msi) { throw 'the bundler wrote no MSI' }
 # The build counts once it is built.
 if (-not $env:SCRY_BUILD_NUMBER) { [IO.File]::WriteAllText($counter, "$build`n") }
-$name = "Scry-$version-windows-x64.msi"
+# The name the updater expects in a release (scry_update::release::installer_name).
+$name = "Scry-$appVersion-windows-x64.msi"
 # dist\ holds the latest build only (CI uploads it as it is).
 Get-ChildItem $dist -Filter '*.msi' | Remove-Item -Force -ErrorAction Stop
 Copy-Item -Force -ErrorAction Stop $msi.FullName (Join-Path $dist $name)
@@ -119,8 +123,10 @@ $sums = "$hash  $name`n"
 Write-Host "== done: $(Join-Path $dist $name)"
 if ($Out) {
     New-Item -ItemType Directory -Force $Out -ErrorAction Stop | Out-Null
-    Copy-Item -Force -ErrorAction Stop (Join-Path $dist $name) (Join-Path $Out $name)
-    [IO.File]::WriteAllText((Join-Path $Out "Scry-$version-SHA256SUMS.txt"), $sums)
-    Write-Host "   also: $(Join-Path $Out $name)"
+    # Builds of one version stay apart by the build number.
+    $kept = "Scry-$version-windows-x64.msi"
+    Copy-Item -Force -ErrorAction Stop (Join-Path $dist $name) (Join-Path $Out $kept)
+    [IO.File]::WriteAllText((Join-Path $Out "Scry-$version-SHA256SUMS.txt"), "$hash  $kept`n")
+    Write-Host "   also: $(Join-Path $Out $kept)"
 }
 Write-Host "   sha256 $hash"

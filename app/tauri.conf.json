@@ -51,6 +51,11 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
     "publisher": "Scry contributors",
     "category": "Utility",
-    "shortDescription": "Keyboard launcher with homelab integrations"
+    "shortDescription": "Keyboard launcher with homelab integrations",
+    "windows": {
+      "wix": {
+        "upgradeCode": "163883bd-13d3-50ac-8f41-0e76e7cb6c9c"
+      }
+    }
   }
 }

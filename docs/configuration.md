@@ -230,6 +230,25 @@ timeout = "10m"
 path = 'C:\Users\me\.local\bin\claude.exe'
 ```
 
+## `[update]`
+
+Automatic updates from Scry's releases on GitHub (see [installation](installation.md#automatic-updates)).
+Scry looks every `interval_hours` after the last successful check (remembered across restarts),
+never earlier than a minute after the start, tells you once per version (notification and tray
+entry) and installs only after you confirm.
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Look for new versions automatically. "Check now" on the settings page works either way. |
+| `channel` | `"stable"` | `"stable"`: releases only; `"prerelease"`: also prereleases (`-rc.1`, …). |
+| `interval_hours` | `6` | Hours between two checks (1–720; a value outside is clamped, warning). After a failed check, Scry tries again after 2 minutes, doubling up to 6 hours. |
+
+```toml
+[update]
+channel = "prerelease"
+interval_hours = 24
+```
+
 ## `[providers.<id>]`
 
 Overrides for one provider, e.g. `[providers.files]`.

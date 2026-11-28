@@ -17,6 +17,7 @@ mod sources;
 mod state;
 mod status;
 mod tray;
+mod updates;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +66,7 @@ pub fn fatal(error: &StartError) {
 /// Command line options.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Args {
+    /// Started quietly in the tray (at sign-in, or by the installer after an update).
     autostart: bool,
     settings: bool,
     query: Option<String>,
@@ -76,6 +78,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     for a in args.into_iter().skip(1) {
         match a.as_str() {
             scry_win::autostart::AUTOSTART_ARG => out.autostart = true,
+            // The installer's start after an update (see `updates::restarted_as_user`).
+            scry_update::restart::AFTER_UPDATE_ARG => out.autostart = true,
             "--settings" => out.settings = true,
             _ => rest.push(a),
         }
@@ -114,6 +118,13 @@ pub fn run() -> Result<(), StartError> {
         default_hook(info);
     }));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Scry starting");
+
+    // Started elevated by the installer after an update: start again with the user's rights
+    // and end here, before single instance, tray and IPC exist.
+    if updates::restarted_as_user(std::env::args().skip(1)) {
+        LOG_GUARD.lock().take();
+        return Ok(());
+    }
 
     let history = match History::open(
         &paths.data_dir.join("history.sqlite3"),
@@ -202,6 +213,9 @@ pub fn run() -> Result<(), StartError> {
         tray_language: Mutex::new(""),
         twitch_sign_ins: Mutex::new(std::collections::HashMap::new()),
         quitting: AtomicBool::new(false),
+        updater: std::sync::OnceLock::new(),
+        update_available: Mutex::new(None),
+        update_toast: Mutex::new(None),
         ipc_shutdown: tokio_util::sync::CancellationToken::new(),
         ai,
     });
@@ -268,6 +282,10 @@ pub fn run() -> Result<(), StartError> {
             commands::ai_copy,
             commands::ai_open_terminal,
             commands::ai_check,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install,
+            updates::update_open_page,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -302,6 +320,7 @@ pub fn run() -> Result<(), StartError> {
                 launcher::style(&state, &w, ui.backdrop, ui.theme == "dark");
             }
             tray::create(&handle)?;
+            updates::start(&handle, &state);
 
             // Follow Windows when theme, accent or display language change.
             let theme_handle = handle.clone();
@@ -416,6 +435,13 @@ mod tests {
         assert_eq!(args(&[]), Args::default());
         assert!(args(&["--autostart"]).autostart);
         assert!(args(&["--settings"]).settings);
+        // The installer's start after an update and the copy Scry then starts with the user's
+        // rights: both quiet, never a query.
+        let after = args(&[scry_update::restart::AFTER_UPDATE_ARG]);
+        assert!(after.autostart && after.query.is_none());
+        let restarted: Vec<&str> = scry_update::restart::RESTARTED_ARGS.split(' ').collect();
+        let restarted = args(&restarted);
+        assert!(restarted.autostart && restarted.query.is_none());
         assert_eq!(args(&["px", "web"]).query.as_deref(), Some("px web"));
     }
 }

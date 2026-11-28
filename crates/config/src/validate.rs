@@ -29,6 +29,7 @@ pub(crate) fn validate(config: &mut Config, ctx: &mut LoadContext<'_>, integrati
     vault(config, ctx);
     local(config, ctx);
     ai(config, ctx);
+    update(config, ctx);
     providers(config, ctx);
     if integrations {
         config.integrations.validate(ctx);
@@ -155,6 +156,16 @@ fn actions(config: &mut Config, ctx: &mut LoadContext<'_>) {
         &mut a.audit_retention,
         Dur::secs(86_400),
         Dur::secs(3650 * 86_400),
+    );
+}
+
+fn update(config: &mut Config, ctx: &mut LoadContext<'_>) {
+    clamp(
+        ctx,
+        &["update", "interval_hours"],
+        &mut config.update.interval_hours,
+        crate::update::MIN_UPDATE_INTERVAL_HOURS,
+        crate::update::MAX_UPDATE_INTERVAL_HOURS,
     );
 }
 
@@ -790,6 +801,26 @@ fn clamp_dur(ctx: &mut LoadContext<'_>, path: &[&str], v: &mut Dur, lo: Dur, hi:
 #[cfg(test)]
 mod tests {
     use crate::load::{Severity, load_str};
+
+    #[test]
+    fn update_defaults_and_repairs() {
+        let l = load_str("");
+        assert_eq!(l.config.update, crate::Update::default());
+        assert!(l.config.update.enabled);
+        assert_eq!(l.config.update.channel, crate::UpdateChannel::Stable);
+        let l = load_str("[update]\nchannel = \"prerelease\"\ninterval_hours = 0\n");
+        assert_eq!(l.config.update.channel, crate::UpdateChannel::Prerelease);
+        assert_eq!(l.config.update.interval_hours, 1);
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.path == "update.interval_hours" && d.code == Some("out-of-range")),
+            "{:?}",
+            l.diagnostics
+        );
+        let l = load_str("[update]\ninterval_hours = 1000\n");
+        assert_eq!(l.config.update.interval_hours, 720);
+    }
 
     #[test]
     fn ai_defaults_and_repairs() {

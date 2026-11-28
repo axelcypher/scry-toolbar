@@ -191,10 +191,13 @@ fn every_command_is_granted_only_where_it_is_needed() {
     let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
     let from = lib.find("generate_handler![").unwrap();
     let to = from + lib[from..].find("])").unwrap();
-    let handled: BTreeSet<String> = lib[from..to]
-        .split("commands::")
-        .skip(1)
-        .map(|s| s.split(',').next().unwrap().trim().to_owned())
+    // Entries are module paths (`commands::search`, `updates::update_status`); the command is
+    // the last segment.
+    let handled: BTreeSet<String> = lib[from + "generate_handler![".len()..to]
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.rsplit("::").next().unwrap().to_owned())
         .collect();
     assert_eq!(declared, handled, "build.rs and generate_handler! differ");
 

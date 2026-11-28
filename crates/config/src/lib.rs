@@ -17,6 +17,7 @@ pub mod local;
 pub mod model;
 pub mod secret_ref;
 pub mod types;
+pub mod update;
 pub mod validate;
 pub mod watch;
 
@@ -30,6 +31,7 @@ pub use local::{Apps, Files, Obsidian, ObsidianVault, Web, WebEngine};
 pub use model::*;
 pub use secret_ref::{SecretRef, SecretRefError};
 pub use types::{Color, HttpUrl, Tls};
+pub use update::{Update, UpdateChannel};
 pub use validate::{check_keyword, validate_config};
 pub use watch::{ConfigWatcher, ReloadEvent, watch};
 

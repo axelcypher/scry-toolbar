@@ -98,6 +98,9 @@ pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
         &state.paths.data_dir,
     ));
     *state.secrets.write() = Secrets::new(state.store.clone(), config.vault.as_ref());
+    if let Some(updater) = state.updater.get() {
+        updater.configure(config.update.clone());
+    }
     register_providers(app, state);
     register_hotkey(state);
     sync_autostart(state, &config);

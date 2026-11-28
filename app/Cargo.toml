@@ -33,6 +33,7 @@ scry-local.workspace = true
 scry-net.workspace = true
 scry-secrets.workspace = true
 scry-status.workspace = true
+scry-update.workspace = true
 scry-win.workspace = true
 tokio-util.workspace = true
 indexmap.workspace = true

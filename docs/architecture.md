@@ -42,13 +42,14 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 | `scry-net` | common, config | HTTP client per system: timeouts, retries of idempotent requests, TLS trust (Windows store, CA file, pinning), response size limits, classified errors without secrets. |
 | `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2), environment. |
 | `scry-core` | common, config, net, secrets | Domain model, keyword routing, ranking with frecency, concurrent streaming search, action policy, confirmation, audit log, history. |
-| `scry-win` | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme. |
+| `scry-win` | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme, notifications (toasts), starting a program with the user's normal rights through Explorer (`unelevated`). |
 | `scry-local` | config, core, win (Windows only) | Local providers: applications, files (Everything), Obsidian, calculator, web search, system commands, windows, recently copied. Platform-neutral logic behind small traits (`AppCatalog`, `FileIndex`, `SystemControl`, `WindowSource`), Windows backends in `*_win.rs`. |
 | `scry-integrations` *(phases 4–5)* | core, net, secrets, … | One module per homelab system. |
 | `scry-ai` | config, core, win (Windows only) | Claude Code and Codex through their command line programs: locating, argument vectors, JSON line parsers, the runner (job object, limits), conversations in memory, the launcher providers `ai`, `cc`, `cx`. |
 | `scry-status` | core | Status hub: polling, confirmation of bad states, history, snapshots. |
 | `scry-ipc` | – | The protocol between `scry.exe` and `scryctl` and its transport: the per-user named pipe with its security checks. |
 | `scry-cli` | common, config, ipc, secrets | `scryctl`. |
+| `scry-update` | config, net, secrets | Automatic updates: release selection (SemVer, channel, both assets present; one test, `ReleaseInfo::offered`, for the selection, `update.json` and the installation), schedule, the update task (check, download through the GitHub API with an optional token, SHA-256 check, `msiexec`), `update.json`, and whether a Scry started after an update must restart with the user's rights (`restart.rs`). Windows parts (installed with the MSI? elevated? `msiexec`) in `win.rs`; everything else is tested with fakes. |
 | `app/` | everything above | Tauri glue: commands, events, windows, tray. |
 
 `scry-core` knows no concrete provider; it uses `scry-net` and `scry-secrets` only to translate
@@ -171,4 +172,5 @@ Details and the exact command lines: [AI tools](ai.md).
 | Focus stealing rules | `SetForegroundWindow` after the hotkey; fallbacks: attach to the foreground thread's input, then an empty Alt key stroke. |
 | Fullscreen games | `SHQueryUserNotificationState` plus a monitor-covering, caption-less foreground window; `general.fullscreen` decides. |
 | Autostart | `HKCU\…\Run`, respecting the user's choice in `StartupApproved`. |
+| Restart after an update | The MSI starts Scry with `--after-update`, possibly elevated (from the installation). Elevated and with that marker, Scry starts itself again through the desktop's Explorer (`IShellDispatch2::ShellExecute`, `scry_win::unelevated`) with `--autostart` and ends, before single instance, tray and IPC; on failure it keeps running and logs a warning. The decision is `scry_update::restart::restart_unelevated`. Not yet measured on Windows. |
 | Multiple monitors / DPI | Opens on the monitor chosen by `general.position`, sized for its DPI. |

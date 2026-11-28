@@ -14,6 +14,7 @@ use crate::integrations::Integrations;
 use crate::local::{Apps, Files, Obsidian, Web};
 use crate::secret_ref::SecretRef;
 use crate::types::{Color, HttpUrl, Tls};
+use crate::update::Update;
 
 /// Current version of the configuration format.
 pub const CONFIG_VERSION: u32 = 1;
@@ -57,6 +58,9 @@ pub struct Config {
     /// Connections to homelab systems.
     #[serde(default)]
     pub integrations: Integrations,
+    /// Automatic updates.
+    #[serde(default)]
+    pub update: Update,
 }
 
 fn version() -> u32 {
@@ -79,6 +83,7 @@ impl Default for Config {
             ai: Ai::default(),
             providers: IndexMap::new(),
             integrations: Integrations::default(),
+            update: Update::default(),
         }
     }
 }

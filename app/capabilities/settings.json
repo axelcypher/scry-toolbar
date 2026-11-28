@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "The settings window edits the configuration, Scry's own credentials (scry/ only) and shows diagnostics and the audit log.",
+  "description": "The settings window edits the configuration, Scry's own credentials (scry/ only), shows diagnostics and the audit log, and checks for and installs updates (only the version offered, only release pages of Scry are opened).",
   "windows": ["settings"],
   "permissions": [
     "core:event:default",
@@ -28,6 +28,10 @@
     "allow-open-location",
     "allow-local-status",
     "allow-settings-pick-path",
-    "allow-ai-check"
+    "allow-ai-check",
+    "allow-update-status",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-update-open-page"
   ]
 }

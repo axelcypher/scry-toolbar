@@ -72,6 +72,9 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release | 1 | 7.9 | nicht bestanden | [phase-7-attempt-1.md](phase-7-attempt-1.md) |
 | 7 – Status IPC, release | 2 | 8.6 | bestanden | [phase-7-attempt-2.md](phase-7-attempt-2.md) |
 | 7 – Status IPC, release (Nachtrag) | 3 | 8.8 | bestanden | [phase-7-attempt-3.md](phase-7-attempt-3.md) |
+| 7 – Status IPC, release (Nachtrag, Auto-Update) | 4 | 8.8 | bestanden | [phase-7-attempt-4.md](phase-7-attempt-4.md) |
+| 7 – Status IPC, release (Nachtrag, Auto-Update, Behebung P7v4) | 5 | 9.0 | bestanden | [phase-7-attempt-5.md](phase-7-attempt-5.md) |
+| 7 – Status IPC, release (Nachtrag, Befunde des Code-Reviews des Updaters) | 6 | 8.8 | bestanden | [phase-7-attempt-6.md](phase-7-attempt-6.md) |
 
 ## Offene Punkte
 
@@ -875,3 +878,40 @@ Integrität öffnen lassen). Offen (Niedrig): die Abweisung kommt oft nicht an (
 `REQUEST_TIMEOUT` gleich der Frist von `scryctl` (P7v3-N2); Kleinigkeiten (P7v3-N3); aus Versuch
 2 die Signier-Secrets während `release.ps1`, `scryctl settings <unbekannt>`, Tests für
 `verify_client`/`verify_server`. Reviewer-Tests: `review-tests/phase-7-attempt-3.rs`.
+
+**Phase 7 (Stand nach Versuch 4, Nachtrag Auto-Update, Note 8.8):** bestanden. Geprüft wurde
+`18f6fcc..6201399` (Crate `scry-update`, Seite „Updates“, Tray, Benachrichtigung,
+Release-Workflow). Offen (Niedrig): Auswahl, `is_genuine` und `offered` prüfen nicht dasselbe
+(P7v4-N1); ob das von `AUTOLAUNCHAPP` neu gestartete Scry mit normalen Rechten läuft, ist
+ungemessen, bestätigt wäre es hoch (P7v4-N2); Kleinigkeiten (P7v4-N3). P7v2-N2 unberührt.
+Reviewer-Tests: `review-tests/phase-7-attempt-4.rs`, `review-tests/phase-7-attempt-4.test.ts`.
+Nach dem Review behoben, nicht nachgeprüft (`13c9c14`): P7v4-N1 (eine Prüfung
+`ReleaseInfo::offered` für Auswahl, `update.json` und Installation; Tag genau `v<version>`,
+Vorabversion am Versionszusatz erkannt); P7v4-N2 abgesichert, ohne sich auf den Installer zu
+verlassen (Neustart mit `--after-update`; erhöht startet Scry sich über den Explorer des Desktops
+mit normalen Rechten neu und endet vor Single-Instance, Tray und IPC; scheitert das, läuft es mit
+Warnung weiter). Auf Windows noch zu messen: mit welchen Rechten `AUTOLAUNCHAPP` startet und ob
+danach genau ein Scry mit normalen Rechten läuft. P7v4-N3 (Doku zur ersten Prüfung, Hinweis bei
+3010, Release-Seite statt „installieren“ auf Seite und im Tray, Fokus im Dialog, `hex` und
+Prüfung der Release-Seite zusammengeführt, Fehlercodes aus dem Rust-Code). Reviewer-Tests
+übernommen nach `crates/update/tests/review_phase7_v4.rs` und
+`ui/src/review/phase-7-attempt-4.test.ts`.
+
+**Phase 7 (Stand nach Versuch 5, Nachtrag Auto-Update, Note 9.0):** bestanden. Geprüft wurde
+`13c9c14`. P7v4-N1 bis N3 behoben und nachgeprüft; P7v4-N2 (Neustart mit Nutzerrechten über den
+Desktop-Explorer) nur im Code, auf Windows noch zu messen (Rechte von `LaunchApplication`, genau
+ein unerhöhtes Scry danach, ohne laufenden Explorer). Offen (Niedrig): nach der Frist von 10 s kann
+ein später Explorer-Start ein zweites Scry neben dem erhöhten starten (P7v5-N1); ein Zweitstart mit
+`--autostart`/`--after-update` öffnet den Launcher (P7v5-N2); Kleinigkeiten (P7v5-N3).
+Reviewer-Tests: `review-tests/phase-7-attempt-5.rs`, `review-tests/phase-7-attempt-5.test.ts`.
+
+**Phase 7 (Stand nach Versuch 6, Nachtrag Code-Review des Updaters, Note 8.8):** bestanden.
+Geprüft wurde `ebd0a59` (sieben Befunde des Code-Reviews von PR #17: ETag je laufender Version,
+direkter Download mit Frist und Fortschritt, Exit-Code 3010 bis zum Neustart von Windows gemerkt,
+erster Status auf einem Blocking-Thread, vorzeitige Prüfung ohne Fehlerzähler, Redirect ohne
+Location, zwei neue Fehlercodes). Gleich danach behoben: P7v6-N1 (nach dem Neustart von Windows mit
+alter Version wird ohne ETag gefragt; der Fake-Server beachtet jetzt `If-None-Match`) und aus
+P7v6-N2 die Reihenfolge `publish()` vor `notify`; die Reviewer-Tests laufen in
+`crates/update/src/updater/tests.rs`. Offen (Niedrig): P7v5-N1, P7v5-N2, Rest von P7v5-N3; aus
+P7v6-N2 die Meldung mit der restlichen Frist beim zweiten Download-Schritt und die Startzeit über
+die Systemuhr (auf Windows mit Schnellstart und Ruhezustand mitzumessen).

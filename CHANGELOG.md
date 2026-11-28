@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Automatic updates
+
+- New crate `scry-update`, after Tessera's updater: Scry looks for a new release on GitHub every
+  `update.interval_hours` (default 6) after the last check, at the earliest a minute after the
+  start, announces a version once (Windows notification, tray entry *Install update x.y.z …*,
+  tooltip) and installs it only after confirmation: download, SHA-256 check against
+  `SHA256SUMS.txt`, `msiexec /passive`; the installer closes Scry and starts it again in the
+  tray.
+- Private repository: an optional token from the Credential Manager entry
+  `latinum/github/releases`, sent only to `api.github.com`; downloads follow GitHub's redirect
+  to its storage hosts without the token. German errors for a missing, invalid or unauthorised
+  token and for GitHub's rate limit.
+- Settings page *Updates*: quick choice Off / Releases / Prereleases, status card (installed
+  and found version, progress, last error, access line with the `cmdkey` command, "Check now",
+  "Install …", release page), check interval, and a confirmation with the release notes.
+- Copies not installed with the MSI (and an elevated Scry) only point to the release page; page
+  and tray then say *x.y.z on the release page …* instead of *Install …*.
+- After an update, a Scry the installer started elevated (`--after-update`) starts itself again
+  through Explorer with the user's normal rights, before tray and IPC; on failure it keeps
+  running and logs a warning (still to be measured on Windows).
+- Exit code 3010: the page says that Windows must be restarted to finish the installation, and
+  the version is not offered again until Windows was started again (also after a restart of
+  Scry alone).
+- Code review of the updater: the release list's `ETag` only counts for the running version it
+  was selected for (after a downgrade an update is offered again); an installer the API serves
+  itself gets the download's deadline and progress; a failed "Check now" no longer lengthens the
+  retries; the first status is read on a background thread, not during the start; German texts
+  for two more errors.
+- A release is offered only with its tag exactly `v<version>`, and a prerelease never in the
+  stable channel, also when `update.json` says otherwise (one test for the selection, the state
+  file and the installation).
+- The confirmation dialog keeps the keyboard focus and gives it back when it closes.
+- New configuration section `[update]` (`enabled`, `channel`, `interval_hours`).
+- Releases: the installer is now named `Scry-<version>-windows-x64.msi` (app version, without
+  the build number); the workflow checks that it and `SHA256SUMS.txt` are there before
+  publishing. The MSI's upgrade code is written down in `tauri.conf.json`.
+
 ### The launcher stays on the screen
 
 - The window is no taller than its monitor's work area: growing past its bottom edge, it moves

@@ -224,6 +224,36 @@ The MSI installs per machine into `C:\Program Files\Scry` and adds that folder t
 then the MSI when a certificate is provided (`SCRY_SIGN_PFX`), see
 [releasing](docs/releasing.md). `dist/SHA256SUMS.txt` lists the checksum of the MSI.
 
+## Updates
+
+Scry's updater (`crates/update`, see [installation](docs/installation.md#automatic-updates))
+installs nothing without the user's confirmation and only from `axelcypher/scry-toolbar`:
+
+- A release counts only with the tag `v<version>`, the installer `Scry-<version>-windows-x64.msi`
+  and `SHA256SUMS.txt` uploaded under exactly these names; download addresses of the release
+  must be the repository's own. The same checks run again on what `update.json` remembers.
+- The MSI must match its line in `SHA256SUMS.txt` and the size GitHub states; it is held open
+  without write or delete sharing from the final check until `msiexec` (by its full path in
+  `System32`) has ended, so it cannot be swapped in between. Answers are size-limited (API 4 MiB,
+  checksums 64 KiB, installer 512 MiB).
+- **GitHub token.** Optional, from the Credential Manager entry `latinum/github/releases`
+  (outside `scry/`, so the settings page "Credentials" neither shows nor changes it). It is held
+  as `SecretString`, sent as `Authorization: Bearer` only to `api.github.com`, never logged and
+  never written to `update.json`. Redirects are not followed automatically: a download
+  redirect is accepted only to https on `objects.githubusercontent.com`,
+  `release-assets.githubusercontent.com` or `github-releases.githubusercontent.com` (no user
+  info, no port) and requested there without the token.
+- Known limit: `update.json` remembers the asset addresses of the release found
+  (`…/releases/assets/<id>`); an attacker who can write that file could point them to another
+  asset of the same repository. The installer would still have to match the checksum listed for
+  the exact file name, and whoever can write `%LOCALAPPDATA%\Scry` can change Scry anyway.
+- A Scry running with administrator rights refuses to start the installer.
+- The installer starts Scry again from inside the (elevated) installation. A Scry started that
+  way (`--after-update`) and elevated starts itself again through the desktop's Explorer with
+  the user's normal rights and ends before it opens its IPC pipe or registers hotkeys, so the
+  launcher does not start programs elevated after an update. If that fails, it keeps running
+  elevated with a warning in the log (and installs no update). Not yet measured on Windows.
+
 ## Reporting a vulnerability
 
 This is a personal project. Please open a private security advisory on the GitHub repository
