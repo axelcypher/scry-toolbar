@@ -72,6 +72,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release | 1 | 7.9 | nicht bestanden | [phase-7-attempt-1.md](phase-7-attempt-1.md) |
 | 7 – Status IPC, release | 2 | 8.6 | bestanden | [phase-7-attempt-2.md](phase-7-attempt-2.md) |
 | 7 – Status IPC, release (Nachtrag) | 3 | 8.8 | bestanden | [phase-7-attempt-3.md](phase-7-attempt-3.md) |
+| 7 – Status IPC, release (Nachtrag, Auto-Update) | 4 | 8.8 | bestanden | [phase-7-attempt-4.md](phase-7-attempt-4.md) |
 
 ## Offene Punkte
 
@@ -875,3 +876,10 @@ Integrität öffnen lassen). Offen (Niedrig): die Abweisung kommt oft nicht an (
 `REQUEST_TIMEOUT` gleich der Frist von `scryctl` (P7v3-N2); Kleinigkeiten (P7v3-N3); aus Versuch
 2 die Signier-Secrets während `release.ps1`, `scryctl settings <unbekannt>`, Tests für
 `verify_client`/`verify_server`. Reviewer-Tests: `review-tests/phase-7-attempt-3.rs`.
+
+**Phase 7 (Stand nach Versuch 4, Nachtrag Auto-Update, Note 8.8):** bestanden. Geprüft wurde
+`18f6fcc..6201399` (Crate `scry-update`, Seite „Updates“, Tray, Benachrichtigung,
+Release-Workflow). Offen (Niedrig): Auswahl, `is_genuine` und `offered` prüfen nicht dasselbe
+(P7v4-N1); ob das von `AUTOLAUNCHAPP` neu gestartete Scry mit normalen Rechten läuft, ist
+ungemessen, bestätigt wäre es hoch (P7v4-N2); Kleinigkeiten (P7v4-N3). P7v2-N2 unberührt.
+Reviewer-Tests: `review-tests/phase-7-attempt-4.rs`, `review-tests/phase-7-attempt-4.test.ts`.
