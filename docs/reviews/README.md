@@ -784,7 +784,6 @@ Offen (Niedrig):
 Reviewer-Tests: `review-tests/phase-5-attempt-9.rs` (nach
 `crates/integrations/tests/review_phase5_v9.rs`): 4 Gegenproben, 1 Messung (N1).
 
-
 **Phase 5, Nachtrag Twitch-Token-Erneuerung (Stand nach Versuch 10, Note 8.8):** bestanden.
 Geprüft wurde `fb237a4`: Die Erneuerung läuft in einem eigenen Task und übersteht den Abbruch der
 Suche; eine abgelehnte Erneuerung löscht keinen inzwischen erneuerten Eintrag. Nach dem Review
@@ -793,6 +792,9 @@ die Protokollierung des Löschens auf `info`; die Reviewer-Tests laufen als
 `crates/integrations/tests/review_phase5_v10.rs`. Offen (Niedrig): P5v10-N1 (Nebenwirkungen nach
 einer abgebrochenen Suche), der Rest von P5v10-N2 (Schreib- und Lesefehler, enges Fenster zwischen
 zwei Prozessen) und P5v10-N4 (gemeinsamer Sperrname und feste Wartezeiten in den Unit-Tests).
+Aus dem anschließenden Code-Review (Note 2) behoben: Ein Lesefehler nach einer abgelehnten Erneuerung löscht den Eintrag nicht mehr, der Fall „inzwischen
+abgemeldet“ ist getestet, die Doku nennt alle verbleibenden Verlustfälle.
+
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
 `4448dc4` behoben. P6v2-M1 ist mit `d3ad31e` weitgehend behoben:

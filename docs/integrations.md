@@ -770,10 +770,12 @@ and its refresh token are kept in the Windows Credential Manager under `scry/twi
 never in `scry.toml`; Scry renews the token by itself (every renewal stores the new pair, as
 Twitch accepts a refresh token once; the search, the connection check, signing in and signing
 out never overlap for one entry). A renewal runs to its end even when the search that started
-it has ended (time limit, next key press), so the new pair is always stored. Only an answer that
-never arrives (no network, Twitch slower than 10 seconds) can still lose a pair. As Twitch asks of every app, Scry has the token confirmed
+it has ended (time limit, next key press). A pair can still be lost when Twitch renews but its
+answer does not arrive (the connection breaks, or Twitch is slower than the entry's `timeout`,
+10 seconds by default), when the Credential Manager cannot store it, or when Scry ends during the
+renewal. As Twitch asks of every app, Scry has the token confirmed
 (`validate`) before the first list and then hourly. If Twitch no longer accepts the refresh token
-(Scry not used for 30 days, or access removed on twitch.tv), the entry is deleted at once (unless it holds a newer pair by then, which is used): the
+(Scry not used for 30 days, or access removed on twitch.tv), the entry is deleted at once (in the rare case that it holds a newer pair by then, that one is used): the
 search says the sign-in has expired, the card offers *Sign in to Twitch* again, and the token is
 not sent again. **Sign out** revokes the tokens at Twitch and deletes the entry; from the next fetch
 (within 30 seconds) the search shows no list of that account any more. Renaming or removing a Twitch entry leaves its

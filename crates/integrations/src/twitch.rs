@@ -563,17 +563,17 @@ impl Renewer {
             }
             // A refresh token that is used up or revoked: only a new sign-in helps. The entry
             // goes, so nothing asks Twitch with it again and the settings window offers to sign
-            // in. Unless the entry holds another refresh token by now (renewed meanwhile, e.g.
-            // by a second Scry during an update): its pair is used.
+            // in. Unless the entry holds another refresh token by now (rare: written by another
+            // process meanwhile): its pair is used. An entry that cannot be read is kept.
             Err(e) if matches!(e.http_status(), Some(400 | 401)) => {
                 tracing::debug!(error = %e, "Twitch refresh token refused");
-                match Session::read(&self.ctx, &self.target) {
-                    Ok(Some(now)) if now.refresh != s.refresh => {
+                match Session::read(&self.ctx, &self.target)? {
+                    Some(now) if now.refresh != s.refresh => {
                         tracing::debug!("Twitch sign-in renewed elsewhere; using that one");
                         return Ok(now);
                     }
-                    Ok(None) => return Err(signed_out(&self.ctx, false)),
-                    _ => {}
+                    None => return Err(signed_out(&self.ctx, false)),
+                    Some(_) => {}
                 }
                 tracing::info!("Twitch refused the refresh token; the sign-in is removed");
                 if let Err(e) = self.ctx.secrets.store().delete(&self.target) {
@@ -1752,6 +1752,34 @@ mod tests {
         assert_eq!(search.await.unwrap().unwrap(), 2);
         let s = Session::read(&ctx, "scry/twitch/me").unwrap().unwrap();
         assert_eq!(s.refresh.expose(), "other-refresh");
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_during_a_refused_renewal_says_not_signed_in() {
+        // The entry was removed (signed out elsewhere) while Twitch refused the refresh token:
+        // the search says "not signed in", not "expired".
+        let server = MockServer::start().await;
+        let ctx = ctx(false);
+        store(&ctx, "old-access", "used-refresh", 0);
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .set_body_raw(r#"{"status":400}"#, "application/json")
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let t = Twitch::with_endpoints(cfg(), ctx.clone(), &endpoints(&server), None).unwrap();
+        let search = {
+            let t = Arc::clone(&t);
+            tokio::spawn(async move { t.inventory().await.map(|_| ()) })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        ctx.secrets.store().delete("scry/twitch/me").unwrap();
+        let e = search.await.unwrap().unwrap_err();
+        assert_eq!(e.code.as_deref(), Some("twitch-signed-out"));
+        assert!(e.message.contains("Not signed in"), "{}", e.message);
     }
 
     #[tokio::test]
