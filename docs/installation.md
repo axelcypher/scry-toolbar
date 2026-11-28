@@ -2,10 +2,10 @@
 
 ## With the installer
 
-1. Run `Scry_<version>_x64_en-US.msi` (from a release, or built with
+1. Run `Scry-<version>-windows-x64.msi` (from a release, or built with
    [`scripts/release.ps1`](releasing.md)). The installer is not signed yet: Windows SmartScreen
    may ask once ("More info" → "Run anyway"). Compare the file with `SHA256SUMS.txt` first:
-   `Get-FileHash .\Scry_0.1.0_x64_en-US.msi`.
+   `Get-FileHash .\Scry-0.1.0-windows-x64.msi`.
 2. It installs per machine into `C:\Program Files\Scry` (`scry.exe`, `scryctl.exe`), adds a Start
    menu entry and a desktop shortcut and puts the folder on the system `PATH`, so `scryctl` works
    in consoles opened afterwards and in the Tessera bar. Programs that were running during the
@@ -29,6 +29,50 @@ Start menu entry and the `PATH` entry. Scry's own files stay and can be deleted 
 | History, audit log, logs, cache | `%LOCALAPPDATA%\Scry` |
 | Credentials | Windows Credential Manager, entries `scry/…` (`scryctl secrets list`, or the settings page "Credentials") |
 | Autostart | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Scry` (switch off `general.autostart` before removing Scry, or delete the value) |
+
+## Automatic updates
+
+Scry looks for a new version on GitHub about a minute after the start and then every 6 hours
+(page *Updates* in the settings, section [`[update]`](configuration.md#update)). A version found
+for the first time is announced once: a Windows notification, the tray entry *Install update
+x.y.z …* and a note in the tray tooltip. Nothing is installed without your confirmation.
+
+**Installing.** *Install …* (on the settings page, in the tray or by clicking the notification)
+shows the installed and the new version with the release notes. *Install now* downloads the
+MSI, checks it against `SHA256SUMS.txt` of the release (and its size), keeps it locked against
+changes and starts `msiexec /i … /passive /norestart`. Windows asks for administrator rights;
+the installer closes Scry, replaces it and starts it again quietly in the tray
+(`AUTOLAUNCHAPP`, started with `--autostart`). Cancelling the prompt leaves the update offered.
+The installer and its log (`install-<version>.log`) are kept in `%LOCALAPPDATA%\Scry\updates`
+until the next update; what the updater remembers (last check, the release found, which
+version was announced) is in `%LOCALAPPDATA%\Scry\update.json`.
+
+**Access token.** While the repository is private, GitHub shows its releases only with a
+token. Store a fine-grained token with *Contents: Read* on `axelcypher/scry-toolbar` in the
+Windows Credential Manager; `cmdkey` asks for it, so it does not end up in the shell history:
+
+```powershell
+cmdkey /generic:latinum/github/releases /user:token /pass
+```
+
+Scry reads the entry at each check and sends the token only to `api.github.com`; the download
+itself is redirected to GitHub's storage (`objects.githubusercontent.com`,
+`release-assets.githubusercontent.com` or `github-releases.githubusercontent.com`, https only)
+and fetched there without the token. The token is never logged or written to `update.json`;
+the settings page shows only whether one is used. Without a token, a private repository gives
+"The repository is private: store a token …"; a token without access, "The token has no access
+to axelcypher/scry-toolbar"; an expired one, "invalid or expired"; 403/429 mean GitHub's limit
+of requests per hour.
+
+**Copies without the installer** (built with `cargo`, or copied elsewhere) are recognised: Scry
+asks Windows Installer for the folder of the installed product (by its upgrade code) and
+compares it with the folder of the running `scry.exe`. Such a copy only shows the new version
+and opens the release page. A Scry that runs with administrator rights does not start the
+installer either.
+
+Not yet verified on a real Windows installation: that the installer's Restart Manager closes
+the running Scry (it ends on `WM_ENDSESSION`), that `AUTOLAUNCHAPP` starts it again, and the
+notification (it needs the Start menu entry of the MSI, which carries Scry's app ID).
 
 ## Without the installer
 

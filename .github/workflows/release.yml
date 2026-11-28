@@ -114,7 +114,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          # Scry's updater looks for exactly these two files (docs/releasing.md).
+          msi="dist/Scry-${TAG#v}-windows-x64.msi"
+          test -f "$msi" || { echo "missing $msi" >&2; exit 1; }
+          grep -q "  Scry-${TAG#v}-windows-x64.msi\$" dist/SHA256SUMS.txt || { echo "SHA256SUMS.txt does not list $msi" >&2; exit 1; }
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" dist/*.msi dist/SHA256SUMS.txt \
+          gh release create "$TAG" "$msi" dist/SHA256SUMS.txt \
             --title "Scry ${TAG#v}" --generate-notes $pre

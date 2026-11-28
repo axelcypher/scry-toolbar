@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Automatic updates
+
+- New crate `scry-update`, after Tessera's updater: Scry looks for a new release on GitHub about
+  a minute after the start and then every `update.interval_hours` (default 6), announces a
+  version once (Windows notification, tray entry *Install update x.y.z …*, tooltip) and
+  installs it only after confirmation: download, SHA-256 check against `SHA256SUMS.txt`,
+  `msiexec /passive`; the installer closes Scry and starts it again in the tray.
+- Private repository: an optional token from the Credential Manager entry
+  `latinum/github/releases`, sent only to `api.github.com`; downloads follow GitHub's redirect
+  to its storage hosts without the token. German errors for a missing, invalid or unauthorised
+  token and for GitHub's rate limit.
+- Settings page *Updates*: quick choice Off / Releases / Prereleases, status card (installed
+  and found version, progress, last error, access line with the `cmdkey` command, "Check now",
+  "Install …", release page), check interval, and a confirmation with the release notes.
+- Copies not installed with the MSI (and an elevated Scry) only point to the release page.
+- New configuration section `[update]` (`enabled`, `channel`, `interval_hours`).
+- Releases: the installer is now named `Scry-<version>-windows-x64.msi` (app version, without
+  the build number); the workflow checks that it and `SHA256SUMS.txt` are there before
+  publishing. The MSI's upgrade code is written down in `tauri.conf.json`.
+
 ### The launcher stays on the screen
 
 - The window is no taller than its monitor's work area: growing past its bottom edge, it moves

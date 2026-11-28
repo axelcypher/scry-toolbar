@@ -15,9 +15,11 @@ How a release is made, for maintainers. Users find the installer and how to use 
 3. runs the bundler for the MSI with a configuration overlay: `scryctl` as external binary,
    `packaging\sign.ps1` as `signCommand`, the WiX fragment `packaging\wix\path.wxs` that puts
    the install folder on the system `PATH`, and the MSI version (below),
-4. copies the MSI to `dist\Scry-<version>.<build>-windows-x64.msi` (replacing the one there) and
-   writes `dist\SHA256SUMS.txt`; with `-Out <folder>` (or `SCRY_BUILD_OUT`) also to that folder,
-   with `Scry-<version>.<build>-SHA256SUMS.txt`, where earlier builds stay:
+4. copies the MSI to `dist\Scry-<version>-windows-x64.msi` (replacing the one there; `<version>`
+   is the app version such as `0.2.0` or `0.2.0-rc.1`) and writes `dist\SHA256SUMS.txt` with
+   that name; with `-Out <folder>` (or `SCRY_BUILD_OUT`) also to that folder as
+   `Scry-<version>.<build>-windows-x64.msi` with `Scry-<version>.<build>-SHA256SUMS.txt`, where
+   earlier builds stay:
 
    ```powershell
    .\scripts\release.ps1 -Out D:\Builds
@@ -28,7 +30,8 @@ How a release is made, for maintainers. Users find the installer and how to use 
 | Where | Value |
 |---|---|
 | `Cargo.toml`, `app/tauri.conf.json`, `ui/package.json`, `scry --version`, the about page | `0.1.0` (a release may add a suffix such as `-rc.1`) |
-| MSI version (Windows' list of apps), file name | `0.1.0.<build>` |
+| MSI version (Windows' list of apps), file names in an `-Out` folder | `0.1.0.<build>` |
+| File name in `dist\` and in a release | `Scry-0.1.0-windows-x64.msi` (the app version, suffix included) |
 
 Windows Installer versions are numeric; the fourth field only tells builds apart. The build
 number is `SCRY_BUILD_NUMBER` when set (the release workflow passes its run number), else the
@@ -78,8 +81,26 @@ compare these services.
    runs `scripts\release.ps1` (signing when the secrets `SCRY_SIGN_PFX_BASE64` and
    `SCRY_SIGN_PASSWORD` exist; only that step sees them, and the certificate file is removed
    right after). The checkout keeps no token. A second job, the only one allowed to write to the
-   repository, publishes the MSI (`Scry-<version>.<run number>-windows-x64.msi`) and
-   `SHA256SUMS.txt` as a GitHub release, as a prerelease when
+   repository, checks that both files are there and that `SHA256SUMS.txt` names the MSI, and
+   publishes the MSI (`Scry-<version>-windows-x64.msi`) and `SHA256SUMS.txt` as a GitHub
+   release, as a prerelease when
    the version has a suffix such as `-rc.1`. Started by
    hand (*Actions → Release → Run workflow*), it builds and keeps the files as an artifact
    without publishing anything.
+
+## What the updater expects
+
+Scry's [automatic updates](installation.md#automatic-updates) offer a release only when all of
+this holds; anything else is skipped silently:
+
+- not a draft; the tag is `v<version>` with a SemVer version (`v0.2.0`, `v0.2.0-rc.1`); a
+  version with a suffix counts as a prerelease even if the release is not marked as one,
+- the assets `Scry-<version>-windows-x64.msi` and `SHA256SUMS.txt` are uploaded under exactly
+  these names, and `SHA256SUMS.txt` (`<sha256>  <file name>` per line) lists the MSI.
+
+The MSI must keep the upgrade code `{163883BD-13D3-50AC-8F41-0E76E7CB6C9C}`
+(`bundle.windows.wix.upgradeCode` in `app/tauri.conf.json`, the value Tauri derived from the
+product name before it was written down): Scry recognises an installed copy by it, and the
+installer replaces the old version through it. A test in `app/tests/update_capabilities.rs`
+keeps the two places in step.
+
