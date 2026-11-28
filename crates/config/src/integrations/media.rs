@@ -153,10 +153,11 @@ mod tests {
 
     #[test]
     fn an_entry_needs_a_client_id_and_takes_a_program() {
-        let l = load_str(
+        let streamlink = crate::test_abs(r"Program Files\Streamlink\bin\streamlink.exe");
+        let l = load_str(&format!(
             "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"abc123def456\"\n\
-             streamlink = 'C:\\Program Files\\Streamlink\\bin\\streamlink.exe'\n",
-        );
+             streamlink = '{streamlink}'\n",
+        ));
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
         let t = &l.config.integrations.twitch[0];
         assert_eq!(t.client_id, "abc123def456");
@@ -249,11 +250,12 @@ mod tests {
 
     #[test]
     fn a_bad_client_id_skips_the_entry_and_a_bad_program_is_a_warning() {
-        let l = load_str(
+        let script = crate::test_abs(r"tools\streamlink.cmd");
+        let l = load_str(&format!(
             "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"not a client id\"\n\n\
              [[integrations.twitch]]\nname = \"you\"\nclient_id = \"abc\"\nstreamlink = \"streamlink.cmd\"\n\n\
-             [[integrations.twitch]]\nname = \"them\"\nclient_id = \"abc\"\nstreamlink = 'C:\\tools\\streamlink.cmd'\n",
-        );
+             [[integrations.twitch]]\nname = \"them\"\nclient_id = \"abc\"\nstreamlink = '{script}'\n",
+        ));
         let names: Vec<_> = l
             .config
             .integrations

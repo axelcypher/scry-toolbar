@@ -4,6 +4,8 @@
 //! Timing-based checks use generous limits: the machine may be busy with other builds.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The tests that run the stand-in program are Windows-only; their helpers stay unused elsewhere.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -169,6 +171,8 @@ fn error_of(event: &AiEvent) -> &scry_ai::AiError {
     }
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_streams_an_answer_from_the_recorded_output() {
     let env = env(json!([{ "lines": fixture_lines("claude-answer.jsonl"), "delay_ms": 5 }]));
@@ -213,6 +217,8 @@ async fn claude_streams_an_answer_from_the_recorded_output() {
     assert!(!env.hub.is_running(id));
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn follow_ups_resume_the_session() {
     let env = env(json!([
@@ -236,6 +242,8 @@ async fn follow_ups_resume_the_session() {
     assert_eq!(env.hub.conversation(id).unwrap().exchanges.len(), 2);
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_runs_exec_and_resumes_its_thread() {
     // The second recording comes from a run with a shell; without file access its commands
@@ -286,6 +294,8 @@ async fn codex_runs_exec_and_resumes_its_thread() {
     assert_eq!(t.args, ["resume", "cccccccc-dddd-4eee-8fff-000000000000"]);
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_kept_sessions_follow_ups_carry_the_exchange() {
     let env = env_with(
@@ -307,6 +317,8 @@ async fn without_kept_sessions_follow_ups_carry_the_exchange() {
     assert_eq!(env.hub.terminal(id).unwrap_err().code, ErrorCode::NoSession);
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn questions_reach_the_program_verbatim_without_a_shell() {
     let env = env(json!([{ "lines": fixture_lines("claude-answer.jsonl") }]));
@@ -317,6 +329,8 @@ async fn questions_reach_the_program_verbatim_without_a_shell() {
     assert!(!env.dir.path().join("pwned.txt").exists());
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_ends_the_whole_process_tree() {
     let env = env(json!([{ "lines": [], "child": true, "hang": true }]));
@@ -345,6 +359,8 @@ async fn cancelling_ends_the_whole_process_tree() {
     ));
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_question_cancels_the_running_one() {
     let env = env(json!([
@@ -367,6 +383,8 @@ async fn a_new_question_cancels_the_running_one() {
     assert!(matches!(env.end(second, 0).await, AiEvent::Done { .. }));
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hanging_program_times_out() {
     let env = env_with(
@@ -381,6 +399,8 @@ async fn a_hanging_program_times_out() {
     assert!(started.elapsed() >= Duration::from_millis(2400));
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn login_and_limit_problems_are_recognised() {
     let env = env(json!([
@@ -401,6 +421,8 @@ async fn login_and_limit_problems_are_recognised() {
     assert_eq!(error_of(&env.end(d, 0).await).code, ErrorCode::NotLoggedIn);
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exit_codes_and_missing_answers() {
     let env = env(json!([
@@ -419,6 +441,8 @@ async fn exit_codes_and_missing_answers() {
     assert!(matches!(env.end(c, 0).await, AiEvent::Done { text, .. } if text == "Still fine."));
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn output_is_bounded() {
     let env = env(json!([
@@ -470,6 +494,8 @@ async fn refusals_before_starting() {
     assert!(env.calls().is_empty(), "nothing was started");
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_settings_check_finds_programs_and_their_version() {
     let env = env(json!([]));
@@ -491,6 +517,8 @@ async fn the_settings_check_finds_programs_and_their_version() {
     assert!(!status[0].enabled && status[0].version.is_none() && status[0].error.is_none());
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_answer_stands_once_the_final_event_arrived() {
     // The program prints its result, then does not exit.
@@ -525,6 +553,8 @@ async fn heartbeat_stops(env: &Env) {
     }
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_answer_is_reported_with_the_final_event_and_the_program_ends_later() {
     // The program prints its result and then neither exits nor lets its child go.
@@ -546,6 +576,8 @@ async fn the_answer_is_reported_with_the_final_event_and_the_program_ends_later(
     heartbeat_stops(&env).await;
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_started_at_once_ends_with_the_question() {
     // The stand-in starts its child before anything else and then exits at once: the child
@@ -557,6 +589,8 @@ async fn a_child_started_at_once_ends_with_the_question() {
     heartbeat_stops(&env).await;
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_follow_up_adds_no_turn() {
     let env = env(json!([{ "lines": fixture_lines("claude-answer.jsonl") }]));
