@@ -472,11 +472,26 @@ impl Provider for AppsProvider {
 mod tests {
     use super::*;
 
+    /// A full Windows path, or on other platforms the same path without the drive and with `/` (the shortcut files and
+    /// programs are Windows paths, which `Path` splits only on Windows).
+    fn win(path: &str) -> String {
+        if cfg!(windows) {
+            path.to_owned()
+        } else {
+            // Drop the drive (`C:`, `D:`, ...), so the path stays absolute.
+            let rest = match path.as_bytes() {
+                [drive, b':', ..] if drive.is_ascii_alphabetic() => &path[2..],
+                _ => path,
+            };
+            rest.replace('\\', "/")
+        }
+    }
+
     fn shortcut(name: &str, file: &str, target: Option<&str>) -> Shortcut {
         Shortcut {
             name: name.into(),
-            file: file.into(),
-            target: target.map(PathBuf::from),
+            file: win(file).into(),
+            target: target.map(|t| PathBuf::from(win(t))),
         }
     }
 
@@ -540,12 +555,13 @@ mod tests {
             .find(|a| a.name == "Visual Studio Code")
             .unwrap();
         assert_eq!(
-            code.target, r"C:\SM\Visual Studio Code.lnk",
+            code.target,
+            win(r"C:\SM\Visual Studio Code.lnk"),
             "the shortcut wins"
         );
         assert_eq!(
             code.program.as_deref(),
-            Some(Path::new(r"C:\Code\Code.exe"))
+            Some(Path::new(&win(r"C:\Code\Code.exe")))
         );
         let calc = apps.iter().find(|a| a.name == "Rechner").unwrap();
         assert!(calc.packaged);
@@ -556,7 +572,7 @@ mod tests {
         let portable = apps.iter().find(|a| a.name == "Portable").unwrap();
         assert_eq!(
             portable.program.as_deref(),
-            Some(Path::new(r"C:\Tools\portable.exe"))
+            Some(Path::new(&win(r"C:\Tools\portable.exe")))
         );
     }
 
@@ -584,14 +600,14 @@ mod tests {
         assert_eq!(code.keywords, ["Code"]);
         assert_eq!(
             code.icon,
-            Some(Icon::File(r"C:\SM\Visual Studio Code.lnk".into()))
+            Some(Icon::File(win(r"C:\SM\Visual Studio Code.lnk").into()))
         );
         let ids: Vec<_> = code.actions.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["open", "run-as-admin", "reveal", "copy-path"]);
         assert_eq!(
             code.actions[2].kind,
             ActionKind::Reveal {
-                path: r"C:\Code\Code.exe".into()
+                path: win(r"C:\Code\Code.exe").into()
             }
         );
         assert!(
@@ -634,7 +650,7 @@ mod tests {
             name: name.into(),
             target: String::new(),
             file: None,
-            program: program.map(PathBuf::from),
+            program: program.map(|p| PathBuf::from(win(p))),
             packaged: false,
         };
         for hidden in [

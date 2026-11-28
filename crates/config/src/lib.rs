@@ -39,6 +39,17 @@ pub fn json_schema() -> serde_json::Value {
     schema.to_value()
 }
 
+/// A full path in the platform's form, for tests: `tools\x.cmd` becomes `C:\tools\x.cmd` on
+/// Windows and `/tools/x.cmd` elsewhere, so the same path checks run on every platform.
+#[cfg(test)]
+pub(crate) fn test_abs(rest: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{rest}")
+    } else {
+        format!("/{}", rest.replace('\\', "/"))
+    }
+}
+
 #[cfg(test)]
 mod schema_tests {
     use std::path::PathBuf;

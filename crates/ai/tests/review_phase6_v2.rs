@@ -7,6 +7,8 @@
 //! Geprüfter Stand: `4448dc4`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The tests that run the stand-in program are Windows-only; their helpers stay unused elsewhere.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -157,6 +159,8 @@ fn codex_dateiwerkzeuge_nur_mit_freigabe_und_in_beiden_formen() {
 /// ist lokal nicht zu belegen. Führt Codex ohne Freigabe dennoch einen Befehl aus, muss Scry das
 /// erkennen und den Lauf beenden, bevor die Ausgabe in einer weiteren Anfrage an den Anbieter
 /// geht – statt die Antwort als normal anzuzeigen.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_ohne_freigabe_ein_befehl_beendet_den_lauf() {
     let e = env_with(
@@ -172,6 +176,8 @@ async fn codex_ohne_freigabe_ein_befehl_beendet_den_lauf() {
 }
 
 /// Gegenprobe: Mit Freigabe ist ein Befehl erlaubt und die Antwort erscheint.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_mit_freigabe_darf_befehle_ausfuehren() {
     let e = env_with(json!([{ "lines": CODEX_WITH_COMMAND }]), true);
@@ -237,6 +243,8 @@ fn claude_im_safe_mode_ohne_optionen_die_die_anmeldung_beruehren() {
 /// Die Antwort steht mit dem letzten Ereignis fest, auch wenn das Programm danach hängt. Der
 /// Kindprozess, den es als Erstes gestartet hat, gehört zum Job und endet spätestens mit der
 /// Gnadenfrist im Hintergrund.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn antwort_mit_dem_letzten_ereignis_und_der_kindprozess_endet_danach() {
     let e = env_with(
@@ -266,6 +274,8 @@ async fn antwort_mit_dem_letzten_ereignis_und_der_kindprozess_endet_danach() {
 }
 
 /// Abbruch während der Antwort: Programm und Kindprozess enden, der Zug meldet „abgebrochen“.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abbruch_beendet_auch_den_sofort_gestarteten_kindprozess() {
     let e = env_with(json!([{ "child": true, "lines": [], "hang": true }]), false);
@@ -296,6 +306,8 @@ async fn abbruch_beendet_auch_den_sofort_gestarteten_kindprozess() {
 // ---------------------------------------------------------------------------------------------
 
 /// `follow_up` gibt die Zugnummer zurück; eine abgelehnte Rückfrage legt keinen Zug an.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rueckfragen_melden_ihren_zug_eine_abgelehnte_zaehlt_nicht() {
     let e = env_with(json!([{ "lines": CLAUDE_OK }]), false);

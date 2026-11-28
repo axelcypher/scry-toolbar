@@ -8,6 +8,8 @@
 //! und `AskOptions` das Feld `read_files` (beide aus: Codex ohne Dateizugriff).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The tests that run the stand-in program are Windows-only; their helpers stay unused elsewhere.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -123,6 +125,8 @@ fn code_of(e: &AiEvent) -> ErrorCode {
 // Argumente und Werkzeugregeln
 // ---------------------------------------------------------------------------------------------
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fragen_kommen_wortgetreu_hinter_doppelstrich_an_auch_bei_rueckfragen() {
     let e = env(json!([{ "lines": CLAUDE_OK }]));
@@ -211,6 +215,8 @@ fn claude_ohne_browser_anbindung() {
 
 // P6-N2: Claude Code findet Sitzungen über den Ordner. Wird `ai.working_dir` zwischen zwei Fragen
 // geändert, läuft die Rückfrage (und das Terminal) im neuen Ordner und findet die Sitzung nicht.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rueckfrage_und_terminal_bleiben_im_ordner_der_sitzung() {
     let e = env(json!([{ "lines": CLAUDE_OK }]));
@@ -231,6 +237,8 @@ async fn rueckfrage_und_terminal_bleiben_im_ordner_der_sitzung() {
     );
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sitzungs_ids_die_wie_optionen_aussehen_werden_nie_weitergegeben() {
     let e = env(json!([{ "lines": [
@@ -260,6 +268,8 @@ async fn sitzungs_ids_die_wie_optionen_aussehen_werden_nie_weitergegeben() {
 // Ablauf: Abbruch, Neuladen
 // ---------------------------------------------------------------------------------------------
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn eine_rueckfrage_waehrend_der_antwort_bricht_die_alte_ab() {
     let e = env(json!([{ "lines": [CLAUDE_OK[0]], "hang": true }, { "lines": CLAUDE_OK }]));
@@ -280,6 +290,8 @@ async fn eine_rueckfrage_waehrend_der_antwort_bricht_die_alte_ab() {
     assert!(!e.hub.is_running(id));
 }
 
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ausschalten_beim_neuladen_laesst_die_laufende_antwort_enden_und_sperrt_rueckfragen() {
     let e = env(json!([{ "lines": CLAUDE_OK, "delay_ms": 400 }]));

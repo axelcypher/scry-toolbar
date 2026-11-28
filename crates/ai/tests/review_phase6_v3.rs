@@ -8,6 +8,8 @@
 //! Geprüfter Stand: `c17f14d` (Sicherung aus `d3ad31e`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The tests that run the stand-in program are Windows-only; their helpers stay unused elsewhere.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -144,6 +146,8 @@ fn opts(resume: Option<&str>) -> AskOptions<'_> {
 /// Schon `item.started` beendet den Lauf, und zwar sofort: Programm und Kindprozess enden lange
 /// vor der Gnadenfrist von 5 s, die sonst nach dem letzten Ereignis gilt. Das Programm hängt
 /// nach dem Ereignis; ohne sofortiges Ende liefe der Kindprozess 5 s weiter.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ein_befehl_beendet_codex_sofort_nicht_erst_nach_der_gnadenfrist() {
     let e = env_with(
@@ -180,6 +184,8 @@ async fn ein_befehl_beendet_codex_sofort_nicht_erst_nach_der_gnadenfrist() {
 }
 
 /// Dieselbe Sicherung gilt für die Rückfrage (`codex exec resume`).
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auch_die_rueckfrage_mit_exec_resume_endet_beim_befehl() {
     let e = env_with(
@@ -201,6 +207,8 @@ async fn auch_die_rueckfrage_mit_exec_resume_endet_beim_befehl() {
 }
 
 /// Gegenprobe: Mit Freigabe läuft auch die Rückfrage mit einem Befehl zu Ende.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mit_freigabe_laeuft_auch_die_rueckfrage_mit_befehl_durch() {
     let e = env_with(
@@ -222,6 +230,8 @@ async fn mit_freigabe_laeuft_auch_die_rueckfrage_mit_befehl_durch() {
 
 /// P6v3-M1: Ein Unteragent ohne Freigabe muss den Lauf ebenso beenden. Seine eigenen Befehle
 /// sieht Scry im Strom des Hauptfadens nicht.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_ohne_freigabe_ein_unteragent_beendet_den_lauf() {
     let e = env_with(
@@ -241,6 +251,8 @@ async fn codex_ohne_freigabe_ein_unteragent_beendet_den_lauf() {
 /// P6v3-M1: Die Sicherung ist eine Sperrliste. Eine Werkzeugart, die eine spätere Codex-Fassung
 /// neu meldet, läuft unbemerkt durch; sicher wäre eine Positivliste (Nachricht, Denken,
 /// Websuche, Aufgabenliste, Fehler).
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn eine_unbekannte_werkzeugart_ohne_freigabe_beendet_den_lauf() {
     let unknown = r#"{"type":"item.started","item":{"id":"item_0","type":"dynamic_tool_call","tool":"read_file","arguments":{"path":"C:\\Users\\me\\.ssh\\id_ed25519"},"status":"in_progress"}}"#;
@@ -270,6 +282,8 @@ fn ohne_freigabe_sind_die_unteragenten_aus() {
 /// eine Ausgabe in die Sitzung geschrieben (Wettlauf zwischen Befehl und Ende), geht sie mit
 /// `exec resume` an den Anbieter. Sicherer: die Sitzung nach `tool-used` verwerfen und die
 /// Rückfrage mit dem bisherigen Gespräch als Text neu beginnen.
+// Windows only: Scry starts only `.exe` programs, and the stand-in is one only there.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nach_tool_used_setzt_die_rueckfrage_die_sitzung_nicht_fort() {
     let e = env_with(
