@@ -73,6 +73,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release | 2 | 8.6 | bestanden | [phase-7-attempt-2.md](phase-7-attempt-2.md) |
 | 7 – Status IPC, release (Nachtrag) | 3 | 8.8 | bestanden | [phase-7-attempt-3.md](phase-7-attempt-3.md) |
 | 7 – Status IPC, release (Nachtrag, Auto-Update) | 4 | 8.8 | bestanden | [phase-7-attempt-4.md](phase-7-attempt-4.md) |
+| 7 – Status IPC, release (Nachtrag, Auto-Update, Behebung P7v4) | 5 | 9.0 | bestanden | [phase-7-attempt-5.md](phase-7-attempt-5.md) |
 
 ## Offene Punkte
 
@@ -894,3 +895,11 @@ danach genau ein Scry mit normalen Rechten läuft. P7v4-N3 (Doku zur ersten Prü
 Prüfung der Release-Seite zusammengeführt, Fehlercodes aus dem Rust-Code). Reviewer-Tests
 übernommen nach `crates/update/tests/review_phase7_v4.rs` und
 `ui/src/review/phase-7-attempt-4.test.ts`.
+
+**Phase 7 (Stand nach Versuch 5, Nachtrag Auto-Update, Note 9.0):** bestanden. Geprüft wurde
+`13c9c14`. P7v4-N1 bis N3 behoben und nachgeprüft; P7v4-N2 (Neustart mit Nutzerrechten über den
+Desktop-Explorer) nur im Code, auf Windows noch zu messen (Rechte von `LaunchApplication`, genau
+ein unerhöhtes Scry danach, ohne laufenden Explorer). Offen (Niedrig): nach der Frist von 10 s kann
+ein später Explorer-Start ein zweites Scry neben dem erhöhten starten (P7v5-N1); ein Zweitstart mit
+`--autostart`/`--after-update` öffnet den Launcher (P7v5-N2); Kleinigkeiten (P7v5-N3).
+Reviewer-Tests: `review-tests/phase-7-attempt-5.rs`, `review-tests/phase-7-attempt-5.test.ts`.
