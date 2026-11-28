@@ -67,6 +67,8 @@ use crate::release::API_HOST;
 pub const STARTUP_DELAY_SECS: u64 = 60;
 /// Longest time the download of the installer may take.
 pub const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(15 * 60);
+/// How far two readings of the start of Windows may differ and still be the same start.
+const BOOT_TOLERANCE_SECS: u64 = 120;
 /// Version of `update.json`.
 const STATE_VERSION: u32 = 1;
 /// Exit code of `msiexec` when the user cancelled (also at the administrator prompt).
@@ -197,6 +199,11 @@ pub trait System: Send + Sync {
     fn elevated(&self) -> bool {
         false
     }
+    /// When Windows was started (Unix time, `None` if unknown): tells a restart of Windows from
+    /// a restart of Scry alone after exit code 3010.
+    fn booted_at(&self) -> Option<u64> {
+        None
+    }
     /// Runs the installer with the user's normal rights (Windows asks for administrator rights),
     /// writing its log to `log`, and waits for it: returns its exit code. The file must still
     /// have the SHA-256 checksum `sha256` (lower case hex) when the installer starts, and must
@@ -269,7 +276,8 @@ pub struct UpdateStatus {
     /// Why the last installation failed or was cancelled.
     pub install_error: Option<Problem>,
     /// The version the installer installed with exit code 3010: Windows must be restarted to
-    /// finish (files in use are replaced then). Until then the running version stays.
+    /// finish (files in use are replaced then). Until then the running version stays, and this
+    /// version is not offered again (also after a restart of Scry alone).
     pub restart_required: Option<String>,
     /// Bytes of the installer downloaded so far.
     pub downloaded: u64,
@@ -320,13 +328,18 @@ struct SavedState {
     version: u32,
     /// The last successful check.
     last_check: Option<u64>,
-    /// The ETag of the last answer and the channel it was selected for.
+    /// The ETag of the last answer, with the channel and running version it was selected for
+    /// (another version may be offered something the stored answer did not select).
     etag: Option<String>,
     etag_channel: Option<UpdateChannel>,
+    etag_version: Option<String>,
     /// The release that check found.
     release: Option<ReleaseInfo>,
     /// The last version announced.
     announced: Option<String>,
+    /// The version installed with exit code 3010, and when Windows was started then.
+    restart_required: Option<String>,
+    restart_boot: Option<u64>,
 }
 
 /// A request to the update task.
@@ -476,6 +489,23 @@ impl Updater {
                 tracing::warn!(path = %paths.state.display(), "the release in the update state is not used");
             }
             saved.release = None;
+            // The ETag goes with it: a 304 would otherwise keep offering nothing.
+            saved.etag = None;
+        }
+        // Exit code 3010 is done once this version runs or Windows was started again.
+        if let Some(pending) = &saved.restart_required {
+            let installed = Version::parse(pending).is_ok_and(|v| v <= parsed);
+            let rebooted = saved
+                .restart_boot
+                .zip(services.system.booted_at())
+                .is_some_and(|(then, now)| then.abs_diff(now) > BOOT_TOLERANCE_SECS);
+            if installed || rebooted {
+                saved.restart_required = None;
+                saved.restart_boot = None;
+            }
+        }
+        if saved.release.as_ref().map(|r| &r.version) == saved.restart_required.as_ref() {
+            saved.release = None;
         }
         let now = services.clock.now();
         let token = services.token.token().ok().map(|t| t.is_some());
@@ -484,6 +514,7 @@ impl Updater {
             installable: services.system.installable(),
             elevated: services.system.elevated(),
             token,
+            restart_required: saved.restart_required.clone(),
             token_target: TOKEN_TARGET.to_owned(),
             releases_page: RELEASES_PAGE.to_owned(),
             repository: REPOSITORY.to_owned(),
@@ -592,6 +623,7 @@ impl Updater {
             // The list is selected for the new channel at once (after the start delay).
             self.saved.last_check = None;
             self.saved.etag = None;
+            self.saved.etag_version = None;
             let keep = self
                 .saved
                 .release
@@ -617,6 +649,9 @@ impl Updater {
     pub async fn check(&mut self) {
         self.set_activity(UpdateActivity::Checking);
         let now = self.services.clock.now();
+        // Only a failure of a due check counts for the retry delay; an early one ("Check now")
+        // leaves the regular check and its retries as they are.
+        let due = next_check(&self.schedule(), now) <= now;
         match self.fetch().await {
             Ok(release) => {
                 self.saved.last_check = Some(now);
@@ -627,8 +662,10 @@ impl Updater {
                 tracing::debug!(available = ?self.saved.release.as_ref().map(|r| &r.version), "update check done");
             }
             Err(e) => {
-                self.failures = self.failures.saturating_add(1);
-                self.last_failure = Some(now);
+                if due {
+                    self.failures = self.failures.saturating_add(1);
+                    self.last_failure = Some(now);
+                }
                 tracing::info!(error = %e, failures = self.failures, "the check for a new version of Scry failed");
                 self.status.last_error = Some(e);
             }
@@ -641,11 +678,11 @@ impl Updater {
     async fn fetch(&mut self) -> Result<Option<ReleaseInfo>, Problem> {
         let channel = self.config.channel;
         let token = self.read_token()?;
-        let etag = self
-            .saved
-            .etag
-            .clone()
-            .filter(|_| self.saved.etag_channel == Some(channel));
+        let version = self.current.to_string();
+        let etag = self.saved.etag.clone().filter(|_| {
+            self.saved.etag_channel == Some(channel)
+                && self.saved.etag_version.as_deref() == Some(version.as_str())
+        });
         let request = HttpRequest {
             url: RELEASES_API_URL.to_owned(),
             etag,
@@ -660,15 +697,21 @@ impl Updater {
                     .map_err(|e| Problem::new("bad-answer", e))?;
                 self.saved.etag = response.etag;
                 self.saved.etag_channel = Some(channel);
-                Ok(release)
+                self.saved.etag_version = Some(version);
+                Ok(release.filter(|r| !self.restart_pending(r)))
             }
             304 => Ok(self
                 .saved
                 .release
                 .clone()
-                .filter(|r| r.offered(channel, &self.current))),
+                .filter(|r| r.offered(channel, &self.current) && !self.restart_pending(r))),
             status => Err(api_problem(status, token.is_some())),
         }
+    }
+
+    /// Whether `release` was installed with exit code 3010 and waits for the restart of Windows.
+    fn restart_pending(&self, release: &ReleaseInfo) -> bool {
+        self.saved.restart_required.as_ref() == Some(&release.version)
     }
 
     /// Installs the release offered, which the user confirmed as `confirmed`.
@@ -710,7 +753,13 @@ impl Updater {
         match self.download_and_install(&release).await {
             Ok(code) => {
                 if code == MSI_RESTART_REQUIRED {
+                    // Installed: not offered again until Windows was restarted (remembered,
+                    // also when only Scry is started again).
+                    self.saved.restart_required = Some(release.version.clone());
+                    self.saved.restart_boot = self.services.system.booted_at();
                     self.status.restart_required = Some(release.version.clone());
+                    self.set_release(None);
+                    self.save();
                 }
             }
             Err(e) => {
@@ -738,11 +787,24 @@ impl Updater {
             token,
             max_size,
         };
-        let first = self.services.http.get(&api).await?;
+        // With progress the installer is downloaded: also when the API serves it itself (200),
+        // the download's deadline and progress apply.
+        let started = std::time::Instant::now();
+        let first = match progress {
+            Some(p) => {
+                self.services
+                    .http
+                    .download(&api, DOWNLOAD_DEADLINE, p)
+                    .await?
+            }
+            None => self.services.http.get(&api).await?,
+        };
         let response = match first.status {
             200 => first,
             301 | 302 | 303 | 307 | 308 => {
-                let location = first.location.unwrap_or_default();
+                let Some(location) = first.location else {
+                    return Err(download_failed(file, first.status));
+                };
                 let Some(target) = storage_url(&location) else {
                     let host = url::Url::parse(&location)
                         .ok()
@@ -768,10 +830,12 @@ impl Updater {
                 };
                 match progress {
                     Some(p) => {
-                        self.services
-                            .http
-                            .download(&request, DOWNLOAD_DEADLINE, p)
-                            .await?
+                        // One deadline for both requests.
+                        let left = DOWNLOAD_DEADLINE.saturating_sub(started.elapsed());
+                        if left.is_zero() {
+                            return Err(download_timeout());
+                        }
+                        self.services.http.download(&request, left, p).await?
                     }
                     None => self.services.http.get(&request).await?,
                 }
@@ -875,9 +939,10 @@ impl Updater {
                 .await
                 .map_err(|e| {
                     Problem::new(
-                        "installer-failed",
+                        "installer-not-run",
                         format!("the installer did not run: {e}"),
                     )
+                    .arg("detail", e)
                 })??;
         match code {
             0 => {
@@ -935,6 +1000,16 @@ impl Updater {
     }
 }
 
+fn download_timeout() -> Problem {
+    Problem::new(
+        "network",
+        format!(
+            "the download took longer than {} s",
+            DOWNLOAD_DEADLINE.as_secs()
+        ),
+    )
+}
+
 fn download_failed(file: &str, status: u16) -> Problem {
     Problem::new(
         "download-failed",
@@ -972,7 +1047,9 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// Writes the verified installer to `dir`, removing older installers and logs.
 fn write_installer(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, Problem> {
     if name.contains(['/', '\\', ':']) || name.starts_with('.') {
-        return Err(Problem::new("io", format!("'{name}' is not a file name")).arg("path", name));
+        return Err(
+            Problem::new("bad-file-name", format!("'{name}' is not a file name")).arg("name", name),
+        );
     }
     std::fs::create_dir_all(dir).map_err(|e| io_problem("create", dir, &e))?;
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -1077,18 +1154,31 @@ pub fn spawn(
     notify: Box<dyn FnMut(UpdateNotice) + Send + Sync>,
 ) -> Handle {
     let (commands, receiver) = mpsc::unbounded_channel();
-    let shared: Arc<Mutex<UpdateStatus>> = Arc::default();
+    // Until the task has read its state, the status names only the running version.
+    let shared = Arc::new(Mutex::new(UpdateStatus {
+        current: current.to_owned(),
+        token_target: TOKEN_TARGET.to_owned(),
+        releases_page: RELEASES_PAGE.to_owned(),
+        repository: REPOSITORY.to_owned(),
+        ..UpdateStatus::default()
+    }));
     let install_pending: Arc<AtomicBool> = Arc::default();
-    let mut updater = Updater::new(
-        services,
-        paths,
-        config,
-        current,
-        Arc::clone(&shared),
-        notify,
-    );
-    updater.install_pending = Arc::clone(&install_pending);
-    let task = runtime.spawn(updater.run(receiver));
+    let (task_shared, task_pending) = (Arc::clone(&shared), Arc::clone(&install_pending));
+    let current = current.to_owned();
+    let task = runtime.spawn(async move {
+        // The first status asks Windows Installer and the credential manager: on a blocking
+        // thread, not on the caller's (the start of the application).
+        let built = tokio::task::spawn_blocking(move || {
+            let mut updater = Updater::new(services, paths, config, &current, task_shared, notify);
+            updater.install_pending = task_pending;
+            updater
+        })
+        .await;
+        match built {
+            Ok(updater) => updater.run(receiver).await,
+            Err(e) => tracing::error!(error = %e, "the updater did not start"),
+        }
+    });
     runtime.spawn(async move {
         if let Err(e) = task.await
             && e.is_panic()

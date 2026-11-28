@@ -48,7 +48,8 @@ the installer closes Scry, replaces it and starts it again quietly in the tray
 (`AUTOLAUNCHAPP`, started with `--after-update`). Cancelling the prompt leaves the update
 offered. If the installer reports exit code 3010, the update is installed but Windows must be
 restarted to finish (files in use are replaced then); the page says so, and the previous version
-keeps running until then.
+keeps running until then. That version is not offered again until Windows was started again or
+it runs (Scry remembers this in `update.json`, also when only Scry is started again).
 
 **Rights after the restart.** The installer starts Scry from inside the installation, which runs
 with administrator rights after the prompt, so the new Scry may come back elevated. Scry does not

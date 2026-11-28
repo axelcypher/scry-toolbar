@@ -22,7 +22,14 @@
 - After an update, a Scry the installer started elevated (`--after-update`) starts itself again
   through Explorer with the user's normal rights, before tray and IPC; on failure it keeps
   running and logs a warning (still to be measured on Windows).
-- Exit code 3010: the page says that Windows must be restarted to finish the installation.
+- Exit code 3010: the page says that Windows must be restarted to finish the installation, and
+  the version is not offered again until Windows was started again (also after a restart of
+  Scry alone).
+- Code review of the updater: the release list's `ETag` only counts for the running version it
+  was selected for (after a downgrade an update is offered again); an installer the API serves
+  itself gets the download's deadline and progress; a failed "Check now" no longer lengthens the
+  retries; the first status is read on a background thread, not during the start; German texts
+  for two more errors.
 - A release is offered only with its tag exactly `v<version>`, and a prerelease never in the
   stable channel, also when `update.json` says otherwise (one test for the selection, the state
   file and the installation).

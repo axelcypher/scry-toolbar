@@ -8,6 +8,7 @@ use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY
 use windows::Win32::System::ApplicationInstallationAndServicing::{
     INSTALLPROPERTY_INSTALLLOCATION, MsiEnumRelatedProductsW, MsiGetProductInfoW,
 };
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{HSTRING, PWSTR};
 
@@ -158,6 +159,12 @@ impl System for WinSystem {
 
     fn elevated(&self) -> bool {
         current_process_elevated()
+    }
+
+    fn booted_at(&self) -> Option<u64> {
+        // SAFETY: GetTickCount64 has no preconditions; it only reads the time since the start.
+        let up_ms = unsafe { GetTickCount64() };
+        Some(crate::schedule::unix_now().saturating_sub(up_ms / 1000))
     }
 
     fn install(&self, msi: &Path, log: &Path, sha256: &str) -> Result<i32, Problem> {

@@ -30,6 +30,8 @@ export const problemTexts: Record<string, string> = {
   changed: '{path} wurde nach der Prüfung geändert; es wurde nicht installiert.',
   cancelled: 'Die Installation wurde abgebrochen.',
   'installer-failed': 'Das Installationsprogramm ist mit Code {code} gescheitert; Protokoll: {log}',
+  'installer-not-run': 'Das Installationsprogramm wurde nicht gestartet ({detail}).',
+  'bad-file-name': '„{name}“ ist kein Dateiname; es wurde nichts installiert.',
   io: 'Fehler beim Zugriff auf {path} ({detail}).',
   unsupported: 'Updates werden nur unter Windows installiert.',
 };

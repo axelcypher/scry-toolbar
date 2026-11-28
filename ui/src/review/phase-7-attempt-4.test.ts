@@ -131,6 +131,8 @@ describe('Phase 7, Versuch 4: Seite Updates', () => {
       'checksum-mismatch': { expected: 'e', actual: 'a' },
       changed: { path: 'p' },
       'installer-failed': { code: '1603', log: 'l' },
+      'installer-not-run': { detail: 'd' },
+      'bad-file-name': { name: 'n' },
       io: { path: 'p', detail: 'd' },
     };
     // Jeder Code mit Text und jeder Code, den der Rust-Code setzt (ein neuer ohne Text fällt auf).

@@ -25,6 +25,8 @@ struct Seen {
 struct Net {
     responses: HashMap<String, Result<HttpResponse, Problem>>,
     requests: Vec<Seen>,
+    /// The addresses asked for with `download` (deadline and progress).
+    downloads: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -66,6 +68,9 @@ impl FakeHttp {
     fn requests(&self) -> Vec<Seen> {
         self.0.lock().unwrap().requests.clone()
     }
+    fn downloads(&self) -> Vec<String> {
+        self.0.lock().unwrap().downloads.clone()
+    }
 }
 
 #[async_trait]
@@ -92,6 +97,7 @@ impl Http for FakeHttp {
         _deadline: Duration,
         progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Result<HttpResponse, Problem> {
+        self.0.lock().unwrap().downloads.push(request.url.clone());
         let response = self.get(request).await?;
         progress(response.body.len() as u64, Some(response.body.len() as u64));
         Ok(response)
@@ -119,6 +125,7 @@ struct Os {
     elevated: bool,
     installs: Vec<(PathBuf, PathBuf, Vec<u8>)>,
     exit_code: i32,
+    booted: Option<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -130,6 +137,9 @@ impl System for FakeSystem {
     }
     fn elevated(&self) -> bool {
         self.0.lock().unwrap().elevated
+    }
+    fn booted_at(&self) -> Option<u64> {
+        self.0.lock().unwrap().booted
     }
     fn install(&self, msi: &Path, log: &Path, sha256: &str) -> Result<i32, Problem> {
         let data = std::fs::read(msi).unwrap();
@@ -726,15 +736,131 @@ async fn installer_exit_codes_are_reported() {
     u.install("0.2.1").await;
     let s = u.status();
     assert_eq!(s.install_error, None);
-    // Installed, but Windows must be restarted: the settings page says so.
+    // Installed, but Windows must be restarted: the settings page says so, and the version is
+    // no longer offered (code review).
     assert_eq!(s.restart_required.as_deref(), Some("0.2.1"));
-    assert!(
-        s.available.is_some(),
-        "the running version stays until the restart"
-    );
+    assert!(s.available.is_none(), "not installed a second time");
     // Only the newest installer is kept (the fake installer writes no log).
     let files = std::fs::read_dir(env.dir.join("updates")).unwrap().count();
     assert_eq!(files, 1);
+}
+
+/// Code review: after exit code 3010 the version is not offered again until Windows was started
+/// again or the version runs, also when only Scry is started again.
+#[tokio::test]
+async fn after_exit_code_3010_the_version_waits_for_the_restart_of_windows() {
+    let env = Env::new("restart-pending");
+    env.serve(&[("v0.2.1", false)], b"msi");
+    {
+        let mut os = env.system.0.lock().unwrap();
+        os.booted = Some(START - 3_600);
+        os.exit_code = MSI_RESTART_REQUIRED;
+    }
+    let mut u = env.updater("0.2.0");
+    u.check().await;
+    u.install("0.2.1").await;
+    let s = u.status();
+    assert_eq!(
+        (s.restart_required.as_deref(), s.available),
+        (Some("0.2.1"), None)
+    );
+    assert_eq!(env.notices().last(), Some(&notice(None, false)));
+
+    // Only Scry started again: still waiting, and a check offers nothing.
+    let mut again = env.updater("0.2.0");
+    assert_eq!(again.status().restart_required.as_deref(), Some("0.2.1"));
+    again.check().await;
+    assert_eq!(
+        (again.status().available, again.status().last_error),
+        (None, None)
+    );
+
+    // The installed version runs: done.
+    assert_eq!(env.updater("0.2.1").status().restart_required, None);
+
+    // Windows was started again, but the old version runs: offered again.
+    env.system.0.lock().unwrap().booted = Some(START + 600);
+    let mut rebooted = env.updater("0.2.0");
+    assert_eq!(rebooted.status().restart_required, None);
+    rebooted.check().await;
+    assert_eq!(
+        rebooted.status().available.map(|r| r.version).as_deref(),
+        Some("0.2.1")
+    );
+}
+
+/// Code review: the ETag only counts for the running version it was selected for.
+#[tokio::test]
+async fn an_etag_selected_for_another_running_version_is_not_sent() {
+    let env = Env::new("etag-version");
+    env.serve(&[("v0.2.1", false)], b"msi");
+    let list_etags = || -> Vec<Option<String>> {
+        env.http
+            .requests()
+            .into_iter()
+            .filter(|r| r.url == RELEASES_API_URL)
+            .map(|r| r.etag)
+            .collect()
+    };
+    let mut newer = env.updater("0.3.0");
+    newer.check().await;
+    newer.check().await;
+    assert_eq!(newer.status().available, None);
+    assert_eq!(list_etags(), [None, Some("\"etag-1\"".to_owned())]);
+
+    // An older version runs (a downgrade): the list is selected again for it.
+    let mut older = env.updater("0.2.0");
+    older.check().await;
+    assert_eq!(list_etags().last(), Some(&None));
+    assert_eq!(
+        older.status().available.map(|r| r.version).as_deref(),
+        Some("0.2.1")
+    );
+}
+
+/// Code review: an installer the API serves itself (200 instead of a redirect) is downloaded
+/// with the download's deadline and progress.
+#[tokio::test]
+async fn an_installer_served_by_the_api_itself_is_downloaded_with_progress() {
+    let env = Env::new("direct");
+    env.serve(&[("v0.2.1", false)], b"msi");
+    env.http.answer(&asset_url("v0.2.1", 0), 200, b"msi", None);
+    let mut u = env.updater("0.2.0");
+    u.check().await;
+    u.install("0.2.1").await;
+    assert_eq!(u.status().install_error, None);
+    assert_eq!(env.http.downloads(), [asset_url("v0.2.1", 0)]);
+    assert_eq!(env.system.0.lock().unwrap().installs.len(), 1);
+}
+
+/// Code review: a redirect without an address is a failed download, not a refused host.
+#[tokio::test]
+async fn a_redirect_without_a_location_is_a_failed_download() {
+    let env = Env::new("no-location");
+    env.serve(&[("v0.2.1", false)], b"msi");
+    env.http.answer(&asset_url("v0.2.1", 0), 302, b"", None);
+    let mut u = env.updater("0.2.0");
+    u.check().await;
+    u.install("0.2.1").await;
+    let e = u.status().install_error.unwrap();
+    assert_eq!(
+        (e.code.as_str(), e.args.get("status").map(String::as_str)),
+        ("download-failed", Some("302"))
+    );
+}
+
+/// Code review: a failed "Check now" before the check is due does not lengthen the retries.
+#[tokio::test]
+async fn a_failed_early_check_does_not_lengthen_the_retries() {
+    let env = Env::new("early");
+    env.http.fail(RELEASES_API_URL, "offline");
+    let mut u = env.updater("0.2.0");
+    u.check().await;
+    assert_eq!(u.next_due(START), Some(START + STARTUP_DELAY_SECS));
+    env.clock.advance(STARTUP_DELAY_SECS);
+    u.check().await;
+    let now = START + STARTUP_DELAY_SECS;
+    assert_eq!(u.next_due(now), Some(now + FIRST_RETRY_SECS));
 }
 
 #[tokio::test]
