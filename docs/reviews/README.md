@@ -74,6 +74,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachtrag) | 3 | 8.8 | bestanden | [phase-7-attempt-3.md](phase-7-attempt-3.md) |
 | 7 – Status IPC, release (Nachtrag, Auto-Update) | 4 | 8.8 | bestanden | [phase-7-attempt-4.md](phase-7-attempt-4.md) |
 | 7 – Status IPC, release (Nachtrag, Auto-Update, Behebung P7v4) | 5 | 9.0 | bestanden | [phase-7-attempt-5.md](phase-7-attempt-5.md) |
+| 7 – Status IPC, release (Nachtrag, Befunde des Code-Reviews des Updaters) | 6 | 8.8 | bestanden | [phase-7-attempt-6.md](phase-7-attempt-6.md) |
 
 ## Offene Punkte
 
@@ -903,3 +904,14 @@ ein unerhöhtes Scry danach, ohne laufenden Explorer). Offen (Niedrig): nach der
 ein später Explorer-Start ein zweites Scry neben dem erhöhten starten (P7v5-N1); ein Zweitstart mit
 `--autostart`/`--after-update` öffnet den Launcher (P7v5-N2); Kleinigkeiten (P7v5-N3).
 Reviewer-Tests: `review-tests/phase-7-attempt-5.rs`, `review-tests/phase-7-attempt-5.test.ts`.
+
+**Phase 7 (Stand nach Versuch 6, Nachtrag Code-Review des Updaters, Note 8.8):** bestanden.
+Geprüft wurde `ebd0a59` (sieben Befunde des Code-Reviews von PR #17: ETag je laufender Version,
+direkter Download mit Frist und Fortschritt, Exit-Code 3010 bis zum Neustart von Windows gemerkt,
+erster Status auf einem Blocking-Thread, vorzeitige Prüfung ohne Fehlerzähler, Redirect ohne
+Location, zwei neue Fehlercodes). Gleich danach behoben: P7v6-N1 (nach dem Neustart von Windows mit
+alter Version wird ohne ETag gefragt; der Fake-Server beachtet jetzt `If-None-Match`) und aus
+P7v6-N2 die Reihenfolge `publish()` vor `notify`; die Reviewer-Tests laufen in
+`crates/update/src/updater/tests.rs`. Offen (Niedrig): P7v5-N1, P7v5-N2, Rest von P7v5-N3; aus
+P7v6-N2 die Meldung mit der restlichen Frist beim zweiten Download-Schritt und die Startzeit über
+die Systemuhr (auf Windows mit Schnellstart und Ruhezustand mitzumessen).
