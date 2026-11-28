@@ -82,9 +82,13 @@ impl Request {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Response {
     Pong {
-        /// Scry's version.
+        /// Scry's SemVer version (`0.2.0`, `0.2.0-rc.1`), without the build number.
         version: String,
         protocol: u32,
+        /// The build number of the running Scry; absent for a local build (and from a Scry
+        /// before it was added).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<u32>,
     },
     Status(StatusReport),
     /// Done; `message` says what happened where that is not obvious (a reload's notes).

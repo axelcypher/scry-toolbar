@@ -22,6 +22,18 @@ Tippfehler-Korrekturen brauchen keine Abnahme.
 - **Unabhängigkeit:** Der Reviewer ändert keinen Produktcode. Seine Tests legt er unter
   `review-tests/` ab; wer die Befunde behebt, übernimmt sie in die regulären Test-Suites.
 
+## Branches und Releases
+
+- **`main`** ist Standard-Branch und Release-Kanal: Jeder Stand ist ein Release mit Tag `vX.Y.Z`.
+  Änderungen kommen nur per PR von `dev` (Merge-Commit, nie Squash oder Rebase).
+- **`dev`** ist der Entwicklungs-Branch: Feature-, Fix- und Dependabot-PRs gehen dorthin. Keine
+  direkten Pushes auf `main` oder `dev`; gemergt wird nach Review mit Note und grüner CI.
+- Jeder Push auf `dev` baut einen **Testbuild** (Version unverändert, sichtbar als
+  `X.Y.Z (build N)`, N = `git rev-list --count HEAD`), jeder Push auf `main` veröffentlicht `vX.Y.Z`.
+- **Wann ein Release fällig ist, welche Version es bekommt und der Ablauf** (Versions-PR nach
+  `dev`, Release-PR `dev` → `main`) stehen in [docs/releasing.md](docs/releasing.md); Claude
+  entscheidet nach dieser Regel.
+
 ## Vorgaben des Auftraggebers
 
 - Anspruch: Enterprise-Qualität, alle Komfortfunktionen, durchdacht und strukturiert; modernes

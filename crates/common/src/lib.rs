@@ -1,9 +1,10 @@
 //! Shared helpers of Scry: well-known directories, logging set-up and redaction of sensitive
-//! values before they reach logs or the user interface.
+//! values before they reach logs or the user interface, and the version shown to people.
 
 pub mod logging;
 pub mod paths;
 pub mod redact;
+pub mod version;
 
 pub use paths::Paths;
 

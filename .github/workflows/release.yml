@@ -1,10 +1,15 @@
 name: Release
 
-# A pushed tag v<version> on main builds, checks and publishes the installer; started by hand it
-# builds and keeps the files as an artifact only. See docs/releasing.md.
+# Every push on main is a release: when the tag v<version> is missing, this run checks and builds
+# the installer, sets the tag on the pushed commit and publishes the GitHub release; when the tag
+# exists it ends with a notice. A tag v<version> pushed by hand on main does the same; started by
+# hand it builds and keeps the files as an artifact only. See docs/releasing.md.
+#
+# A tag created with GITHUB_TOKEN starts no further workflow, so this run publishes itself.
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -12,7 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One release at a time; a second push on main waits for the first.
+  group: release
   cancel-in-progress: false
 
 env:
@@ -21,15 +27,43 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  plan:
+    name: Version, tag and build number
+    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      build_number: ${{ steps.plan.outputs.build_number }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history (build number, whether a tag is on main) and the tags; no token kept.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The three versions agree; on main the tag must be missing (else nothing to do) and the
+      # version greater than every tag; a pushed tag must match and be on main. The build number
+      # counts the commits of the dev commit a release was merged from (HEAD^2), else of HEAD.
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: node scripts/release-check.mjs plan
+
   build:
     name: Build the installer
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNNER == 'helen' && '["self-hosted","windows","helen"]' || '"windows-latest"') }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The history for the check that a tag is on main; no token kept in .git/config.
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -40,24 +74,6 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
-
-      - name: The tag is on main and matches the versions
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          # fetch-depth: 0 brought origin/main along (a fetch without credentials would fail in a
-          # private repository).
-          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
-          if ($LASTEXITCODE -ne 0) { throw "tag $env:TAG is not on main" }
-          $version = $env:TAG.Substring(1)
-          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $tauri = (Get-Content app/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $npm = (Get-Content ui/package.json -Raw | ConvertFrom-Json).version
-          foreach ($v in @($cargo, $tauri, $npm)) {
-            if ($v -ne $version) { throw "tag $version, but Cargo.toml $cargo, tauri.conf.json $tauri, package.json $npm" }
-          }
 
       - name: User interface (check, test)
         working-directory: ui
@@ -78,8 +94,8 @@ jobs:
         env:
           PFX: ${{ secrets.SCRY_SIGN_PFX_BASE64 }}
           SCRY_SIGN_PASSWORD: ${{ secrets.SCRY_SIGN_PASSWORD }}
-          # The fourth field of the MSI version (0.1.0.<run number>).
-          SCRY_BUILD_NUMBER: ${{ github.run_number }}
+          # The fourth field of the MSI version and the "(build N)" the app shows.
+          SCRY_BUILD_NUMBER: ${{ needs.plan.outputs.build_number }}
         run: |
           if ($env:PFX) {
             $env:SCRY_SIGN_PFX = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
@@ -97,8 +113,8 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -112,7 +128,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          # The tag goes on the pushed commit (a tag pushed by hand exists already and stays).
+          TARGET: ${{ github.sha }}
         run: |
           # Scry's updater looks for exactly these two files (docs/releasing.md).
           msi="dist/Scry-${TAG#v}-windows-x64.msi"
@@ -120,5 +138,5 @@ jobs:
           grep -q "  Scry-${TAG#v}-windows-x64.msi\$" dist/SHA256SUMS.txt || { echo "SHA256SUMS.txt does not list $msi" >&2; exit 1; }
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" "$msi" dist/SHA256SUMS.txt \
+          gh release create "$TAG" "$msi" dist/SHA256SUMS.txt --target "$TARGET" \
             --title "Scry ${TAG#v}" --generate-notes $pre

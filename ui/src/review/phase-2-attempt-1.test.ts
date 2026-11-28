@@ -27,6 +27,7 @@ import { setLanguage } from '../lib/i18n';
 
 const ui: UiState = {
   version: '0.1.0',
+  version_label: '0.1.0',
   language: 'en',
   theme: 'dark',
   accent: '#7c5cff',

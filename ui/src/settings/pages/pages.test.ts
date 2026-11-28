@@ -476,6 +476,12 @@ describe('About page', () => {
     expect(await screen.findByText('0.1.0')).toBeTruthy();
   });
 
+  it('shows the version with the build number of a test build', async () => {
+    handlers.ui_state_get = () => ({ version: '0.1.0', version_label: '0.1.0 (build 27)' });
+    render(About, { props: { snapshot: snapshot('on') } });
+    expect(await screen.findByText('0.1.0 (build 27)')).toBeTruthy();
+  });
+
   it('reports the result of clearing the history', async () => {
     handlers.history_clear = () => ({ close: false, refresh: false, message: 'History cleared' });
     render(About, { props: { snapshot: snapshot('disabled-by-user') } });

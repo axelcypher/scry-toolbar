@@ -37,7 +37,7 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 
 | Crate | Depends on | Responsibility |
 |---|---|---|
-| `scry-common` | – | Paths, logging (rolling files), redaction of URLs, headers and known secret values. |
+| `scry-common` | – | Paths, logging (rolling files), redaction of URLs, headers and known secret values; the version shown to people (`X.Y.Z (build N)`, build number embedded from `SCRY_BUILD_NUMBER`). |
 | `scry-config` | – | Configuration model, defaults, tolerant loading with diagnostics, validation, JSON schema, live reload. |
 | `scry-net` | common, config | HTTP client per system: timeouts, retries of idempotent requests, TLS trust (Windows store, CA file, pinning), response size limits, classified errors without secrets. |
 | `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2), environment. |

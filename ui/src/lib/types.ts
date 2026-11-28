@@ -136,7 +136,10 @@ export interface Diagnostic {
 }
 
 export interface UiState {
+  /** The SemVer version (`0.2.0`, `0.2.0-rc.1`); the updater compares this one. */
   version: string;
+  /** What people see: `0.2.0 (build 27)`, or `0.2.0` for a local build. */
+  version_label: string;
   language: 'de' | 'en';
   theme: 'dark' | 'light';
   /** The colour in use: the configured one, else the one of Windows. */

@@ -2,9 +2,11 @@ name: CI
 
 # Actions are pinned to commit SHAs (the comment names the release); Dependabot updates them.
 
+# Pushes on main and dev, every pull request (any base) and by hand; feature branches are checked
+# through their pull request into dev (docs/releasing.md).
 on:
   push:
-    branches: ["**"]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -146,3 +148,26 @@ jobs:
         # A new advisory must not block unrelated changes: reported, not fatal.
         continue-on-error: true
         run: cargo deny --locked check advisories
+
+  release-check:
+    # A pull request into main is a release: it comes from dev, raises the version above every tag
+    # and has its changelog section. Other runs only test the check itself.
+    name: Release check
+    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The tags, for the comparison with the greatest released version.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Tests of the check
+        run: node --test scripts/release-check.test.mjs
+      - name: Release pull request into main
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: node scripts/release-check.mjs pr
