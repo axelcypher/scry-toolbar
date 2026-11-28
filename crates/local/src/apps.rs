@@ -472,13 +472,18 @@ impl Provider for AppsProvider {
 mod tests {
     use super::*;
 
-    /// A full Windows path, or on other platforms the same path with `/` (the shortcut files and
+    /// A full Windows path, or on other platforms the same path without the drive and with `/` (the shortcut files and
     /// programs are Windows paths, which `Path` splits only on Windows).
     fn win(path: &str) -> String {
         if cfg!(windows) {
             path.to_owned()
         } else {
-            path.trim_start_matches("C:").replace('\\', "/")
+            // Drop the drive (`C:`, `D:`, ...), so the path stays absolute.
+            let rest = match path.as_bytes() {
+                [drive, b':', ..] if drive.is_ascii_alphabetic() => &path[2..],
+                _ => path,
+            };
+            rest.replace('\\', "/")
         }
     }
 
