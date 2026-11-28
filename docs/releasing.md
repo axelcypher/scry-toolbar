@@ -66,6 +66,13 @@ compare these services.
 
 ## A release on GitHub
 
+CI and release jobs run on the owner's own runners on helen while the repository variable
+`CI_RUNNER` is `helen` (Linux: `helen-linux`, Windows: `[self-hosted, windows, helen]`). A watcher
+in the homelab deletes the variable when helen is unreachable, and new jobs then run on
+`ubuntu-latest` and `windows-latest`. Jobs already queued for helen stay there. The variable is
+managed by that watcher only. The repository is private, so pull requests from forks do not reach
+the own runners.
+
 1. Set the version in `Cargo.toml` (`[workspace.package] version`), in `app/tauri.conf.json`
    (`version`) and in `ui/package.json`; run `cargo check --workspace` so `Cargo.lock` follows;
    turn the *Unreleased* section of `CHANGELOG.md` into the section of the version.

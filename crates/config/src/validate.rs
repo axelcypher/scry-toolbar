@@ -832,19 +832,20 @@ mod tests {
         assert_eq!(ai.timeout.get().as_secs(), 300);
         assert!(ai.claude.model.is_none() && ai.codex.path.is_none());
 
-        let l = load_str(
+        let claude = crate::test_abs(r"Users\me\claude.cmd");
+        let l = load_str(&format!(
             r#"[ai]
 timeout = "1s"
 working_dir = 'relative\dir'
 default_tool = "codex"
 [ai.claude]
-path = 'C:\Users\me\claude.cmd'
+path = '{claude}'
 model = "-h"
 [ai.codex]
 enabled = false
 path = "codex.exe"
 "#,
-        );
+        ));
         let codes: Vec<_> = l
             .diagnostics
             .iter()
@@ -1002,10 +1003,23 @@ path = "codex.exe"
     fn vault_paths_are_checked_without_touching_the_disk() {
         // A missing folder is no mistake of the file (a share may be offline); the indexer looks
         // for it in the background. A relative path is.
-        let text = "[[obsidian.vaults]]\npath = 'C:/does/not/exist'\nname = \"Gone\"\n\
-                    [[obsidian.vaults]]\npath = '\\\\192.0.2.1\\vault'\n\
-                    [[obsidian.vaults]]\npath = 'Notes'\n";
-        let l = load_str(text);
+        // A share path (UNC) is a full path only on Windows; elsewhere a mounted share stands in.
+        let share = if cfg!(windows) {
+            r"\\192.0.2.1\vault"
+        } else {
+            "/mnt/192.0.2.1/vault"
+        };
+        let gone = if cfg!(windows) {
+            "C:/does/not/exist"
+        } else {
+            "/does/not/exist"
+        };
+        let text = format!(
+            "[[obsidian.vaults]]\npath = '{gone}'\nname = \"Gone\"\n\
+             [[obsidian.vaults]]\npath = '{share}'\n\
+             [[obsidian.vaults]]\npath = 'Notes'\n"
+        );
+        let l = load_str(&text);
         assert_eq!(l.config.obsidian.vaults.len(), 3, "kept");
         assert_eq!(l.diagnostics.len(), 1, "{:#?}", l.diagnostics);
         assert_eq!(l.diagnostics[0].path, "obsidian.vaults[2].path");
