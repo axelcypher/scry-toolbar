@@ -502,6 +502,8 @@ impl Updater {
             if installed || rebooted {
                 saved.restart_required = None;
                 saved.restart_boot = None;
+                // The stored answer was selected without that version: ask without the ETag.
+                saved.etag = None;
             }
         }
         if saved.release.as_ref().map(|r| &r.version) == saved.restart_required.as_ref() {
@@ -534,13 +536,14 @@ impl Updater {
             notify,
             install_pending: Arc::default(),
         };
+        // The status first: the application reads it when it hears of the release.
+        updater.publish();
         if let Some(r) = &updater.saved.release {
             (updater.notify)(UpdateNotice {
                 available: Some(r.version.clone()),
                 announce: false,
             });
         }
-        updater.publish();
         updater
     }
 

@@ -27,6 +27,8 @@ struct Net {
     requests: Vec<Seen>,
     /// The addresses asked for with `download` (deadline and progress).
     downloads: Vec<String>,
+    /// Answer 304 to a request with this ETag (like GitHub for an unchanged list).
+    not_modified: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -71,6 +73,9 @@ impl FakeHttp {
     fn downloads(&self) -> Vec<String> {
         self.0.lock().unwrap().downloads.clone()
     }
+    fn not_modified_for(&self, etag: &str) {
+        self.0.lock().unwrap().not_modified = Some(etag.to_owned());
+    }
 }
 
 #[async_trait]
@@ -83,6 +88,13 @@ impl Http for FakeHttp {
             accept: request.accept,
             token: request.token.is_some(),
         });
+        if request.etag.is_some() && request.etag == net.not_modified {
+            return Ok(HttpResponse {
+                status: 304,
+                etag: request.etag.clone(),
+                ..HttpResponse::default()
+            });
+        }
         net.responses.get(&request.url).cloned().unwrap_or_else(|| {
             Err(Problem::new(
                 "network",
@@ -861,6 +873,78 @@ async fn a_failed_early_check_does_not_lengthen_the_retries() {
     u.check().await;
     let now = START + STARTUP_DELAY_SECS;
     assert_eq!(u.next_due(now), Some(now + FIRST_RETRY_SECS));
+}
+
+/// Review of phase 7, attempt 6 (P7v6-N1): after 3010 and a restart of Windows that still runs
+/// the old version, the version is offered again, also when GitHub's list did not change.
+#[tokio::test]
+async fn after_a_restart_of_windows_with_the_old_version_an_unchanged_list_offers_again() {
+    let env = Env::new("reboot-304");
+    env.serve(&[("v0.2.1", false)], b"msi");
+    env.http.not_modified_for("\"etag-1\"");
+    {
+        let mut os = env.system.0.lock().unwrap();
+        os.booted = Some(START - 3_600);
+        os.exit_code = MSI_RESTART_REQUIRED;
+    }
+    let mut u = env.updater("0.2.0");
+    u.check().await;
+    u.install("0.2.1").await;
+    assert_eq!(u.status().restart_required.as_deref(), Some("0.2.1"));
+
+    // Only Scry again (60 s off is the same start of Windows): an unchanged list offers nothing.
+    env.system.0.lock().unwrap().booted = Some(START - 3_540);
+    let mut again = env.updater("0.2.0");
+    assert_eq!(again.status().restart_required.as_deref(), Some("0.2.1"));
+    again.check().await;
+    assert_eq!(again.status().available, None);
+
+    env.system.0.lock().unwrap().booted = Some(START + 600);
+    let mut rebooted = env.updater("0.2.0");
+    assert_eq!(rebooted.status().restart_required, None);
+    rebooted.check().await;
+    let sent = env
+        .http
+        .requests()
+        .into_iter()
+        .rfind(|r| r.url == RELEASES_API_URL)
+        .and_then(|r| r.etag);
+    assert_eq!(
+        (sent, rebooted.status().available.map(|r| r.version)),
+        (None, Some("0.2.1".to_owned()))
+    );
+}
+
+/// Review of phase 7, attempt 6: without the start time of Windows the version waits until it
+/// runs.
+#[tokio::test]
+async fn without_the_start_time_of_windows_3010_waits_for_the_version() {
+    let env = Env::new("no-boot-time");
+    env.serve(&[("v0.2.1", false)], b"msi");
+    env.system.0.lock().unwrap().exit_code = MSI_RESTART_REQUIRED;
+    let mut u = env.updater("0.2.0");
+    u.check().await;
+    u.install("0.2.1").await;
+    assert_eq!(
+        env.updater("0.2.0").status().restart_required.as_deref(),
+        Some("0.2.1")
+    );
+    assert_eq!(env.updater("0.2.2").status().restart_required, None);
+}
+
+/// Review of phase 7, attempt 6: an early check while a retry is pending keeps the retry time.
+#[tokio::test]
+async fn an_early_check_during_a_retry_keeps_the_retry_time() {
+    let env = Env::new("retry-early");
+    env.http.fail(RELEASES_API_URL, "offline");
+    let mut u = env.updater("0.2.0");
+    env.clock.advance(STARTUP_DELAY_SECS);
+    u.check().await;
+    let first = START + STARTUP_DELAY_SECS;
+    assert_eq!(u.next_due(first), Some(first + FIRST_RETRY_SECS));
+    env.clock.advance(10);
+    u.check().await;
+    assert_eq!(u.next_due(first + 10), Some(first + FIRST_RETRY_SECS));
 }
 
 #[tokio::test]
