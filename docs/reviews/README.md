@@ -883,3 +883,14 @@ Release-Workflow). Offen (Niedrig): Auswahl, `is_genuine` und `offered` prüfen 
 (P7v4-N1); ob das von `AUTOLAUNCHAPP` neu gestartete Scry mit normalen Rechten läuft, ist
 ungemessen, bestätigt wäre es hoch (P7v4-N2); Kleinigkeiten (P7v4-N3). P7v2-N2 unberührt.
 Reviewer-Tests: `review-tests/phase-7-attempt-4.rs`, `review-tests/phase-7-attempt-4.test.ts`.
+Nach dem Review behoben, nicht nachgeprüft (`13c9c14`): P7v4-N1 (eine Prüfung
+`ReleaseInfo::offered` für Auswahl, `update.json` und Installation; Tag genau `v<version>`,
+Vorabversion am Versionszusatz erkannt); P7v4-N2 abgesichert, ohne sich auf den Installer zu
+verlassen (Neustart mit `--after-update`; erhöht startet Scry sich über den Explorer des Desktops
+mit normalen Rechten neu und endet vor Single-Instance, Tray und IPC; scheitert das, läuft es mit
+Warnung weiter). Auf Windows noch zu messen: mit welchen Rechten `AUTOLAUNCHAPP` startet und ob
+danach genau ein Scry mit normalen Rechten läuft. P7v4-N3 (Doku zur ersten Prüfung, Hinweis bei
+3010, Release-Seite statt „installieren“ auf Seite und im Tray, Fokus im Dialog, `hex` und
+Prüfung der Release-Seite zusammengeführt, Fehlercodes aus dem Rust-Code). Reviewer-Tests
+übernommen nach `crates/update/tests/review_phase7_v4.rs` und
+`ui/src/review/phase-7-attempt-4.test.ts`.
