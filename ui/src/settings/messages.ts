@@ -25,6 +25,8 @@ export const diagnosticTexts: Record<string, string> = {
     'Das sieht nach einem Geheimnis aus, das direkt in der Konfiguration steht: bitte in der Windows-Anmeldeinformationsverwaltung speichern (Seite „Zugangsdaten“) und hier nur den Namen eintragen',
   'secret-credman-empty': 'Der Name des Eintrags in der Windows-Anmeldeinformationsverwaltung fehlt',
   'secret-credman-long': 'Der Name darf höchstens 256 druckbare Zeichen haben',
+  'secret-credman-apps':
+    'Ein Name unter „apps/“ ist ein Eintrag, den Castellan aus Vault anlegt, und lautet „apps/<Pfad>/<FELD>“; für das Feld in Vault „vault:apps/<Pfad>#<FELD>“ schreiben oder das Feld leer lassen (Standard)',
   'secret-env-name':
     'Kein gültiger Name einer Umgebungsvariable: nur Buchstaben, Ziffern und „_“, nicht mit einer Ziffer am Anfang (z. B. „SCRY_PROXMOX_TOKEN“)',
   'secret-vault-field': 'Beim Vault-Verweis fehlt nach „#“ das Feld, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“',

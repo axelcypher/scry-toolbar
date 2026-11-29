@@ -170,7 +170,8 @@ describe('Einstellungen: je Öffnungsweg ein Programm', () => {
     await fireEvent.click(screen.getByRole('button', { name: /^\s*me/ }));
     // Ohne client_id kein Pflichtfeld mehr: Der Standard steht als Platzhalter da.
     const cid = screen.getByLabelText(/Client ID/) as HTMLInputElement;
-    expect(cid.placeholder).toContain('apps/windows/scry/oauth/CLIENT_ID');
+    // Seit der Zugangsdaten-Regel vom 29.11. zeigt der Platzhalter die Vault-Quelle mit "#".
+    expect(cid.placeholder).toBe('Default: apps/windows/scry/oauth#CLIENT_ID');
     const click = screen.getByLabelText('A click opens') as HTMLSelectElement;
     await fireEvent.change(click, { target: { value: 'cavea' } });
     const middle = screen.getByLabelText('A middle click opens') as HTMLSelectElement;

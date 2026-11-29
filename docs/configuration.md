@@ -513,7 +513,8 @@ empty (the standard) or holds a reference:
 |---|---|
 | empty | **Standard:** the entry of the Windows Credential Manager named after the integration's standard path in Vault (table in [Homelab integrations](integrations.md#standard-paths-of-the-credentials)), e.g. `apps/server/proxmox/api-scry/TOKEN_SECRET`. Part of the app list. A type without a standard (Glances, Traefik) needs a reference. |
 | `vault:<mount>/<path>#<field>` | **Own path:** the Credential Manager entry `<mount>/<path>/<field>`, which Castellan fills from exactly this Vault path. Part of the app list. `vault:apps/server/proxmox/api-scry#TOKEN_SECRET` and `vault:apps/data/server/proxmox/api-scry#TOKEN_SECRET` mean the same. Mount, path and field may only contain letters, digits, `_`, `.` and `-`; the entry name has at most 256 characters. |
-| `credman:<name>` | Any generic credential `<name>`, kept by hand: in the settings window (page "Credentials", own entries `scry/…`), with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. Not part of the app list. |
+| `credman:apps/<path>/<FIELD>` | A name that **follows the rule** (first part exactly `apps`, at least three parts, each as for `vault:`) counts as `vault:apps/<path>#<FIELD>`: Castellan fills it, and it is part of the app list. The standard entry written this way counts as the standard. Any other name under `apps/` (another case, too few parts, or the Vault source `apps/<path>#<FIELD>` as the empty field shows it) is an error that names both forms that work: it would name an entry nobody fills. |
+| `credman:<name>` | Any other generic credential `<name>`, kept by hand: in the settings window (page "Credentials", own entries `scry/…`), with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. Not part of the app list. |
 | `env:<NAME>` | Environment variable of the Scry process. Not part of the app list. |
 
 **The shared rule (all Latinum apps).** Entry name = `<mount>/<path>/<FIELD>`, user name
@@ -533,8 +534,8 @@ new one). The same source written the same way is one entry for all its fields.
 **App list.** Scry writes the entries it reads under this rule to
 `%LOCALAPPDATA%\Latinum\credentials\scry.json` (format 1: `app`, `displayName` and
 `credentials` with `target`, `mount`, `path`, `field` and `purpose`, sorted by `target` in
-ordinal order, at most 128 entries and 64 KB): every empty field with a standard and every
-`vault:` reference of the enabled integrations (a Glances or Traefik password only together with
+ordinal order, at most 128 entries and 64 KB): every empty field with a standard, every
+`vault:` reference and every `credman:` name under the rule of the enabled integrations (a Glances or Traefik password only together with
 `username`, since only then is it read), and always the update token. Over the limits, the update
 token stays and the last other entries in ordinal order are left out until the list fits in
 both languages; they are named in a warning on the page "Diagnostics" (`app-list-truncated`).

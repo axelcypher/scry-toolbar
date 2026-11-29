@@ -5,8 +5,9 @@
 //! missing credential only affects that integration and is reported next to it.
 //!
 //! Credential fields of integrations go through [`Secrets::resolve_field`]: an empty field reads
-//! the standard entry of the Credential Manager, a `vault:` reference the entry named after it
-//! (see [`scry_config::standard`]); Castellan fills both from Vault. Only while such an entry is
+//! the standard entry of the Credential Manager, a `vault:` reference the entry named after it,
+//! and a `credman:` name under the rule (`credman:apps/<path>/<FIELD>`) that entry (see
+//! [`scry_config::standard`]); Castellan fills all of them from Vault. Only while such an entry is
 //! missing and `[vault]` is configured does Scry still read Vault itself (deprecated; recorded in
 //! [`Secrets::legacy_reads`] after a successful read). Fields of a credential conflict
 //! ([`scry_config::standard::Conflict`]) are refused. [`app_list`] writes the list of these
@@ -136,7 +137,9 @@ impl Secrets {
     /// - `vault:`: the entry named after the reference; only if it is missing and `[vault]` is
     ///   configured, Vault itself (deprecated, see [`Secrets::legacy_reads`]); if that fails as
     ///   well, [`SecretError::VaultFallback`] names the missing entry first;
-    /// - `credman:` and `env:`: as [`Secrets::resolve`].
+    /// - `credman:` with a name under the rule ([`standard::credman_source`]): that entry, like the
+    ///   standard (Castellan fills it; never Vault itself);
+    /// - other `credman:` names and `env:`: as [`Secrets::resolve`].
     ///
     /// A missing entry is [`SecretError::Missing`], naming the entry and its Vault source. An
     /// entry of a credential conflict is [`SecretError::Conflict`] and is not read.
@@ -156,6 +159,12 @@ impl Secrets {
             self.check_conflict(&source)?;
             return self.read_entry(&source)?.ok_or_else(|| missing(&source));
         };
+        if let SecretRef::CredMan { target } = reference
+            && let Some(source) = standard::credman_source(target)
+        {
+            self.check_conflict(&source)?;
+            return self.read_entry(&source)?.ok_or_else(|| missing(&source));
+        }
         if !matches!(reference, SecretRef::Vault { .. }) {
             return self.resolve(reference).await;
         }
@@ -638,6 +647,52 @@ mod tests {
             "2"
         );
         assert!(s.legacy_reads().is_empty());
+    }
+
+    /// A `credman:` name under the rule is read like the standard: its entry, trimmed; a missing
+    /// one names the Vault source Castellan fills it from, and Vault itself is never read.
+    #[tokio::test]
+    async fn credman_names_under_the_rule_read_their_entry_like_the_standard() {
+        let server = MockServer::start().await;
+        let cfg = vault_config(&server, "token = \"env:VT\"");
+        let s = Secrets::with_env(
+            store_with(&[("apps/extern/github/scry-repos-read/TOKEN", "gh-token\r\n")]),
+            Some(&cfg),
+            env(&[("VT", "vault-token")]),
+        );
+        let gh = r("credman:apps/extern/github/scry-repos-read/TOKEN");
+        assert_eq!(
+            s.resolve_field("github", "gh", "token", Some(&gh))
+                .await
+                .unwrap()
+                .expose(),
+            "gh-token"
+        );
+        let absent = r("credman:apps/server/gitea/api-scry/TOKEN");
+        let e = s
+            .resolve_field("gitea", "git", "token", Some(&absent))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "missing");
+        assert!(
+            e.to_string().contains("(apps/server/gitea/api-scry#TOKEN)"),
+            "{e}"
+        );
+        // Never Vault itself, not even with `[vault]` configured.
+        assert!(
+            server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .is_empty()
+        );
+        assert!(s.legacy_reads().is_empty());
+        // Other names are kept by hand, as before.
+        let e = s
+            .resolve_field("gitea", "git", "token", Some(&r("credman:scry/gitea")))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "not-found");
     }
 
     /// While an entry is missing and `[vault]` is configured, Vault is read directly; an entry

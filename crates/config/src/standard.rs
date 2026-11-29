@@ -7,8 +7,11 @@
 //! entry `apps/server/proxmox/api-scry/TOKEN_SECRET`.
 //!
 //! A `vault:<mount>/<path>#<FIELD>` reference is read from the entry `<mount>/<path>/<FIELD>`
-//! the same way. Scry does not read Vault for either: Castellan fills these entries from Vault
-//! using the app list Scry writes ([`needed`]). The only exception to the rule is the update
+//! the same way, and so is a `credman:` reference whose name follows the rule under [`MOUNT`]
+//! (`credman:apps/<path>/<FIELD>`, [`credman_source`]): it counts as
+//! `vault:apps/<path>#<FIELD>`. Scry does not read Vault for any of these: Castellan fills the
+//! entries from Vault using the app list Scry writes ([`needed`]). Other `credman:` names are
+//! kept by hand and are not in the app list. The only exception to the rule is the update
 //! token, [`UPDATE_TOKEN_TARGET`].
 //!
 //! The table of standard paths ([`DEFAULTS`]) is the one place to change them. The schema takes
@@ -139,8 +142,10 @@ pub const DEFAULTS: &[KindDefaults] = &[
     KindDefaults {
         kind: "github",
         label: "GitHub",
-        path: "windows/scry/app",
-        fields: &[("token", "GITHUB_TOKEN")],
+        // GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN`
+        // (Homelab's Vault schema); Scry's own one reads repositories and Actions.
+        path: "extern/github/scry-repos-read",
+        fields: &[("token", "TOKEN")],
     },
     KindDefaults {
         kind: "twitch",
@@ -274,6 +279,30 @@ pub fn vault_source(reference: &SecretRef) -> Option<VaultSource> {
     match reference {
         SecretRef::Vault { mount, path, field } => VaultSource::new(mount, path, field),
         _ => None,
+    }
+}
+
+/// The source of a Credential Manager entry whose name follows the rule under [`MOUNT`]:
+/// `apps/<path>/<FIELD>` (the first segment exactly [`MOUNT`], the last the field, at least three
+/// segments, each valid for [`VaultSource::new`]) is the field `<FIELD>` of
+/// `apps/<path>`. Any other name (`scry/proxmox`, `kv/…`, `latinum/github/releases`) has none:
+/// such an entry is kept by hand.
+pub fn credman_source(target: &str) -> Option<VaultSource> {
+    let (rest, field) = target.rsplit_once('/')?;
+    let (mount, path) = rest.split_once('/')?;
+    if mount != MOUNT {
+        return None;
+    }
+    VaultSource::new(mount, path, field).filter(|s| s.target() == target)
+}
+
+/// The source of a reference under the rule: a `vault:` reference ([`vault_source`]) or a
+/// `credman:` name that follows the rule ([`credman_source`]); `env:` and other names have none.
+pub fn reference_source(reference: &SecretRef) -> Option<VaultSource> {
+    match reference {
+        SecretRef::Vault { .. } => vault_source(reference),
+        SecretRef::CredMan { target } => credman_source(target),
+        SecretRef::Env { .. } => None,
     }
 }
 
@@ -497,7 +526,8 @@ pub struct FieldUse {
 pub struct Conflict {
     /// The entry as the first field names it.
     pub target: String,
-    /// The fields, in the order of the configuration.
+    /// The fields, by integration type in the order of the types, and within a type in the order
+    /// of the configuration.
     pub uses: Vec<FieldUse>,
 }
 
@@ -521,7 +551,8 @@ impl Conflict {
 }
 
 /// Every field of the enabled integrations that reads an entry under the shared rule (empty with
-/// a standard, or a `vault:` reference), by entry name in lower case, in configuration order.
+/// a standard, a `vault:` reference or a `credman:` name under the rule), by entry name in lower
+/// case; by type in the order of the types, within a type in configuration order.
 fn uses_by_target(config: &Config) -> BTreeMap<String, Vec<FieldUse>> {
     let mut groups: BTreeMap<String, Vec<FieldUse>> = BTreeMap::new();
     for (kind, index, name, enabled, fields) in config.integrations.all_credential_fields() {
@@ -533,7 +564,7 @@ fn uses_by_target(config: &Config) -> BTreeMap<String, Vec<FieldUse>> {
                 FieldValue::Secret(None) | FieldValue::Text(None) => {
                     default_source(kind, name, field)
                 }
-                FieldValue::Secret(Some(r)) => vault_source(r),
+                FieldValue::Secret(Some(r)) => reference_source(r),
                 FieldValue::Text(Some(_)) => None,
             };
             let Some(source) = source else { continue };
@@ -586,8 +617,8 @@ fn purpose(u: &FieldUse, german: bool) -> String {
 }
 
 /// The entries Scry reads from the Credential Manager under the shared rule: every empty field
-/// with a standard and every `vault:` reference of the enabled integrations, and always the
-/// update token. Sorted by entry name in ordinal (byte) order, one entry per name ignoring case
+/// with a standard, every `vault:` reference and every `credman:` name under the rule of the
+/// enabled integrations, and always the update token. Sorted by entry name in ordinal (byte) order, one entry per name ignoring case
 /// (several uses of one entry are named together in `purpose`); the fields of a [`Conflict`] are
 /// left out. Not limited in number or size: the app list applies its limits
 /// (`scry_secrets::app_list`).
@@ -642,8 +673,8 @@ mod tests {
         let k = default_source("kubernetes", "k3s-prod", "token").unwrap();
         assert_eq!(k.target(), "apps/server/k3s-prod/api-scry/TOKEN");
         assert_eq!(
-            default_source("github", "gh", "token").unwrap().target(),
-            "apps/windows/scry/app/GITHUB_TOKEN"
+            default_source("github", "gh", "token").unwrap().display(),
+            "apps/extern/github/scry-repos-read#TOKEN"
         );
         assert_eq!(
             default_source("twitch", "me", "client_id")
@@ -701,7 +732,99 @@ mod tests {
     }
 
     #[test]
-    fn needed_lists_defaults_vault_references_and_the_update_token() {
+    fn credman_names_under_the_rule_have_a_source() {
+        let gh = credman_source("apps/extern/github/scry-repos-read/TOKEN").unwrap();
+        assert_eq!(gh.display(), "apps/extern/github/scry-repos-read#TOKEN");
+        assert_eq!(gh, default_source("github", "gh", "token").unwrap());
+        assert_eq!(
+            credman_source("apps/server/proxmox/api-scry/TOKEN_SECRET"),
+            default_source("proxmox", "cluster", "token_secret")
+        );
+        assert_eq!(
+            credman_source("apps/x/F"),
+            VaultSource::new("apps", "x", "F")
+        );
+        for kept_by_hand in [
+            "scry/github",
+            "apps/TOKEN",
+            "apps",
+            "kv/server/x/api-scry/TOKEN",
+            "Apps/server/x/api-scry/TOKEN",
+            "latinum/github/releases",
+            "apps/server/a b/TOKEN",
+            "apps/data/x/TOKEN",
+            "apps//x/TOKEN",
+            "apps/x/TOKEN/",
+            "apps/x/TOK#EN",
+            "apps/1/2/3/4/5/6/7/8/9/F",
+        ] {
+            assert_eq!(credman_source(kept_by_hand), None, "{kept_by_hand}");
+        }
+        let r = |s: &str| -> SecretRef { s.parse().unwrap() };
+        assert_eq!(
+            reference_source(&r("credman:apps/server/k3s/api-scry/TOKEN")),
+            VaultSource::new("apps", "server/k3s/api-scry", "TOKEN")
+        );
+        assert_eq!(
+            reference_source(&r("vault:apps/server/k3s/api-scry#TOKEN")),
+            VaultSource::new("apps", "server/k3s/api-scry", "TOKEN")
+        );
+        assert_eq!(reference_source(&r("credman:scry/k3s")), None);
+        assert_eq!(reference_source(&r("env:K3S_TOKEN")), None);
+    }
+
+    /// A `credman:` name under the rule is one entry with a `vault:` reference to the same
+    /// source; written with another case it is a conflict like two `vault:` references.
+    #[test]
+    fn credman_names_under_the_rule_join_and_conflict_like_vault_references() {
+        let l = load_str(
+            r#"
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:apps/server/team/api-scry/TOKEN"
+
+[[integrations.kubernetes]]
+name = "k3s"
+url = "https://k3s.example.internal:6443"
+token = "vault:apps/server/team/api-scry#TOKEN"
+"#,
+        );
+        assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
+        assert!(conflicts(&l.config).is_empty());
+        let team: Vec<_> = needed(&l.config, true)
+            .into_iter()
+            .filter(|n| n.target == "apps/server/team/api-scry/TOKEN")
+            .collect();
+        assert_eq!(team.len(), 1);
+        // In the order of the types in the configuration.
+        assert_eq!(
+            team[0].purpose,
+            "Kubernetes „k3s“: Token; Gitea „git“: Token"
+        );
+
+        let l = load_str(
+            r#"
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:apps/server/team/api-scry/TOKEN"
+
+[[integrations.kubernetes]]
+name = "k3s"
+url = "https://k3s.example.internal:6443"
+token = "vault:apps/server/Team/api-scry#TOKEN"
+"#,
+        );
+        assert_eq!(conflicts(&l.config).len(), 1);
+        assert!(!needed(&l.config, true).iter().any(|n| {
+            n.target
+                .eq_ignore_ascii_case("apps/server/team/api-scry/TOKEN")
+        }));
+    }
+
+    #[test]
+    fn needed_lists_defaults_references_under_the_rule_and_the_update_token() {
         let l = load_str(
             r#"
 [[integrations.proxmox]]
@@ -718,6 +841,11 @@ token_secret = "credman:scry/lab"
 name = "k3s"
 url = "https://k3s.example.internal:6443"
 token = "vault:kv/scry/k3s#token"
+
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "credman:apps/server/gitea/api-scry/TOKEN"
 
 [[integrations.argocd]]
 name = "argo"
@@ -741,6 +869,7 @@ token = "env:GITHUB_TOKEN"
         assert_eq!(
             targets,
             [
+                "apps/server/gitea/api-scry/TOKEN",
                 "apps/server/glances/api-scry/PASSWORD",
                 "apps/server/proxmox/api-scry/TOKEN_ID",
                 "apps/server/proxmox/api-scry/TOKEN_SECRET",
@@ -748,13 +877,14 @@ token = "env:GITHUB_TOKEN"
                 "latinum/github/releases",
             ]
         );
-        assert_eq!(n[2].purpose, "Proxmox VE „cluster“: Token-Secret");
+        assert_eq!(n[0].source.display(), "apps/server/gitea/api-scry#TOKEN");
+        assert_eq!(n[3].purpose, "Proxmox VE „cluster“: Token-Secret");
         assert_eq!(
-            n[4].source.display(),
+            n[5].source.display(),
             "apps/extern/github/latinum-releases-read#TOKEN"
         );
         let en = needed(&l.config, false);
-        assert_eq!(en[2].purpose, "Proxmox VE \"cluster\": token secret");
+        assert_eq!(en[3].purpose, "Proxmox VE \"cluster\": token secret");
     }
 
     /// Glances and Traefik read the password only together with a user name; without one, its

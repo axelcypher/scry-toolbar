@@ -102,15 +102,17 @@ trust it (pinning its fingerprint).
 
 A field that needs a credential holds a reference, never the value: choose where the value is
 kept and its name there. Left empty, a field with a standard reads the standard entry of the
-Windows Credential Manager and shows it as placeholder: "Default: apps/server/proxmox/api-scry/TOKEN_SECRET"
-(German "Standard: …"; `{name}` is replaced by the entry's name, see
-[standard paths](integrations.md#standard-paths-of-the-credentials)). The text fields `token_id`
+Windows Credential Manager and shows its Vault source as placeholder: "Default:
+apps/server/proxmox/api-scry#TOKEN_SECRET" (German "Standard: …"; `{name}` is replaced by the
+entry's name, see [standard paths](integrations.md#standard-paths-of-the-credentials)); the
+entry name with `/` appears only in the area "Credentials". Such an empty field has the source
+"HashiCorp Vault", so the shown default typed in is that default. The text fields `token_id`
 (Proxmox VE, Backup Server) and `username` (Synology) show their standard the same way. Once a
 source is chosen, the field shows an example name for it instead.
 
 | Source | Name | Where the value comes from |
 |---|---|---|
-| Windows Credential Manager (default) | e.g. `scry/proxmox` | The generic credential of that name in Windows' own credential store. **Store value…** creates it; it appears only for names that start with `scry/`, because Scry writes no other entries. The page "Credentials" lists, replaces and deletes them. |
+| Windows Credential Manager (default without a standard) | e.g. `scry/proxmox` | The generic credential of that name in Windows' own credential store. **Store value…** creates it; it appears only for names that start with `scry/`, because Scry writes no other entries. The page "Credentials" lists, replaces and deletes them. A name under the rule (`apps/<path>/<FIELD>`, see [configuration](configuration.md)) counts as the Vault field `apps/<path>#<FIELD>`: the field says that Castellan creates it, and a value by hand goes in the area "Credentials". Any other name under `apps/` (for example the shown default `apps/<path>#<FIELD>`) is refused with both forms that work. |
 | Environment variable | e.g. `SCRY_PROXMOX_TOKEN` (letters, digits, `_`) | A Windows environment variable of the Scry process, read at start; restart Scry after changing it. |
 | HashiCorp Vault | e.g. `apps/server/proxmox/api-scry#TOKEN` | A field of a KV secret. Scry reads the Credential Manager entry named after it (`apps/server/proxmox/api-scry/TOKEN`), which Castellan fills; the entry is listed in the area "Credentials". Only while it is missing and the page "Vault" is set up does Scry read Vault itself (deprecated). The Vault connection's own token and secret ID cannot come from Vault, so the field offers only the other two sources. |
 

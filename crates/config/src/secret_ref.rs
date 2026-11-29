@@ -60,6 +60,7 @@ pub enum SecretRefError {
 const INVALID: &[(&str, &str)] = &[
     (CREDMAN_EMPTY, "secret-credman-empty"),
     (CREDMAN_LONG, "secret-credman-long"),
+    (CREDMAN_APPS, "secret-credman-apps"),
     (ENV_NAME, "secret-env-name"),
     (VAULT_NO_FIELD, "secret-vault-field"),
     (VAULT_FIELD_EMPTY, "secret-vault-field"),
@@ -69,10 +70,15 @@ const INVALID: &[(&str, &str)] = &[
 ];
 const CREDMAN_EMPTY: &str = "credman: needs a target name";
 const CREDMAN_LONG: &str = "credman target must be at most 256 printable characters";
+const CREDMAN_APPS: &str = "credman: a name under apps/ is an entry Castellan fills and follows the \
+     rule apps/<path>/<FIELD>; for the field in Vault write vault:apps/<path>#<FIELD>, or leave \
+     the field empty for its default";
 const ENV_NAME: &str = "env: needs a variable name of letters, digits and underscores";
-const VAULT_NO_FIELD: &str = "vault: needs a field after '#', e.g. vault:kv/app#token";
+const VAULT_NO_FIELD: &str =
+    "vault: needs a field after '#', e.g. vault:apps/server/example/api-scry#TOKEN";
 const VAULT_FIELD_EMPTY: &str = "vault: the field after '#' is empty";
-const VAULT_NO_MOUNT: &str = "vault: needs <mount>/<path>, e.g. vault:kv/app#token";
+const VAULT_NO_MOUNT: &str =
+    "vault: needs <mount>/<path>, e.g. vault:apps/server/example/api-scry#TOKEN";
 const VAULT_PATH_EMPTY: &str = "vault: the secret path after the mount is empty";
 const VAULT_DOTS: &str = "vault: '.' and '..' are not allowed in the path";
 
@@ -129,6 +135,13 @@ impl FromStr for SecretRef {
                 if rest.len() > 256 || rest.chars().any(char::is_control) {
                     return Err(SecretRefError::Invalid(CREDMAN_LONG));
                 }
+                // A name under `apps/` is an entry Castellan fills from Vault; it must follow the
+                // rule (`apps/<path>/<FIELD>`, [`crate::standard::credman_source`]). The field's
+                // Vault source as the empty field shows it (`apps/<path>#<FIELD>`) or `Apps/…`
+                // would name an entry nobody fills, outside the app list.
+                if under_rule_mount(rest) && crate::standard::credman_source(rest).is_none() {
+                    return Err(SecretRefError::Invalid(CREDMAN_APPS));
+                }
                 Ok(Self::CredMan {
                     target: rest.to_owned(),
                 })
@@ -158,6 +171,15 @@ impl FromStr for SecretRef {
             _ => Err(SecretRefError::Plaintext),
         }
     }
+}
+
+/// Whether a Credential Manager name starts with the mount of the rule (`apps/` or `apps#`,
+/// without regard to case, as the Credential Manager compares names).
+fn under_rule_mount(name: &str) -> bool {
+    let mount = crate::standard::MOUNT;
+    name.get(..mount.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(mount))
+        && matches!(name.as_bytes().get(mount.len()), Some(b'/' | b'#'))
 }
 
 fn parse_vault(rest: &str) -> Result<SecretRef, SecretRefError> {
@@ -306,6 +328,34 @@ mod tests {
     }
 
     #[test]
+    fn names_under_apps_follow_the_rule() {
+        // Under the rule, and names that only begin like it, stay `credman:` names.
+        for name in [
+            "apps/server/gitea/api-scry/TOKEN",
+            "apps/extern/github/Scry-repos-read/TOKEN",
+            "applications/x",
+            "apps-old/x#y",
+            "scry/apps/x#y",
+        ] {
+            assert_eq!(
+                format!("credman:{name}").parse::<SecretRef>(),
+                Ok(SecretRef::CredMan {
+                    target: name.into()
+                }),
+                "{name}"
+            );
+        }
+        // The Vault source as the empty field shows it is no entry name: the message names
+        // both forms that work.
+        let e = "credman:apps/server/gitea/api-scry#TOKEN"
+            .parse::<SecretRef>()
+            .unwrap_err();
+        assert_eq!(e, SecretRefError::Invalid(CREDMAN_APPS));
+        assert_eq!(invalid_code(&e.to_string()), Some("secret-credman-apps"));
+        assert!(e.to_string().contains("vault:apps/<path>#<FIELD>"));
+    }
+
+    #[test]
     fn a_path_named_data_alone_is_kept() {
         let r: SecretRef = "vault:kv/data#x".parse().unwrap();
         assert_eq!(
@@ -351,6 +401,10 @@ mod tests {
         );
         for s in [
             "credman:",
+            "credman:apps/server/gitea/api-scry#TOKEN",
+            "credman:Apps/server/gitea/api-scry/TOKEN",
+            "credman:apps/TOKEN",
+            "credman:apps#TOKEN",
             "vault:kv/x",
             "vault:kv#f",
             "vault:kv/x#",
