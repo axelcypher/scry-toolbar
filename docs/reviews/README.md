@@ -26,6 +26,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
 | 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden) | 3 | 8.8 | bestanden | [phase-1-attempt-3.md](phase-1-attempt-3.md) |
+| 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden, Behebung) | 4 | 9.0 | bestanden | [phase-1-attempt-4.md](phase-1-attempt-4.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
@@ -87,7 +88,7 @@ nichts.
 
 **Phase 1 (Nachtrag, Stand nach Versuch 3, Note 8.8):** bestanden. Geprüft wurde `6af93f1`
 (Zugangsdaten aus Standardpfaden über den Windows-Tresor, App-Liste für Castellan). Die Befunde
-P1v3-N1 bis P1v3-N6 (alle niedrig) sind danach behoben, eine erneute Prüfung steht aus:
+P1v3-N1 bis P1v3-N6 (alle niedrig) sind danach behoben und in Versuch 4 (9.0) nachgeprüft:
 
 - N1: Scheitert Vault im Übergang, nennt die Meldung zuerst den fehlenden Tresor-Eintrag und
   Castellan, dahinter den Grund von Vault (`SecretError::VaultFallback`, Code `missing`); als
@@ -103,6 +104,11 @@ P1v3-N1 bis P1v3-N6 (alle niedrig) sind danach behoben, eine erneute Prüfung st
 - N5: `x-standard` entsteht beim Erzeugen des Schemas aus `DEFAULTS`; `is_needed` und
   `Ctx::secret` sind entfernt.
 - N6: SECURITY.md begründet, warum die von Hand schreibbaren Namen der Konfiguration folgen dürfen.
+
+Neu aus Versuch 4: P1v4-N1 (Platzhalter der Quelle „Vault“ zeigte noch `kv/scry/name#token`) ist
+gleich danach behoben. Offen bleibt P1v4-N2 (niedrig: Felder eines Konflikts stehen in der
+Reihenfolge der Typen, nicht der Datei; nur Reihenfolge der Diagnosen) und die angekündigte
+Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
 
 Die Reviewer-Tests liegen angepasst in `crates/secrets/tests/review_phase1_v3.rs`. Offen bleibt
 die angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
