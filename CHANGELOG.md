@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Twitch: Cavea, a setting for each way to open, Client ID from Vault
+
+- New player **Cavea** next to the browser and Streamlink: *Open in Cavea* starts
+  `Cavea.exe --kanal <channel>` (a running Cavea takes the channel over), and Enter can open
+  Cavea. With Cavea no second chat is opened; Cavea shows it itself. `Cavea.exe` is found in its
+  install folder or on PATH, or set in `cavea`.
+- Each way to open a channel has its own setting: `ctrl_enter`, `shift_enter`, `click` and
+  `middle_click` (browser, Streamlink or Cavea). The launcher runs what a result names for a
+  click, a middle click and Ctrl/Shift+Enter (`Item.gestures`); without it the defaults stay
+  (click like Enter, Ctrl/Shift+Enter the second/third action, middle click nothing).
+- `client_id` may stay empty: Scry then reads the standard entry
+  `apps/windows/scry/oauth/CLIENT_ID`, which Castellan fills from Vault
+  (`apps/windows/scry/oauth#CLIENT_ID`).
+
 ### Credentials from standard paths through the Windows Credential Manager
 
 - Credential fields of integrations may stay empty: Scry then reads the standard entry of the

@@ -58,9 +58,11 @@ the instance; a name that cannot be part of a path (spaces, `.`, `..`) has no st
 | `authentik` | `server/authentik/api-scry` | `token` → `TOKEN` |
 | `gitea` | `server/gitea/api-scry` | `token` → `TOKEN` |
 | `github` | `windows/scry/app` | `token` → `GITHUB_TOKEN` |
+| `twitch` | `windows/scry/oauth` | `client_id` → `CLIENT_ID` (no secret; the sign-in stays local) |
 
 Glances, Traefik (optional basic authentication), Docker, Vault servers, Uptime Kuma and web
-applications have no standard; Twitch keeps its sign-in locally. The table lives in one place,
+applications have no standard; Twitch keeps its sign-in locally (only its Client ID has a
+standard). The table lives in one place,
 `crates/config/src/standard.rs`; the schema takes its values from there for the settings window
 (`x-standard`). The update token is always part of the app list:
 `latinum/github/releases` from `apps/extern/github/latinum-releases-read#TOKEN`.
@@ -762,24 +764,37 @@ address (`https://<host>/api/v3`).
 ```toml
 [[integrations.twitch]]
 name = "me"
-client_id = "abcdefghijklmnopqrstuvwxyz0123"   # from dev.twitch.tv, not a secret
+# client_id = "abcdefghijklmnopqrstuvwxyz0123"   # unset: standard entry apps/windows/scry/oauth/CLIENT_ID
 # streamlink = 'C:\Program Files\Streamlink\bin\streamlink.exe'   # found by itself when unset
-# open_with = "streamlink"   # what Enter does: "browser" (default) or "streamlink"
+# cavea = 'C:\Program Files\Cavea\Cavea.exe'                         # found by itself when unset
+# open_with = "cavea"        # what Enter opens: "browser" (default), "streamlink" or "cavea"
+# click = "cavea"            # a click; unset: the same as Enter
+# middle_click = "browser"   # a middle click; unset: nothing
+# ctrl_enter = "streamlink"  # unset: the second action of the list
+# shift_enter = "browser"    # unset: the third action of the list
 # chat = "chatterino"        # opened with the channel: "none" (default), "browser", "chatterino"
 ```
 
 The keyword is **`tw`**: it lists the channels you follow that are live now, most viewers first
 (up to 500), with category, title, viewers and profile picture; typing a channel, a game or a
 tag narrows the list, and the channels are also found without the keyword. **Enter** opens the
-channel in the browser. Further actions open its chat in a window of its own, copy its address
-and, when Streamlink is installed, **open it in Streamlink** (the stream plays in Streamlink's
-player, without a browser). The list is kept for 30 seconds. Twitch is no status source: it
+channel in the browser. Further actions open its chat in a window of its own, copy its address,
+and, when the programs are installed, **open it in Streamlink** (the stream plays in Streamlink's
+player, without a browser) or **open it in Cavea**. The list is kept for 30 seconds. Twitch is no status source: it
 adds nothing to the status line.
 
 **What Enter does** is set in the Twitch card of the settings: *Enter opens* the channel in the
-browser (default) or in Streamlink (the browser while Streamlink is not found), and *Open the
-chat too* opens a chat with it: none (default), Twitch's chat window in the browser, or
-**Chatterino**. Chatterino takes no channel from outside while it runs, and starting it again
+browser (default), in Streamlink or in Cavea (the browser while the program is not found), and
+*Open the chat too* opens a chat with it: none (default), Twitch's chat window in the browser, or
+**Chatterino** (not with Cavea, which shows the chat itself).
+
+**Each other way to open** has a setting of its own with the same players: *Ctrl+Enter opens*,
+*Shift+Enter opens*, *A click opens* and *A middle click opens*. Unset, Ctrl/Shift+Enter run the
+second/third action of the list, a click does what Enter does and a middle click nothing. A way
+set to the same player as Enter runs Enter's action, chat included; another player opens only
+the channel there (*Open in browser*, *Open in Streamlink*, *Open in Cavea*). The result carries
+these as gestures (`Item.gestures`, action ids); the action menu (Tab) shows Ctrl+↵ and Shift+↵
+next to the actions they run. Chatterino takes no channel from outside while it runs, and starting it again
 would start a second Chatterino; so when it runs, Scry brings its window to the front (or, when
 it sits in the notification area, leaves it there) and puts the channel name on the clipboard,
 and the launcher says so; when it does not run, Scry starts it with `--activate t:<channel>`,
@@ -798,7 +813,9 @@ does not ask again).
    OAuth redirect URL `http://localhost` (required by the form, not used), category "Application
    Integration", client type **Public**. Copy its **Client ID**; a client secret is not needed.
 2. In Scry's settings, *Integrations → Add an integration → Twitch*: enter the Client ID and
-   save.
+   save. Or leave it empty: Scry then reads the standard entry
+   `apps/windows/scry/oauth/CLIENT_ID`, which Castellan fills from Vault
+   (`apps/windows/scry/oauth#CLIENT_ID`).
 3. Click **Sign in to Twitch**. Scry opens twitch.tv/activate with the code filled in and shows
    the code; confirm it there. The card then says "Signed in as …".
 
@@ -826,3 +843,10 @@ player, stream offline), the launcher shows the end of its output. Results of re
 not start programs; this action is the one exception, and it is narrow: the provider runs it
 itself, the program is the one configured or found on this PC, and the channel must be in the
 current list with a name of the characters Twitch allows (`a-z`, `0-9`, `_`).
+
+**Cavea.** Without `cavea`, Scry looks for `Cavea.exe` in `%ProgramFiles%\Cavea` (where its
+installer puts it), `%LOCALAPPDATA%\Programs\Cavea` and on PATH; the settings show what it
+found. Scry starts it without a console window as `Cavea.exe --kanal <channel>` and does not wait
+for it: a running Cavea takes the channel over (the new start hands it on and ends), otherwise
+Cavea starts and opens it once signed in. The same narrow exception as for Streamlink applies:
+the provider starts the program itself, and only for a channel of the current list.

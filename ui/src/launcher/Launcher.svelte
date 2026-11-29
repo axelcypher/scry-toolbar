@@ -21,7 +21,7 @@
   } from './answer';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
-  import { applyUpdate, canConfirm, keyToCommand, nextSelection, repeatsWhileHeld } from './logic';
+  import { applyUpdate, canConfirm, gestureAction, keyToCommand, nextSelection, repeatsWhileHeld, runTarget } from './logic';
 
   /** Width from which the preview is shown next to the results without asking. */
   const WIDE = 900;
@@ -402,8 +402,9 @@
         page(cmd.by);
         break;
       case 'run':
-        // Ctrl/Shift+Enter run the second/third action only; there is no fallback to the first.
-        void runAction(current, current?.item.actions[cmd.action]);
+        // Ctrl/Shift+Enter run the action the result names for them, else the second/third; there
+        // is no fallback to the first.
+        void runAction(current, current && runTarget(current.item, cmd.action));
         break;
       case 'details':
         detailsOpen = !detailsOpen;
@@ -669,7 +670,8 @@
               selected={i === selected}
               index={i}
               onselect={(e) => pointerSelect(i, e)}
-              onrun={() => runAction(ranked, ranked.item.actions[0])}
+              onrun={() => runAction(ranked, gestureAction(ranked.item, 'click'))}
+              onmiddle={() => runAction(ranked, gestureAction(ranked.item, 'middle_click'))}
             />
           {/each}
         </ul>
@@ -724,6 +726,7 @@
   {#if panelOpen && current}
     <ActionPanel
       actions={current.item.actions}
+      gestures={current.item.gestures}
       onrun={(a) => runAction(current, a)}
       onclose={() => {
         panelOpen = false;

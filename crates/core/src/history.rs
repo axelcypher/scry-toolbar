@@ -176,7 +176,7 @@ impl History {
             .filter(|a| a.risk == Risk::Safe)
             .map(|_| {
                 let mut s = item.clone();
-                s.actions.retain(|a| a.risk == Risk::Safe);
+                s.retain_actions(|a| a.risk == Risk::Safe);
                 s.preview = None;
                 s.relevance = None;
                 s

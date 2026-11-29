@@ -490,11 +490,19 @@ store.
 
 | Key | Default | Description |
 |---|---|---|
-| `client_id` | required | Client ID of an application of your own on dev.twitch.tv (client type "Public"); letters and digits. |
+| `client_id` | standard | Client ID of an application of your own on dev.twitch.tv (client type "Public"); letters and digits. Empty reads the standard entry `apps/windows/scry/oauth/CLIENT_ID` (Vault `apps/windows/scry/oauth#CLIENT_ID`). |
+| `open_with` | `"browser"` | What Enter (and Alt+1–9) opens: `"browser"`, `"streamlink"` or `"cavea"` (the browser while the program is not found). |
+| `ctrl_enter` | unset | What Ctrl+Enter opens, same values; unset: the second action of the list. |
+| `shift_enter` | unset | What Shift+Enter opens, same values; unset: the third action of the list. |
+| `click` | unset | What a click on the result opens, same values; unset: the same as Enter. |
+| `middle_click` | unset | What a middle click opens, same values; unset: nothing. |
+| `chat` | `"none"` | Chat opened with the channel: `"none"`, `"browser"` (Twitch's chat window) or `"chatterino"`; never with Cavea, which shows it itself. |
 | `streamlink` | found | Full path of `streamlink.exe` for "Open in Streamlink"; on PATH or in its install folder when unset. |
-| `open_with` | `"browser"` | What Enter does: `"browser"` or `"streamlink"` (the browser while Streamlink is not found). |
-| `chat` | `"none"` | Chat opened with the channel: `"none"`, `"browser"` (Twitch's chat window) or `"chatterino"`. |
+| `cavea` | found | Full path of `Cavea.exe` for "Open in Cavea"; in its install folder or on PATH when unset. |
 | `chatterino` | found | Full path of `chatterino.exe`; on PATH or in its install folder when unset. |
+
+A way set to the same player as Enter runs Enter's action (chat included); another player opens
+only the channel there.
 
 ## Secrets
 

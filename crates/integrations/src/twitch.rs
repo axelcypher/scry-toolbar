@@ -11,21 +11,31 @@
 //! Search: `GET helix/streams/followed` (the live channels, most viewers first, up to 500) and
 //! the profile pictures of their owners (`GET helix/users`, kept while the provider lives).
 //! Enter opens the channel in the browser; further actions open its chat, copy its address and,
-//! where Streamlink is installed, play it with Streamlink.
+//! where Streamlink or Cavea is installed, open it there.
 //!
-//! What Enter does is set in the entry: the channel in the browser (default) or in Streamlink,
-//! and a chat opened with it (`chat`): Twitch's chat window in the browser, or Chatterino. As
+//! The Client ID comes from the entry or, when that is empty, from the Credential Manager entry
+//! of the standard path (`apps/windows/scry/oauth/CLIENT_ID`, filled by Castellan from Vault); it
+//! is read for every request to Twitch, so a new value counts at once.
+//!
+//! What Enter does is set in the entry: the channel in the browser (default), in Streamlink or in
+//! Cavea, and a chat opened with it (`chat`): Twitch's chat window in the browser, or Chatterino
+//! (not with Cavea, which shows the chat itself). Ctrl+Enter, Shift+Enter, a click and a middle
+//! click can each open the channel elsewhere ([`TwitchConfig`]; the result names their actions in
+//! [`Gestures`]): a way set to the same player as Enter runs Enter's action (with the chat), any
+//! other player opens the channel there alone. As
 //! Chatterino takes no channel from outside while it runs (a second start would be a second
 //! Chatterino), a running one is brought to the front with the channel name on the clipboard;
 //! one that does not run is started with `--activate t:<channel>`. Such a combined Enter, and
 //! the chat in Chatterino, run in the provider through a [`Desktop`] the app hands it (open an
 //! https address, copy, bring a program to the front).
 //!
-//! Streamlink: results of remote systems may not start programs (`action_allowed` in the
-//! engine). "Open in Streamlink" is therefore an `Invoke` action that this provider runs itself:
-//! the program is the one configured or found on this PC, never one named by Twitch, and its
-//! only arguments are the address of a channel in the current list, whose name consists of the
-//! characters Twitch allows (`a-z`, `0-9`, `_`), and the quality `best`.
+//! Streamlink and Cavea: results of remote systems may not start programs (`action_allowed` in the
+//! engine). "Open in Streamlink" and "Open in Cavea" are therefore `Invoke` actions that this
+//! provider runs itself: the program is the one configured or found on this PC, never one named
+//! by Twitch, and its only arguments are a channel of the current list, whose name consists of the
+//! characters Twitch allows (`a-z`, `0-9`, `_`): Streamlink gets its address and the quality
+//! `best`, Cavea `--kanal <channel>` (a running Cavea takes the channel over and the new start
+//! ends at once, so Cavea is not watched like Streamlink).
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -37,11 +47,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
-use scry_config::integrations::{TwitchChat, TwitchConfig, TwitchPlayer};
+use scry_config::integrations::{TwitchChat, TwitchConfig, TwitchPlayer, valid_client_id};
 use scry_config::{CommonFields, HttpUrl, Integration, Tls};
 use scry_core::{
-    Action, ActionKind, ActionOutcome, Badge, Icon, Item, Preview, Provider, ProviderError,
-    ProviderErrorKind, ProviderInfo, Query, Risk, Tone,
+    Action, ActionKind, ActionOutcome, Badge, Gestures, Icon, Item, Preview, Provider,
+    ProviderError, ProviderErrorKind, ProviderInfo, Query, Risk, Tone,
 };
 use scry_net::{ErrorKind, Http, Method, NetError, header};
 use scry_secrets::SecretString;
@@ -457,6 +467,28 @@ pub fn find_chatterino(configured: Option<&str>) -> Option<PathBuf> {
     )
 }
 
+/// The program `Cavea.exe`: the configured one, else the first on PATH, else in its default
+/// install folders (the MSI installs to `Program Files\Cavea`).
+pub fn find_cavea(configured: Option<&str>) -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut folders = Vec::new();
+    for base in [env("ProgramFiles"), env("ProgramFiles(x86)")]
+        .into_iter()
+        .flatten()
+    {
+        folders.push(base.join(r"Cavea\Cavea.exe"));
+    }
+    if let Some(local) = env("LOCALAPPDATA") {
+        folders.push(local.join(r"Programs\Cavea\Cavea.exe"));
+    }
+    find_program_in(
+        "Cavea.exe",
+        configured,
+        std::env::var_os("PATH").as_deref(),
+        &folders,
+    )
+}
+
 /// The program `streamlink.exe`: the configured one, else the first on PATH, else in its
 /// default install folders.
 pub fn find_streamlink(configured: Option<&str>) -> Option<PathBuf> {
@@ -530,9 +562,18 @@ pub struct Twitch {
     /// the cache time does not ask Twitch again.
     offline: Mutex<HashMap<String, std::time::Instant>>,
     streamlink: Option<PathBuf>,
+    cavea: Option<PathBuf>,
     chatterino: Option<PathBuf>,
     /// Set by the app ([`Twitch::set_desktop`]); without it only the engine's actions work.
     desktop: Mutex<Option<Arc<dyn Desktop>>>,
+}
+
+/// The programs a provider opens channels with (each `None` when not found).
+#[derive(Debug, Clone, Default)]
+pub struct Programs {
+    pub streamlink: Option<PathBuf>,
+    pub cavea: Option<PathBuf>,
+    pub chatterino: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Twitch {
@@ -540,6 +581,7 @@ impl std::fmt::Debug for Twitch {
         f.debug_struct("Twitch")
             .field("name", &self.cfg.name)
             .field("streamlink", &self.streamlink)
+            .field("cavea", &self.cavea)
             .finish_non_exhaustive()
     }
 }
@@ -561,7 +603,7 @@ impl Twitch {
         Self::with_programs(cfg, ctx, endpoints, streamlink, chatterino)
     }
 
-    /// With other addresses and given programs (tests).
+    /// With other addresses and given programs (tests); Cavea is looked for.
     pub fn with_programs(
         cfg: TwitchConfig,
         ctx: Ctx,
@@ -569,6 +611,31 @@ impl Twitch {
         streamlink: Option<PathBuf>,
         chatterino: Option<PathBuf>,
     ) -> Result<Arc<Self>, ProviderError> {
+        let cavea = find_cavea(cfg.cavea.as_deref());
+        Self::with_players(
+            cfg,
+            ctx,
+            endpoints,
+            Programs {
+                streamlink,
+                cavea,
+                chatterino,
+            },
+        )
+    }
+
+    /// With other addresses and all programs given (tests).
+    pub fn with_players(
+        cfg: TwitchConfig,
+        ctx: Ctx,
+        endpoints: &Endpoints,
+        programs: Programs,
+    ) -> Result<Arc<Self>, ProviderError> {
+        let Programs {
+            streamlink,
+            cavea,
+            chatterino,
+        } = programs;
         let api = client(&cfg, &endpoints.api)?;
         let id = client(&cfg, &endpoints.id)?;
         let target = credential_target(&cfg.name);
@@ -584,6 +651,7 @@ impl Twitch {
             validated: Mutex::new(None),
             offline: Mutex::new(HashMap::new()),
             streamlink,
+            cavea,
             chatterino,
             desktop: Mutex::new(None),
         }))
@@ -601,19 +669,58 @@ impl Twitch {
             .ok_or_else(|| ProviderError::unsupported("Twitch: no desktop to open things with"))
     }
 
-    /// Whether Enter does more than open the page (Streamlink, a chat): then the provider runs
-    /// it ("watch").
+    /// The player that opens the channel for `wanted`: the browser when the program is not
+    /// found.
+    fn player(&self, wanted: TwitchPlayer) -> TwitchPlayer {
+        match wanted {
+            TwitchPlayer::Streamlink if self.streamlink.is_none() => TwitchPlayer::Browser,
+            TwitchPlayer::Cavea if self.cavea.is_none() => TwitchPlayer::Browser,
+            other => other,
+        }
+    }
+
+    /// The player of Enter.
+    fn enter_player(&self) -> TwitchPlayer {
+        self.player(self.cfg.open_with)
+    }
+
+    /// Whether Enter does more than open the page (Streamlink, Cavea, a chat): then the provider
+    /// runs it ("watch").
     fn combined(&self) -> bool {
-        (self.cfg.open_with == TwitchPlayer::Streamlink && self.streamlink.is_some())
-            || self.cfg.chat != TwitchChat::None
+        self.enter_player() != TwitchPlayer::Browser || self.cfg.chat != TwitchChat::None
+    }
+
+    /// The id of the action that opens the channel in `wanted` (see the module docs).
+    fn action_for(&self, wanted: TwitchPlayer) -> &'static str {
+        let player = self.player(wanted);
+        if player == self.enter_player() {
+            return if self.combined() { "watch" } else { "open" };
+        }
+        match player {
+            TwitchPlayer::Browser => "browser",
+            TwitchPlayer::Streamlink => "streamlink",
+            TwitchPlayer::Cavea => "cavea",
+        }
+    }
+
+    /// The actions of the ways to open a channel that the entry sets.
+    fn gestures(&self) -> Gestures {
+        let target = |p: Option<TwitchPlayer>| p.map(|p| self.action_for(p).to_owned());
+        Gestures {
+            click: target(self.cfg.click),
+            middle_click: target(self.cfg.middle_click),
+            ctrl_enter: target(self.cfg.ctrl_enter),
+            shift_enter: target(self.cfg.shift_enter),
+        }
     }
 
     fn common(&self) -> CommonFields<'_> {
         self.cfg.common()
     }
 
-    fn client_id(&self) -> &str {
-        self.cfg.client_id.trim()
+    /// The Client ID: from the entry, else from the standard entry of the Credential Manager.
+    async fn client_id(&self) -> Result<String, ProviderError> {
+        resolve_client_id(&self.cfg, &self.ctx).await
     }
 
     /// The account's id and a valid access token. `refused` is a token Twitch did not accept:
@@ -641,11 +748,12 @@ impl Twitch {
 
     /// Renews the token (the caller holds the lock).
     async fn renew(&self, s: &Session) -> Result<Session, ProviderError> {
+        let client_id = self.client_id().await?;
         self.id.set_secret("refresh_token", s.refresh.expose());
         let req = self.id.post("token")?.form(&[
             ("grant_type", "refresh_token"),
             ("refresh_token", s.refresh.expose()),
-            ("client_id", self.client_id()),
+            ("client_id", client_id.as_str()),
         ]);
         match self.id.json::<TokenResponse>(req).await {
             Ok(t) => {
@@ -679,12 +787,13 @@ impl Twitch {
         &self,
         url: Url,
         token: &SecretString,
+        client_id: &str,
     ) -> Result<T, NetError> {
         let bearer = SecretString::new(format!("Bearer {}", token.expose()));
         let req = self
             .api
             .request_url(Method::GET, url)
-            .header("Client-Id", self.client_id())
+            .header("Client-Id", client_id)
             .header(header::ACCEPT, "application/json");
         let req = self
             .api
@@ -703,7 +812,12 @@ impl Twitch {
     }
 
     /// The followed channels that are live, page by page.
-    async fn followed(&self, user: &str, token: &SecretString) -> Result<Vec<Stream>, NetError> {
+    async fn followed(
+        &self,
+        user: &str,
+        token: &SecretString,
+        client_id: &str,
+    ) -> Result<Vec<Stream>, NetError> {
         let mut out = Vec::new();
         let mut after: Option<String> = None;
         for _ in 0..MAX_PAGES {
@@ -716,7 +830,7 @@ impl Twitch {
                     q.append_pair("after", a);
                 }
             }
-            let page: Page<RawStream> = self.get(url, token).await?;
+            let page: Page<RawStream> = self.get(url, token, client_id).await?;
             out.extend(page.data.into_iter().filter_map(Stream::from_raw));
             match page
                 .pagination
@@ -731,7 +845,7 @@ impl Twitch {
     }
 
     /// Fetches the profile pictures not known yet; a failure only leaves them out.
-    async fn load_avatars(&self, streams: &[Stream], token: &SecretString) {
+    async fn load_avatars(&self, streams: &[Stream], token: &SecretString, client_id: &str) {
         let missing: Vec<String> = {
             let known = self.avatars.lock();
             streams
@@ -750,7 +864,7 @@ impl Twitch {
                     q.append_pair("id", id);
                 }
             }
-            match self.get::<Page<RawUser>>(url, token).await {
+            match self.get::<Page<RawUser>>(url, token, client_id).await {
                 Ok(page) => {
                     let mut known = self.avatars.lock();
                     if known.len() > MAX_AVATARS {
@@ -792,6 +906,7 @@ impl Twitch {
             .lock()
             .is_none_or(|t| t.elapsed() >= VALIDATE_EVERY);
         let (mut user, mut token) = self.session(None).await?;
+        let client_id = self.client_id().await?;
         if due {
             match self.ask_validate(&token).await {
                 Ok(_) => *self.validated.lock() = Some(std::time::Instant::now()),
@@ -804,15 +919,15 @@ impl Twitch {
                 Err(e) => tracing::debug!(error = %e, "Twitch token not validated"),
             }
         }
-        let streams = match self.followed(&user, &token).await {
+        let streams = match self.followed(&user, &token, &client_id).await {
             // Refused before its time (revoked, or the clock is off): renewed once.
             Err(e) if e.kind() == ErrorKind::Unauthorized => {
                 (user, token) = self.session(Some(&token)).await?;
-                self.followed(&user, &token).await?
+                self.followed(&user, &token, &client_id).await?
             }
             other => other?,
         };
-        self.load_avatars(&streams, &token).await;
+        self.load_avatars(&streams, &token, &client_id).await;
         Ok(Inventory { streams })
     }
 
@@ -860,7 +975,7 @@ impl Twitch {
         for a in self.actions(&s.login) {
             item = item.action(a);
         }
-        item = item.keyword(s.login.clone());
+        item = item.gestures(self.gestures()).keyword(s.login.clone());
         if let Some(g) = &s.game {
             item = item.keyword(g.clone());
         }
@@ -895,7 +1010,8 @@ impl Twitch {
     }
 
     /// The actions of a channel, as the entry sets them now: Enter first, the page alone one
-    /// action away. Used by the search and for results of the recent list ([`Provider::refresh`]).
+    /// action away, then the players found here. Used by the search and for results of the recent
+    /// list ([`Provider::refresh`]); [`Twitch::gestures`] names the actions of the other ways.
     fn actions(&self, login: &str) -> Vec<Action> {
         let ctx = &self.ctx;
         let url = channel_url(login);
@@ -922,6 +1038,15 @@ impl Twitch {
             out.push(Action::invoke(
                 "streamlink",
                 ctx.tr("In Streamlink öffnen", "Open in Streamlink"),
+                Risk::Safe,
+                serde_json::Value::Null,
+            ));
+        }
+        // With Enter on Cavea, "watch" does exactly this.
+        if self.cavea.is_some() && self.enter_player() != TwitchPlayer::Cavea {
+            out.push(Action::invoke(
+                "cavea",
+                ctx.tr("In Cavea öffnen", "Open in Cavea"),
                 Risk::Safe,
                 serde_json::Value::Null,
             ));
@@ -1006,27 +1131,47 @@ impl Twitch {
         run_streamlink(program, &channel_url(login), ctx).await
     }
 
-    /// Enter as set in the entry: the channel (browser or Streamlink), then the chat.
+    /// Opens a channel of the current list in Cavea.
+    async fn cavea(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
+        let ctx = &self.ctx;
+        let Some(program) = &self.cavea else {
+            return Err(ProviderError::unsupported(ctx.tr(
+                "Cavea wurde nicht gefunden; installieren oder den Pfad in den Einstellungen angeben",
+                "Cavea was not found; install it or set its path in the settings",
+            )));
+        };
+        self.listed(login).await?;
+        run_cavea(program, login, ctx)
+    }
+
+    /// Enter as set in the entry: the channel (browser, Streamlink or Cavea), then the chat
+    /// (not with Cavea, which shows it itself).
     async fn watch(&self, login: &str) -> Result<ActionOutcome, ProviderError> {
         self.listed(login).await?;
         let ctx = &self.ctx;
-        let desktop = self.desktop()?;
-        let opened = match (self.cfg.open_with, &self.streamlink) {
-            (TwitchPlayer::Streamlink, Some(program)) => {
+        let player = self.enter_player();
+        let opened = match (player, &self.streamlink, &self.cavea) {
+            (TwitchPlayer::Streamlink, Some(program), _) => {
                 run_streamlink(program, &channel_url(login), ctx).await
             }
-            _ => desktop
+            (TwitchPlayer::Cavea, _, Some(program)) => run_cavea(program, login, ctx),
+            _ => self
+                .desktop()?
                 .open(&channel_url(login))
                 .map(|()| ActionOutcome::closed())
                 .map_err(ProviderError::failed),
         }?;
+        if player == TwitchPlayer::Cavea {
+            return Ok(opened);
+        }
         match self.cfg.chat {
             TwitchChat::None => Ok(opened),
-            TwitchChat::Browser => desktop
+            TwitchChat::Browser => self
+                .desktop()?
                 .open(&chat_url(login))
                 .map(|()| opened)
                 .map_err(|e| ProviderError::failed(format!("{}: {e}", ctx.tr("Chat", "Chat")))),
-            TwitchChat::Chatterino => self.open_chatterino(login, &desktop).await,
+            TwitchChat::Chatterino => self.open_chatterino(login, &self.desktop()?).await,
         }
     }
 
@@ -1159,6 +1304,33 @@ async fn run_streamlink(
     }
 }
 
+/// The command that opens `login` in Cavea: `Cavea.exe --kanal <login>`.
+fn cavea_command(program: &Path, login: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg("--kanal")
+        .arg(login)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+/// Starts Cavea with the channel and does not wait for it: a running Cavea takes the channel
+/// over and the new start ends at once, a new one keeps running. Scry is in front when this runs,
+/// so Cavea may bring its window to the front.
+fn run_cavea(program: &Path, login: &str, ctx: &Ctx) -> Result<ActionOutcome, ProviderError> {
+    cavea_command(program, login)
+        .spawn()
+        .map(|_started| ActionOutcome::closed())
+        .map_err(|e| {
+            ProviderError::failed(format!(
+                "{} {}: {e}",
+                ctx.tr("Cavea startet nicht", "Cavea does not start"),
+                program.display()
+            ))
+        })
+}
+
 /// Reads `from` to its end and keeps the last line that says something. Lines are bytes: a
 /// console program may write in the console's code page, which is no UTF-8 (a German "ö"); such
 /// a line is kept with replacement characters instead of ending the reading.
@@ -1223,6 +1395,7 @@ impl Provider for TwitchProvider {
     ) -> Result<ActionOutcome, ProviderError> {
         match command {
             "streamlink" => self.0.streamlink(item_id).await,
+            "cavea" => self.0.cavea(item_id).await,
             "watch" => self.0.watch(item_id).await,
             "chat" => self.0.chat(item_id).await,
             _ => Err(ProviderError::unsupported(format!(
@@ -1239,6 +1412,7 @@ impl Provider for TwitchProvider {
     fn refresh(&self, item_id: &str, mut item: Item) -> Item {
         if valid_login(item_id) {
             item.actions = self.0.actions(item_id);
+            item.gestures = self.0.gestures();
             // The viewers of then; whether the channel is live now shows when it is opened.
             item.badges.clear();
         }
@@ -1281,10 +1455,11 @@ pub async fn start_sign_in(
     ctx: &Ctx,
     endpoints: &Endpoints,
 ) -> Result<PendingSignIn, ProviderError> {
+    let client_id = resolve_client_id(cfg, ctx).await?;
     let id = client(cfg, &endpoints.id)?;
     let req = id
         .post("device")?
-        .form(&[("client_id", cfg.client_id.trim()), ("scopes", SCOPE)]);
+        .form(&[("client_id", client_id.as_str()), ("scopes", SCOPE)]);
     let d: DeviceResponse = id.json(req).await?;
     if !twitch_page(&d.verification_uri) {
         return Err(ProviderError::failed(format!(
@@ -1315,6 +1490,7 @@ pub async fn finish_sign_in(
     pending: &PendingSignIn,
     cancelled: impl Fn() -> bool,
 ) -> Result<String, ProviderError> {
+    let client_id = resolve_client_id(cfg, ctx).await?;
     let id = client(cfg, &endpoints.id)?;
     id.set_secret("device_code", pending.device_code.expose());
     let mut interval = pending.interval;
@@ -1341,7 +1517,7 @@ pub async fn finish_sign_in(
             ));
         }
         let req = id.post("token")?.form(&[
-            ("client_id", cfg.client_id.trim()),
+            ("client_id", client_id.as_str()),
             ("scopes", SCOPE),
             ("device_code", pending.device_code.expose()),
             ("grant_type", DEVICE_GRANT),
@@ -1410,22 +1586,42 @@ pub async fn sign_out(
     let Some(s) = Session::read(ctx, &target).ok().flatten() else {
         return Ok(ctx.secrets.store().delete(&target)?);
     };
-    if let Ok(id) = client(cfg, &endpoints.id) {
+    // Without a Client ID nothing can be revoked; the entry goes all the same.
+    let client_id = resolve_client_id(cfg, ctx).await;
+    if let (Ok(id), Ok(client_id)) = (client(cfg, &endpoints.id), client_id) {
         id.set_secret("token", s.access.expose());
         id.register_secret(s.refresh.expose());
         // The access token, then the refresh token (Twitch may ignore the second).
         for token in [&s.access, &s.refresh] {
             let Ok(req) = id.post("revoke") else { break };
-            let req = req.form(&[
-                ("client_id", cfg.client_id.trim()),
-                ("token", token.expose()),
-            ]);
+            let req = req.form(&[("client_id", client_id.as_str()), ("token", token.expose())]);
             if let Err(e) = id.send(req).await {
                 tracing::debug!(error = %e, "Twitch token not revoked");
             }
         }
     }
     Ok(ctx.secrets.store().delete(&target)?)
+}
+
+/// The Client ID of an entry: its own, else the value of the standard entry in the Credential
+/// Manager (`apps/windows/scry/oauth/CLIENT_ID`). A value that is no Client ID is refused, so
+/// nothing odd ends up in a header or a form.
+pub async fn resolve_client_id(cfg: &TwitchConfig, ctx: &Ctx) -> Result<String, ProviderError> {
+    let own = cfg
+        .client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let id = ctx.credential_text(cfg, "client_id", own).await?;
+    let id = id.trim();
+    if valid_client_id(id) {
+        Ok(id.to_owned())
+    } else {
+        Err(ProviderError::config(ctx.tr(
+            "Die Client-ID ist keine Twitch-Client-ID (Buchstaben und Ziffern, von dev.twitch.tv)",
+            "The Client ID is no Twitch Client ID (letters and digits, from dev.twitch.tv)",
+        )))
+    }
 }
 
 /// The account an instance is signed in with, from the Credential Manager (no request).
@@ -1439,7 +1635,7 @@ pub fn signed_in_as(cfg: &TwitchConfig, ctx: &Ctx) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scry_secrets::{MemoryStore, Secrets};
+    use scry_secrets::{CredentialStore, MemoryStore, Secrets};
     use wiremock::matchers::{
         body_string_contains, header as has_header, method, path, query_param,
     };
@@ -1905,11 +2101,25 @@ mod tests {
         }
     }
 
-    /// A provider with `extra` in its entry, its list read, and a fake desktop.
+    /// A provider with `extra` in its entry, its list read, and a fake desktop; Cavea is not
+    /// there.
     async fn watching(
         extra: &str,
         streamlink: Option<PathBuf>,
         chatterino: Option<PathBuf>,
+    ) -> (MockServer, TwitchProvider, Arc<FakeDesktop>) {
+        let programs = Programs {
+            streamlink,
+            cavea: None,
+            chatterino,
+        };
+        watching_with(extra, programs).await
+    }
+
+    /// Like [`watching`], with all programs given.
+    async fn watching_with(
+        extra: &str,
+        programs: Programs,
     ) -> (MockServer, TwitchProvider, Arc<FakeDesktop>) {
         let server = MockServer::start().await;
         let ctx = ctx(false);
@@ -1922,8 +2132,7 @@ mod tests {
         .integrations
         .twitch
         .remove(0);
-        let t =
-            Twitch::with_programs(cfg, ctx, &endpoints(&server), streamlink, chatterino).unwrap();
+        let t = Twitch::with_players(cfg, ctx, &endpoints(&server), programs).unwrap();
         let desktop = Arc::new(FakeDesktop::default());
         t.set_desktop(desktop.clone());
         let p = TwitchProvider(t);
@@ -2108,6 +2317,206 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.kind, ProviderErrorKind::Unsupported);
+    }
+
+    /// A program that starts everywhere and ends at once: the test program itself, which refuses
+    /// the unknown `--kanal`.
+    fn starts() -> PathBuf {
+        std::env::current_exe().unwrap()
+    }
+
+    #[test]
+    fn cavea_gets_the_channel_as_its_start_parameter() {
+        let cmd = cavea_command(
+            Path::new(r"C:\Program Files\Cavea\Cavea.exe"),
+            "somestreamer",
+        );
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["--kanal", "somestreamer"]);
+    }
+
+    #[tokio::test]
+    async fn cavea_opens_the_channel_next_to_enter() {
+        let programs = Programs {
+            cavea: Some(starts()),
+            ..Programs::default()
+        };
+        let (_s, p, desktop) = watching_with("", programs).await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(ids(&items), ["open", "cavea", "chat", "copy-url"]);
+        assert_eq!(items[0].actions[1].title, "Open in Cavea");
+        p.execute("somestreamer", "cavea", &serde_json::Value::Null)
+            .await
+            .unwrap();
+        // Cavea is started, nothing is opened in the browser.
+        assert!(desktop.calls.lock().is_empty());
+        // Only channels of the list.
+        for bad in ["not_listed", "bad login", "x&calc"] {
+            let e = p
+                .execute(bad, "cavea", &serde_json::Value::Null)
+                .await
+                .unwrap_err();
+            assert_eq!(e.kind, ProviderErrorKind::InvalidRequest, "{bad}");
+        }
+        // A program that does not start: a failure, not a panic.
+        let programs = Programs {
+            cavea: Some(PathBuf::from(r"C:\nowhere\Cavea.exe")),
+            ..Programs::default()
+        };
+        let (_s, p, _) = watching_with("", programs).await;
+        let e = p
+            .execute("somestreamer", "cavea", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("Cavea does not start"), "{}", e.message);
+        // Not found: no action, and asked for anyway it says so.
+        let (_s, p, _) = watching("", None, None).await;
+        assert!(!ids(&p.search(&q("")).await.unwrap()).contains(&"cavea"));
+        let e = p
+            .execute("somestreamer", "cavea", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("Cavea was not found"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn enter_on_cavea_opens_the_channel_there_without_a_second_chat() {
+        let programs = Programs {
+            cavea: Some(starts()),
+            ..Programs::default()
+        };
+        let (_s, p, desktop) =
+            watching_with("open_with = \"cavea\"\nchat = \"browser\"\n", programs).await;
+        let items = p.search(&q("")).await.unwrap();
+        // "watch" is Cavea: no action of its own for it.
+        assert_eq!(ids(&items), ["watch", "browser", "chat", "copy-url"]);
+        p.execute("somestreamer", "watch", &serde_json::Value::Null)
+            .await
+            .unwrap();
+        // Cavea shows the chat itself: no browser window for it.
+        assert!(
+            desktop.calls.lock().is_empty(),
+            "{:?}",
+            desktop.calls.lock()
+        );
+        // Chosen but not found: the page, as without a player.
+        let (_s, p, desktop) = watching("open_with = \"cavea\"\n", None, None).await;
+        let items = p.search(&q("")).await.unwrap();
+        assert_eq!(ids(&items), ["open", "chat", "copy-url"]);
+        assert!(items[0].gestures.is_empty());
+        assert!(desktop.calls.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn each_way_to_open_names_the_action_of_its_player() {
+        // Nothing set: no gestures, the launcher keeps its defaults.
+        let (_s, p, _) = watching("", None, None).await;
+        assert!(p.search(&q("")).await.unwrap()[0].gestures.is_empty());
+
+        let programs = Programs {
+            streamlink: Some(starts()),
+            cavea: Some(starts()),
+            chatterino: None,
+        };
+        let (_s, p, _) = watching_with(
+            "open_with = \"cavea\"\nchat = \"browser\"\nclick = \"cavea\"\n\
+             middle_click = \"browser\"\nctrl_enter = \"browser\"\nshift_enter = \"streamlink\"\n",
+            programs,
+        )
+        .await;
+        let items = p.search(&q("")).await.unwrap();
+        let g = &items[0].gestures;
+        // The player of Enter: Enter's action; the others: their own.
+        assert_eq!(g.click.as_deref(), Some("watch"));
+        assert_eq!(g.middle_click.as_deref(), Some("browser"));
+        assert_eq!(g.ctrl_enter.as_deref(), Some("browser"));
+        assert_eq!(g.shift_enter.as_deref(), Some("streamlink"));
+        let actions = ids(&items);
+        for id in [&g.click, &g.middle_click, &g.ctrl_enter, &g.shift_enter]
+            .into_iter()
+            .flatten()
+        {
+            assert!(actions.contains(&id.as_str()), "{id} in {actions:?}");
+        }
+        // A result of the recent list gets them too.
+        let old = Item::new("twitch.me:somestreamer", "SomeStreamer")
+            .action(Action::open(channel_url("somestreamer")));
+        assert_eq!(&p.refresh("somestreamer", old).gestures, g);
+
+        // A player that is not found opens the page, like Enter without one.
+        let (_s, p, _) = watching(
+            "click = \"streamlink\"\nmiddle_click = \"cavea\"\nctrl_enter = \"browser\"\n",
+            None,
+            None,
+        )
+        .await;
+        let g = p.search(&q("")).await.unwrap()[0].gestures.clone();
+        assert_eq!(g.click.as_deref(), Some("open"));
+        assert_eq!(g.middle_click.as_deref(), Some("open"));
+        assert_eq!(g.ctrl_enter.as_deref(), Some("open"));
+        assert_eq!(g.shift_enter, None);
+    }
+
+    #[tokio::test]
+    async fn the_client_id_comes_from_the_standard_entry_when_the_entry_has_none() {
+        let server = MockServer::start().await;
+        let store_ = Arc::new(MemoryStore::default());
+        let ctx = Ctx {
+            secrets: Secrets::new(store_.clone(), None),
+            german: false,
+        };
+        store(&ctx, "access-1", "refresh-1", 3600);
+        mock_streams(&server, "access-1").await;
+        let cfg = scry_config::load_str("[[integrations.twitch]]\nname = \"me\"\n")
+            .config
+            .integrations
+            .twitch
+            .remove(0);
+        assert_eq!(cfg.client_id, None);
+        // Missing: the entry is named, with the Vault path Castellan copies it from.
+        let e = resolve_client_id(&cfg, &ctx).await.unwrap_err();
+        assert_eq!(e.code.as_deref(), Some("missing"));
+        assert!(
+            e.message.contains("apps/windows/scry/oauth/CLIENT_ID")
+                && e.message.contains("apps/windows/scry/oauth#CLIENT_ID"),
+            "{}",
+            e.message
+        );
+        let write = |value: &str| {
+            store_
+                .write_as(
+                    "apps/windows/scry/oauth/CLIENT_ID",
+                    &SecretString::new(value),
+                    None,
+                    "latinum",
+                )
+                .unwrap();
+        };
+        write("cid123\n");
+        assert_eq!(resolve_client_id(&cfg, &ctx).await.unwrap(), "cid123");
+        // The list is read with it.
+        let t = Twitch::with_players(
+            cfg.clone(),
+            ctx.clone(),
+            &endpoints(&server),
+            Programs::default(),
+        )
+        .unwrap();
+        assert_eq!(t.inventory().await.unwrap().streams.len(), 2);
+        // Something that is no Client ID is refused, not sent.
+        write("cid 123&x=1");
+        let e = resolve_client_id(&cfg, &ctx).await.unwrap_err();
+        assert_eq!(e.kind, ProviderErrorKind::Config);
+        assert!(!e.message.contains("cid 123"), "{}", e.message);
+        // The entry's own wins.
+        let own = scry_config::load_str(
+            "[[integrations.twitch]]\nname = \"me\"\nclient_id = \" own456 \"\n",
+        )
+        .config
+        .integrations
+        .twitch
+        .remove(0);
+        assert_eq!(resolve_client_id(&own, &ctx).await.unwrap(), "own456");
     }
 
     #[test]

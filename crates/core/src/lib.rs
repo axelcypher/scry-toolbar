@@ -18,7 +18,7 @@ pub use engine::{
     Ranked, SearchUpdate, needs_confirmation,
 };
 pub use history::{AuditEntry, AuditOutcome, History, HistoryError};
-pub use model::{Action, ActionKind, Badge, Icon, Item, ItemId, Preview, Risk, Tone};
+pub use model::{Action, ActionKind, Badge, Gestures, Icon, Item, ItemId, Preview, Risk, Tone};
 pub use platform::{Platform, PlatformCall, PlatformError, PlatformErrorKind, RecordingPlatform};
 pub use provider::{ActionOutcome, Provider, ProviderError, ProviderErrorKind, ProviderInfo};
 pub use query::Query;

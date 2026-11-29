@@ -94,6 +94,12 @@ fn standard_table_matches_the_specification() {
         ),
         ("gitea", "server/gitea/api-scry", &[("token", "TOKEN")]),
         ("github", "windows/scry/app", &[("token", "GITHUB_TOKEN")]),
+        // Nachtrag 29.11.2026 (Entscheidung des Auftraggebers): eigener Pfad für die Client-ID.
+        (
+            "twitch",
+            "windows/scry/oauth",
+            &[("client_id", "CLIENT_ID")],
+        ),
     ];
     assert_eq!(standard::MOUNT, "apps");
     assert_eq!(DEFAULTS.len(), spec.len());
@@ -110,7 +116,6 @@ fn standard_table_matches_the_specification() {
         "vault",
         "uptime_kuma",
         "services",
-        "twitch",
     ] {
         assert!(standard::kind_defaults(kind).is_none(), "{kind}");
     }

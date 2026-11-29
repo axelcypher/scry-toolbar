@@ -2846,26 +2846,82 @@
           "description": "TLS options."
         },
         "client_id": {
-          "type": "string",
-          "description": "Client ID of an application of your own on dev.twitch.tv (client type \"Public\")."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Client ID of an application of your own on dev.twitch.tv (client type \"Public\"); not a\nsecret. Empty: read from the Credential Manager entry of the standard path (Castellan\nfills it from Vault).",
+          "x-standard": "apps/windows/scry/oauth#CLIENT_ID"
+        },
+        "open_with": {
+          "$ref": "#/$defs/TwitchPlayer",
+          "description": "What Enter (and Alt+1–9) opens: the browser, Streamlink or Cavea.",
+          "default": "browser"
+        },
+        "ctrl_enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TwitchPlayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What Ctrl+Enter opens; unset: the second action of the list."
+        },
+        "shift_enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TwitchPlayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What Shift+Enter opens; unset: the third action of the list."
+        },
+        "click": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TwitchPlayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a click on the result opens; unset: the same as Enter."
+        },
+        "middle_click": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TwitchPlayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a middle click on the result opens; unset: nothing."
+        },
+        "chat": {
+          "$ref": "#/$defs/TwitchChat",
+          "description": "The chat opened together with the channel (not with Cavea, which shows it itself).",
+          "default": "none"
         },
         "streamlink": {
           "type": [
             "string",
             "null"
           ],
-          "description": "`streamlink.exe` for \"Open in Streamlink\"; found on PATH or in its default install\nfolder when unset.",
+          "description": "`streamlink.exe`; found on PATH or in its default install folder when unset.",
           "x-path": "program"
         },
-        "open_with": {
-          "$ref": "#/$defs/TwitchPlayer",
-          "description": "What Enter opens: the browser or Streamlink.",
-          "default": "browser"
-        },
-        "chat": {
-          "$ref": "#/$defs/TwitchChat",
-          "description": "The chat opened together with the channel.",
-          "default": "none"
+        "cavea": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`Cavea.exe`; found on PATH or in its default install folder when unset.",
+          "x-path": "program"
         },
         "chatterino": {
           "type": [
@@ -2877,8 +2933,7 @@
         }
       },
       "required": [
-        "name",
-        "client_id"
+        "name"
       ],
       "description": "Twitch: the channels the signed-in account follows that are live now. Scry signs in with\nthe device code flow (settings window, \"Sign in to Twitch\") and keeps the token in the\nCredential Manager under `scry/twitch/<name>`; the file holds no credential."
     },
@@ -2893,9 +2948,14 @@
           "type": "string",
           "const": "streamlink",
           "description": "Streamlink, in its player (the browser when Streamlink is not found)."
+        },
+        {
+          "type": "string",
+          "const": "cavea",
+          "description": "Cavea, started with `--kanal <channel>`; a running Cavea takes the channel over (the\nbrowser when Cavea is not found). Cavea shows the chat itself."
         }
       ],
-      "description": "What Enter does with a live channel."
+      "description": "What opens a live channel (Enter, and each other way to open it that is set)."
     },
     "TwitchChat": {
       "oneOf": [
