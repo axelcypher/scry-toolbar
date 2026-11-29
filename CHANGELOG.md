@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Credentials from standard paths through the Windows Credential Manager
+
+- Credential fields of integrations may stay empty: Scry then reads the standard entry of the
+  Windows Credential Manager under the rule shared by the Latinum apps
+  (`<mount>/<path>/<FIELD>`, e.g. `apps/server/proxmox/api-scry/TOKEN_SECRET`); the standard
+  paths are one table in `scry_config::standard` (Proxmox VE, PBS, Komodo, Kubernetes, Argo CD,
+  Home Assistant, OPNsense, UniFi, Synology, authentik, Gitea, GitHub). `token_id` and the
+  Synology `username` are optional the same way; their checks apply only to a value that is set.
+- `vault:` references are read from the entry named after them, which Castellan fills from Vault.
+  Only while it is missing and `[vault]` is configured does Scry read Vault itself (deprecated,
+  shown as a warning under Diagnostics). A missing entry is named with its Vault source (German
+  and English), also when reading Vault itself fails as well (Vault's reason follows).
+- Entry names ignore case: fields whose entries differ only in case but name different Vault
+  sources, or that name the update token's entry, are a conflict. None of them is read or
+  listed, and the configuration reports an error at each field.
+- App list `%LOCALAPPDATA%\Latinum\credentials\scry.json` for Castellan (format 1, sorted
+  ordinally by `target`): the entries Scry reads plus the update token (Glances and Traefik
+  passwords only with a user name), written at start and after each reload (under one lock) when
+  its content changes, atomically, with one more attempt if the file is held. Over 128 entries or
+  64 KB the update token stays and the last other entries are left out, named under
+  Diagnostics.
+- Settings: new area *Credentials* at the top of the page of the same name (rows with purpose,
+  entry, Vault source, state Present/Missing, *Store value…* with user `latinum`, *Check
+  again*); empty credential fields show "Default: <entry>" as placeholder (schema extension
+  `x-standard`). Scry writes entries outside `scry/` only for names of its own current app list.
+
 ### Branches, test builds and releases
 
 - Development on `dev`, releases through a pull request `dev` → `main` (merge commit); the rule

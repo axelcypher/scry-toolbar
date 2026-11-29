@@ -106,7 +106,8 @@ impl AppState {
     }
 
     /// The diagnostics of the active configuration, with the integrations that could not be
-    /// set up.
+    /// set up, the `vault:` references read from Vault itself and the entries the app list for
+    /// Castellan leaves out.
     pub fn active_diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.diagnostics.read().clone();
         out.extend(
@@ -115,6 +116,8 @@ impl AppState {
                 .iter()
                 .map(scry_integrations::SetupFailure::diagnostic),
         );
+        out.extend(scry_integrations::legacy_vault_diagnostics(&self.secrets()));
+        out.extend(scry_integrations::app_list_diagnostics(&self.config()));
         out
     }
 }

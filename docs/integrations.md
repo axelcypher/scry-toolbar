@@ -35,6 +35,43 @@ programs, no local files, no file icons), and actions that change something foll
 [`actions.confirm`](configuration.md#actions) (dangerous ones always ask) and are written to the
 audit log before they run.
 
+## Standard paths of the credentials
+
+A credential field left empty reads the Windows Credential Manager entry named after the type's
+standard path in Vault (mount `apps`): `<mount>/<path>/<FIELD>`, e.g.
+`apps/server/proxmox/api-scry/TOKEN_SECRET`. Castellan fills these entries from Vault using
+Scry's app list; without Castellan, store them on the settings page "Credentials". A reference
+in the field replaces the standard ([Secrets](configuration.md#secrets)). `{name}` is the name of
+the instance; a name that cannot be part of a path (spaces, `.`, `..`) has no standard.
+
+| Type | Path | Fields (configuration → Vault) |
+|---|---|---|
+| `proxmox` | `server/proxmox/api-scry` | `token_id` → `TOKEN_ID`, `token_secret` → `TOKEN_SECRET` |
+| `pbs` | `server/pbs/api-scry` | `token_id` → `TOKEN_ID`, `token_secret` → `TOKEN_SECRET` |
+| `komodo` | `server/komodo/api-scry` | `api_key` → `API_KEY`, `api_secret` → `API_SECRET` |
+| `kubernetes` | `server/{name}/api-scry` | `token` → `TOKEN` |
+| `argocd` | `server/argocd/api-scry` | `token` → `TOKEN` |
+| `homeassistant` | `server/home-assistant/api-scry` | `token` → `TOKEN` |
+| `opnsense` | `server/opnsense/api-scry` | `api_key` → `API_KEY`, `api_secret` → `API_SECRET` |
+| `unifi` | `server/unifi-network/api-scry` | `api_key` → `API_KEY` |
+| `synology` | `server/{name}/api-scry` | `username` → `USERNAME`, `password` → `PASSWORD` |
+| `authentik` | `server/authentik/api-scry` | `token` → `TOKEN` |
+| `gitea` | `server/gitea/api-scry` | `token` → `TOKEN` |
+| `github` | `windows/scry/app` | `token` → `GITHUB_TOKEN` |
+
+Glances, Traefik (optional basic authentication), Docker, Vault servers, Uptime Kuma and web
+applications have no standard; Twitch keeps its sign-in locally. The table lives in one place,
+`crates/config/src/standard.rs`; the schema takes its values from there for the settings window
+(`x-standard`). The update token is always part of the app list:
+`latinum/github/releases` from `apps/extern/github/latinum-releases-read#TOKEN`.
+
+```toml
+# Everything from the standard entries apps/server/proxmox/api-scry/TOKEN_ID and …/TOKEN_SECRET.
+[[integrations.proxmox]]
+name = "cluster"
+url = "https://pve.example.internal:8006"
+```
+
 ## Status overview
 
 The status of every system is polled in the background, each on its own interval

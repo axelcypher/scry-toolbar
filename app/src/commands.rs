@@ -297,6 +297,41 @@ pub fn secrets_delete(state: S<'_>, target: String) -> Result<bool, CommandError
     Ok(state.store.delete(target)?)
 }
 
+/// The entries of Scry's app list for Castellan with their state (present or missing), for the
+/// area "Credentials". Never values.
+#[tauri::command(async)]
+pub fn credentials_list(state: S<'_>) -> Result<Vec<scry_secrets::app_list::Row>, CommandError> {
+    let german = ui_state(&state).language == "de";
+    Ok(scry_secrets::app_list::rows(
+        state.store.as_ref(),
+        &state.config(),
+        german,
+    )?)
+}
+
+/// Stores a value typed by hand under an entry of Scry's current app list (user `latinum`). Any
+/// other name is refused. The value is wiped after writing.
+#[tauri::command(async)]
+pub fn credentials_set(state: S<'_>, target: String, value: String) -> Result<(), CommandError> {
+    let secret = SecretString::new(value);
+    let stored = scry_secrets::app_list::store_listed(
+        state.store.as_ref(),
+        &state.config(),
+        &target,
+        &secret,
+    )?;
+    match stored {
+        Some(name) => {
+            tracing::info!(target = %name, "credential stored by hand");
+            Ok(())
+        }
+        None => Err(CommandError::new(
+            "unlisted-credential",
+            "only entries of Scry's list on this page can be stored here",
+        )),
+    }
+}
+
 /// Health of the configured (saved) Vault.
 #[tauri::command]
 pub async fn vault_health(state: S<'_>) -> Result<scry_secrets::VaultHealth, CommandError> {

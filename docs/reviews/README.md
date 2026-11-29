@@ -25,6 +25,8 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 |-------|---------|------|----------|---------|
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
+| 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden) | 3 | 8.8 | bestanden | [phase-1-attempt-3.md](phase-1-attempt-3.md) |
+| 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden, Behebung) | 4 | 9.0 | bestanden | [phase-1-attempt-4.md](phase-1-attempt-4.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
@@ -84,6 +86,33 @@ wurden nach dem Review behoben (`64e90b4..4e984b9`) und im Review von Phase 2 (V
 nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/review_phase1_v2.rs`.
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 3, Note 8.8):** bestanden. Geprüft wurde `6af93f1`
+(Zugangsdaten aus Standardpfaden über den Windows-Tresor, App-Liste für Castellan). Die Befunde
+P1v3-N1 bis P1v3-N6 (alle niedrig) sind danach behoben und in Versuch 4 (9.0) nachgeprüft:
+
+- N1: Scheitert Vault im Übergang, nennt die Meldung zuerst den fehlenden Tresor-Eintrag und
+  Castellan, dahinter den Grund von Vault (`SecretError::VaultFallback`, Code `missing`); als
+  veralteter Lesevorgang zählt nur ein erfolgreicher.
+- N2: Die App-Liste wird mit eigenem temporärem Namen je Aufruf geschrieben, das Umbenennen
+  einmal wiederholt, beim Start unter `reload_lock`. Über den Grenzen bleibt das Update-Token;
+  weggelassen werden die letzten anderen Einträge in ordinaler Reihenfolge, in beiden Sprachen
+  dieselben, mit Warnung unter „Diagnose“ (`app-list-truncated`).
+- N3: Namen, die sich nur in Groß-/Kleinschreibung unterscheiden, mit verschiedenen Quellen (oder
+  der Name des Update-Tokens) sind ein Konflikt: Fehler an jedem Feld, keines wird gelesen oder
+  gelistet.
+- N4: Glances und Traefik listen das Passwort nur mit `username`.
+- N5: `x-standard` entsteht beim Erzeugen des Schemas aus `DEFAULTS`; `is_needed` und
+  `Ctx::secret` sind entfernt.
+- N6: SECURITY.md begründet, warum die von Hand schreibbaren Namen der Konfiguration folgen dürfen.
+
+Neu aus Versuch 4: P1v4-N1 (Platzhalter der Quelle „Vault“ zeigte noch `kv/scry/name#token`) ist
+gleich danach behoben. Offen bleibt P1v4-N2 (niedrig: Felder eines Konflikts stehen in der
+Reihenfolge der Typen, nicht der Datei; nur Reihenfolge der Diagnosen) und die angekündigte
+Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
+
+Die Reviewer-Tests liegen angepasst in `crates/secrets/tests/review_phase1_v3.rs`. Offen bleibt
+die angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
 
 **Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Behebungen `c0ac206` und `c17f14d`:

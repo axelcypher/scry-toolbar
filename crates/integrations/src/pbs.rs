@@ -260,14 +260,17 @@ impl Pbs {
     /// The value of the API token header (`PBSAPIToken=<id>:<secret>`), resolved once per fetch.
     /// `Err` with the remembered rejection while PBS's last refusal of the token is recent.
     async fn token(&self) -> Result<SecretString, ProviderError> {
-        let secret = self.ctx.secret(&self.cfg.token_secret).await?;
+        let secret = self
+            .ctx
+            .credential(&self.cfg, "token_secret", self.cfg.token_secret.as_ref())
+            .await?;
         // The bare secret is removed from errors too, not only the whole header.
         self.http.set_secret("pbs-token-secret", secret.expose());
-        let token = SecretString::new(format!(
-            "PBSAPIToken={}:{}",
-            self.cfg.token_id,
-            secret.expose()
-        ));
+        let token_id = self
+            .ctx
+            .credential_text(&self.cfg, "token_id", self.cfg.token_id.as_deref())
+            .await?;
+        let token = SecretString::new(format!("PBSAPIToken={token_id}:{}", secret.expose()));
         self.guard.check(&token, &self.ctx)?;
         Ok(token)
     }

@@ -369,6 +369,7 @@ impl Synology {
         &self,
         http: &Http,
         path: &str,
+        username: &str,
         password: &SecretString,
     ) -> Result<SignIn, ProviderError> {
         let answer = self
@@ -379,7 +380,7 @@ impl Synology {
                     ("api", "SYNO.API.Auth"),
                     ("version", "6"),
                     ("method", "login"),
-                    ("account", &self.cfg.username),
+                    ("account", username),
                     ("passwd", password.expose()),
                     ("session", "Scry"),
                     ("format", "sid"),
@@ -401,7 +402,14 @@ impl Synology {
     /// before the wait of [`SignInGuard`] is over (DSM's "Auto Block" would lock out the
     /// computer); until then the remembered error is returned without asking DSM.
     async fn login(&self, http: &Http) -> Result<SecretString, ProviderError> {
-        let password = self.ctx.secret(&self.cfg.password).await?;
+        let username = self
+            .ctx
+            .credential_text(&self.cfg, "username", self.cfg.username.as_deref())
+            .await?;
+        let password = self
+            .ctx
+            .credential(&self.cfg, "password", self.cfg.password.as_ref())
+            .await?;
         self.http.set_secret("synology-password", password.expose());
         self.guard.check(&password, &self.ctx)?;
         let legacy = self.legacy_auth.load(Ordering::Relaxed);
@@ -412,7 +420,7 @@ impl Synology {
         };
         let mut outcome = SignIn::Missing;
         for (i, path) in paths.into_iter().enumerate() {
-            outcome = self.sign_in_at(http, path, &password).await?;
+            outcome = self.sign_in_at(http, path, &username, &password).await?;
             match outcome {
                 // This path has no sign-in (DSM 6 at `entry.cgi`, or DSM 7 without
                 // `auth.cgi`): the other one is tried.

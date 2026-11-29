@@ -411,7 +411,10 @@ impl Traefik {
     async fn authorization(&self) -> Result<Option<SecretString>, ProviderError> {
         let auth = match (&self.cfg.username, &self.cfg.password) {
             (Some(user), Some(password)) => {
-                let password = self.ctx.secret(password).await?;
+                let password = self
+                    .ctx
+                    .credential(&self.cfg, "password", Some(password))
+                    .await?;
                 // The bare password is removed from errors too, not only the encoded header.
                 self.http.set_secret("traefik-password", password.expose());
                 Some(common::basic_auth(user, password.expose()))

@@ -41,8 +41,19 @@ Its design rules:
   open in terminal its own conversations). The settings window may in addition edit the
   configuration and Scry's own credentials: only Credential Manager entries starting with
   `scry/` can be listed, written or deleted, other programs' entries stay out of reach, and the
-  backend checks the prefix itself. Certificates can only be inspected for `https://`
-  addresses. Only the settings window may look for the AI programs (`ai_check`).
+  backend checks the prefix itself. The one addition is the area "Credentials": it shows the
+  state (present or missing, never a value) of the entries in Scry's own app list for Castellan
+  and writes a value typed by hand only under a name of that current list (user `latinum`); the
+  backend derives the list from the saved configuration itself and refuses any other name. It
+  never deletes these entries. That list follows the configuration, which the same window may
+  save: a `vault:` reference makes its entry name (`<mount>/<path>/<field>` of letters, digits,
+  `_`, `.` and `-`) writable by hand, also a name another program uses. This is accepted: the
+  window, the configuration file and the Credential Manager belong to the same Windows user, who
+  can write any of their own entries with `cmdkey` anyway, so no boundary is crossed; the
+  launcher, which shows data of other systems, can neither save the configuration nor store a
+  value; only generic entries are written, always with user `latinum`, and the value is never
+  shown or returned; and the shared `apps/…` names are meant to be used by several Latinum apps.
+  Certificates can only be inspected for `https://` addresses. Only the settings window may look for the AI programs (`ai_check`).
 - **AI tools** are used only through their official command line programs with the user's own
   login; Scry never reads, copies or stores their credentials (see below).
 
@@ -237,7 +248,8 @@ installs nothing without the user's confirmation and only from `axelcypher/scry-
   `System32`) has ended, so it cannot be swapped in between. Answers are size-limited (API 4 MiB,
   checksums 64 KiB, installer 512 MiB).
 - **GitHub token.** Optional, from the Credential Manager entry `latinum/github/releases`
-  (outside `scry/`, so the settings page "Credentials" neither shows nor changes it). It is held
+  (part of Scry's app list, so the area "Credentials" shows whether it exists and can store it by
+  hand, never showing it). It is held
   as `SecretString`, sent as `Authorization: Bearer` only to `api.github.com`, never logged and
   never written to `update.json`. Redirects are not followed automatically: a download
   redirect is accepted only to https on `objects.githubusercontent.com`,

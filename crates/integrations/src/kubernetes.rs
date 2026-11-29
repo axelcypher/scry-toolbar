@@ -952,7 +952,10 @@ impl Kubernetes {
 
     /// The `Authorization` value of the service account token.
     async fn bearer(&self) -> Result<SecretString, ProviderError> {
-        let token = self.ctx.secret(&self.cfg.token).await?;
+        let token = self
+            .ctx
+            .credential(&self.cfg, "token", self.cfg.token.as_ref())
+            .await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("kubernetes-token", token.expose());
         let bearer = SecretString::new(format!("Bearer {}", token.expose()));

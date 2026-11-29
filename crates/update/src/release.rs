@@ -33,8 +33,9 @@ pub const STORAGE_HOSTS: [&str; 3] = [
     "github-releases.githubusercontent.com",
 ];
 /// The generic credential in the Windows Credential Manager that holds the token for the
-/// releases (shared by all Latinum apps; the password is the token).
-pub const TOKEN_TARGET: &str = "latinum/github/releases";
+/// releases (shared by all Latinum apps; the password is the token). Part of Scry's app list for
+/// Castellan, see `scry_config::standard`.
+pub const TOKEN_TARGET: &str = scry_config::standard::UPDATE_TOKEN_TARGET;
 /// The checksum file of a release.
 pub const CHECKSUM_FILE: &str = "SHA256SUMS.txt";
 /// Largest answer of the releases API accepted.

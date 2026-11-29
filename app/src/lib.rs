@@ -152,7 +152,7 @@ pub fn run() -> Result<(), StartError> {
     // Synchronous commands run on the main thread, outside the runtime; searches still need it.
     engine.set_runtime(tauri::async_runtime::handle().inner().clone());
     let store: Arc<dyn scry_secrets::CredentialStore> = Arc::from(scry_secrets::platform_store());
-    let secrets = Secrets::new(store.clone(), loaded.config.vault.as_ref());
+    let secrets = Secrets::for_config(store.clone(), &loaded.config);
     let args = parse_args(std::env::args());
 
     // AI answers go to the launcher only; the handle is known once the app is built.
@@ -261,6 +261,8 @@ pub fn run() -> Result<(), StartError> {
             commands::secrets_list,
             commands::secrets_set,
             commands::secrets_delete,
+            commands::credentials_list,
+            commands::credentials_set,
             commands::vault_health,
             commands::integration_check,
             commands::twitch_state,
@@ -307,6 +309,11 @@ pub fn run() -> Result<(), StartError> {
                 Err(e) => tracing::error!(error = %e, "hotkeys unavailable"),
             }
             reload::register_providers(&handle, &state);
+            {
+                // Under the same lock as a reload, so the two never write the list at once.
+                let _serialised = state.reload_lock.lock();
+                reload::publish_app_list(&state, &state.config());
+            }
             status::forward(&handle, &state);
             ipc::start(&handle, state.ipc_shutdown.clone());
             reload::register_hotkey(&state);

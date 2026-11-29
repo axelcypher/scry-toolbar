@@ -22,6 +22,9 @@ pub const MAX_BLOB_BYTES: usize = 5 * 512;
 /// Prefix of the credentials Scry writes; the settings window and `scryctl` change no others.
 pub const SCRY_PREFIX: &str = "scry/";
 
+/// User name of the credentials Scry writes under its own prefix.
+pub const SCRY_USER: &str = "scry";
+
 /// `target` without surrounding blanks if Scry may write or delete it: it starts with
 /// [`SCRY_PREFIX`], has a name after it and no line breaks.
 pub fn scry_target(target: &str) -> Option<&str> {
@@ -44,12 +47,23 @@ pub struct CredentialInfo {
 pub trait CredentialStore: Send + Sync + std::fmt::Debug {
     /// Reads a secret; `Ok(None)` if no credential has this target.
     fn read(&self, target: &str) -> Result<Option<SecretString>, SecretError>;
-    /// Creates or replaces a secret.
+    /// Creates or replaces a secret with the user name [`SCRY_USER`].
     fn write(
         &self,
         target: &str,
         secret: &SecretString,
         comment: Option<&str>,
+    ) -> Result<(), SecretError> {
+        self.write_as(target, secret, comment, SCRY_USER)
+    }
+    /// Creates or replaces a secret with the given user name (`latinum` for entries under the
+    /// shared rule, see [`scry_config::standard`]).
+    fn write_as(
+        &self,
+        target: &str,
+        secret: &SecretString,
+        comment: Option<&str>,
+        user: &str,
     ) -> Result<(), SecretError>;
     /// Deletes a secret; `Ok(false)` if it did not exist.
     fn delete(&self, target: &str) -> Result<bool, SecretError>;
@@ -106,7 +120,14 @@ fn check_target(target: &str) -> Result<(), SecretError> {
 /// In-memory store for tests and non-Windows development builds.
 #[derive(Debug, Default)]
 pub struct MemoryStore {
-    entries: Mutex<BTreeMap<String, (SecretString, Option<String>)>>,
+    entries: Mutex<BTreeMap<String, Stored>>,
+}
+
+#[derive(Debug)]
+struct Stored {
+    secret: SecretString,
+    comment: Option<String>,
+    user: String,
 }
 
 impl MemoryStore {
@@ -122,20 +143,25 @@ impl CredentialStore for MemoryStore {
             .entries
             .lock()
             .get(&target.to_lowercase())
-            .map(|(s, _)| s.clone()))
+            .map(|s| s.secret.clone()))
     }
 
-    fn write(
+    fn write_as(
         &self,
         target: &str,
         secret: &SecretString,
         comment: Option<&str>,
+        user: &str,
     ) -> Result<(), SecretError> {
         check_target(target)?;
         encode_blob(secret.expose())?;
         self.entries.lock().insert(
             target.to_lowercase(),
-            (secret.clone(), comment.map(str::to_owned)),
+            Stored {
+                secret: secret.clone(),
+                comment: comment.map(str::to_owned),
+                user: user.to_owned(),
+            },
         );
         Ok(())
     }
@@ -152,10 +178,10 @@ impl CredentialStore for MemoryStore {
             .lock()
             .iter()
             .filter(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, (_, c))| CredentialInfo {
+            .map(|(k, s)| CredentialInfo {
                 target: k.clone(),
-                user_name: None,
-                comment: c.clone(),
+                user_name: Some(s.user.clone()),
+                comment: s.comment.clone(),
             })
             .collect())
     }
@@ -252,17 +278,18 @@ mod windows_store {
             decoded.map(|s| Some(SecretString::new(s)))
         }
 
-        fn write(
+        fn write_as(
             &self,
             target: &str,
             secret: &SecretString,
             comment: Option<&str>,
+            user: &str,
         ) -> Result<(), SecretError> {
             check_target(target)?;
             let mut blob = encode_blob(secret.expose())?;
             let name = HSTRING::from(target);
             let comment = comment.map(HSTRING::from);
-            let user = HSTRING::from("scry");
+            let user = HSTRING::from(user);
             let cred = CREDENTIALW {
                 Flags: CRED_FLAGS(0),
                 Type: CRED_TYPE_GENERIC,
@@ -385,6 +412,16 @@ mod tests {
         s.write("Scry/B", &SecretString::new("2"), None).unwrap();
         assert_eq!(s.read("SCRY/A").unwrap().unwrap().expose(), "1");
         assert_eq!(s.list("scry/").unwrap().len(), 2);
+        assert_eq!(
+            s.list("scry/a").unwrap()[0].user_name.as_deref(),
+            Some("scry")
+        );
+        s.write_as("apps/x/F", &SecretString::new("3"), None, "latinum")
+            .unwrap();
+        assert_eq!(
+            s.list("apps/").unwrap()[0].user_name.as_deref(),
+            Some("latinum")
+        );
         assert!(s.delete("scry/a").unwrap());
         assert!(!s.delete("scry/a").unwrap());
         assert!(matches!(s.read(""), Err(SecretError::InvalidTarget(_))));

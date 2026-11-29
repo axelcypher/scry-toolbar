@@ -599,7 +599,7 @@
       "description": "Reference to a secret: \"credman:<name>\" (Windows Credential Manager), \"vault:<mount>/<path>#<field>\" (HashiCorp Vault KV v2) or \"env:<NAME>\". Never the secret itself.",
       "examples": [
         "credman:scry/proxmox",
-        "vault:kv/scry/proxmox#secret",
+        "vault:apps/server/proxmox/api-scry#TOKEN_SECRET",
         "env:SCRY_TOKEN"
       ]
     },
@@ -1324,12 +1324,24 @@
           "description": "Address of the web interface, e.g. \"https://pve.example.internal:8006\"."
         },
         "token_id": {
-          "type": "string",
-          "description": "API token id: \"user@realm!tokenname\" (Datacenter → Permissions → API Tokens)."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "API token id: \"user@realm!tokenname\" (Datacenter → Permissions → API Tokens); empty\nreads it from the standard entry in the Windows Credential Manager.",
+          "x-standard": "apps/server/proxmox/api-scry#TOKEN_ID"
         },
         "token_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Secret of the API token, e.g. \"credman:scry/proxmox\"."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Secret of the API token, e.g. \"credman:scry/proxmox\"; empty reads the standard entry.",
+          "x-standard": "apps/server/proxmox/api-scry#TOKEN_SECRET"
         },
         "include_templates": {
           "type": "boolean",
@@ -1338,9 +1350,7 @@
       },
       "required": [
         "name",
-        "url",
-        "token_id",
-        "token_secret"
+        "url"
       ],
       "description": "A Proxmox VE cluster or single node."
     },
@@ -1408,12 +1418,24 @@
           "description": "Address, e.g. \"https://pbs.example.internal:8007\"."
         },
         "token_id": {
-          "type": "string",
-          "description": "API token id: \"user@realm!tokenname\"."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "API token id: \"user@realm!tokenname\"; empty reads the standard entry.",
+          "x-standard": "apps/server/pbs/api-scry#TOKEN_ID"
         },
         "token_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Secret of the API token."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Secret of the API token; empty reads the standard entry.",
+          "x-standard": "apps/server/pbs/api-scry#TOKEN_SECRET"
         },
         "datastores": {
           "type": "array",
@@ -1430,9 +1452,7 @@
       },
       "required": [
         "name",
-        "url",
-        "token_id",
-        "token_secret"
+        "url"
       ],
       "description": "A Proxmox Backup Server."
     },
@@ -1500,19 +1520,33 @@
           "description": "Address of Komodo, e.g. \"https://komodo.example.internal\"."
         },
         "api_key": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API key (Settings → API keys)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API key (Settings → API keys); empty reads the standard entry.",
+          "x-standard": "apps/server/komodo/api-scry#API_KEY"
         },
         "api_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API secret belonging to the key."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API secret belonging to the key; empty reads the standard entry.",
+          "x-standard": "apps/server/komodo/api-scry#API_SECRET"
         }
       },
       "required": [
         "name",
-        "url",
-        "api_key",
-        "api_secret"
+        "url"
       ],
       "description": "A Komodo core (stacks, deployments, servers, procedures)."
     },
@@ -1769,8 +1803,16 @@
           "description": "Address of the API server, e.g. \"https://k3s.example.internal:6443\"."
         },
         "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Bearer token of a service account."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bearer token of a service account; empty reads the standard entry (path with the\ninstance name).",
+          "x-standard": "apps/server/{name}/api-scry#TOKEN"
         },
         "namespaces": {
           "type": "array",
@@ -1782,8 +1824,7 @@
       },
       "required": [
         "name",
-        "url",
-        "token"
+        "url"
       ],
       "description": "A Kubernetes cluster (k3s, …) through its API server."
     },
@@ -1851,14 +1892,21 @@
           "description": "Address, e.g. \"https://argocd.example.internal\"."
         },
         "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API token (account with `apiKey` capability)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API token (account with `apiKey` capability); empty reads the standard entry.",
+          "x-standard": "apps/server/argocd/api-scry#TOKEN"
         }
       },
       "required": [
         "name",
-        "url",
-        "token"
+        "url"
       ],
       "description": "An Argo CD instance."
     },
@@ -1926,8 +1974,16 @@
           "description": "Address, e.g. \"https://ha.example.internal:8123\"."
         },
         "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Long-lived access token (profile → Security → Long-lived access tokens)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Long-lived access token (profile → Security → Long-lived access tokens); empty reads\nthe standard entry.",
+          "x-standard": "apps/server/home-assistant/api-scry#TOKEN"
         },
         "domains": {
           "type": "array",
@@ -1946,8 +2002,7 @@
       },
       "required": [
         "name",
-        "url",
-        "token"
+        "url"
       ],
       "description": "A Home Assistant instance."
     },
@@ -2015,19 +2070,33 @@
           "description": "Address of the web interface, e.g. \"https://fw.example.internal\"."
         },
         "api_key": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API key (System → Access → Users → API keys)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API key (System → Access → Users → API keys); empty reads the standard entry.",
+          "x-standard": "apps/server/opnsense/api-scry#API_KEY"
         },
         "api_secret": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API secret belonging to the key."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API secret belonging to the key; empty reads the standard entry.",
+          "x-standard": "apps/server/opnsense/api-scry#API_SECRET"
         }
       },
       "required": [
         "name",
-        "url",
-        "api_key",
-        "api_secret"
+        "url"
       ],
       "description": "An OPNsense firewall."
     },
@@ -2095,8 +2164,16 @@
           "description": "Address of the console, e.g. \"https://unifi.example.internal\"."
         },
         "api_key": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API key (Network → Settings → Control Plane → Integrations)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API key (Network → Settings → Control Plane → Integrations); empty reads the standard\nentry.",
+          "x-standard": "apps/server/unifi-network/api-scry#API_KEY"
         },
         "site": {
           "type": "string",
@@ -2106,8 +2183,7 @@
       },
       "required": [
         "name",
-        "url",
-        "api_key"
+        "url"
       ],
       "description": "A UniFi Network application on a UniFi OS console (local Integration API)."
     },
@@ -2175,19 +2251,29 @@
           "description": "Address of DSM, e.g. \"https://nas.example.internal:5001\"."
         },
         "username": {
-          "type": "string",
-          "description": "A DSM account without two-factor sign-in (best a dedicated one with read access)."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A DSM account without two-factor sign-in (best a dedicated one with read access);\nempty reads the standard entry (path with the instance name).",
+          "x-standard": "apps/server/{name}/api-scry#USERNAME"
         },
         "password": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Its password."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its password; empty reads the standard entry (path with the instance name).",
+          "x-standard": "apps/server/{name}/api-scry#PASSWORD"
         }
       },
       "required": [
         "name",
-        "url",
-        "username",
-        "password"
+        "url"
       ],
       "description": "A Synology NAS (DSM Web API)."
     },
@@ -2325,14 +2411,21 @@
           "description": "Address, e.g. \"https://auth.example.internal\"."
         },
         "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "API token (Directory → Tokens and App passwords, intent \"API\") of a user who may\nview applications and outposts."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API token (Directory → Tokens and App passwords, intent \"API\") of a user who may\nview applications and outposts; empty reads the standard entry.",
+          "x-standard": "apps/server/authentik/api-scry#TOKEN"
         }
       },
       "required": [
         "name",
-        "url",
-        "token"
+        "url"
       ],
       "description": "An authentik instance."
     },
@@ -2573,8 +2666,16 @@
           "description": "Address, e.g. \"https://git.example.internal\"."
         },
         "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Access token with read access to repositories (and to Actions for workflow runs)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Access token with read access to repositories (and to Actions for workflow runs);\nempty reads the standard entry.",
+          "x-standard": "apps/server/gitea/api-scry#TOKEN"
         },
         "owners": {
           "type": "array",
@@ -2586,8 +2687,7 @@
       },
       "required": [
         "name",
-        "url",
-        "token"
+        "url"
       ],
       "description": "A Gitea or Forgejo server."
     },
@@ -2662,8 +2762,16 @@
           "description": "API address of a GitHub Enterprise Server (\"https://ghe.example.internal/api/v3\");\ngithub.com when unset."
         },
         "token": {
-          "$ref": "#/$defs/SecretRef",
-          "description": "Fine-grained or classic token with read access to the repositories (and Actions)."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Fine-grained or classic token with read access to the repositories (and Actions);\nempty reads the standard entry.",
+          "x-standard": "apps/windows/scry/app#GITHUB_TOKEN"
         },
         "owners": {
           "type": "array",
@@ -2674,8 +2782,7 @@
         }
       },
       "required": [
-        "name",
-        "token"
+        "name"
       ],
       "description": "GitHub, or a GitHub Enterprise Server."
     },
