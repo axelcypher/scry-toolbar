@@ -154,10 +154,12 @@ impl Validate for TwitchConfig {
                 );
             }
         }
+        // Blank like unset: the standard entry is read.
         if self
             .client_id
             .as_deref()
-            .is_some_and(|id| !valid_client_id(id.trim()))
+            .map(str::trim)
+            .is_some_and(|id| !id.is_empty() && !valid_client_id(id))
         {
             check.error_text(
                 "client_id",
@@ -199,6 +201,15 @@ mod tests {
         let missing = load_str("[[integrations.twitch]]\nname = \"me\"\n");
         assert!(missing.diagnostics.is_empty(), "{:#?}", missing.diagnostics);
         assert_eq!(missing.config.integrations.twitch[0].client_id, None);
+
+        // A blank Client ID written by hand counts as unset: the entry stays, without a note.
+        for blank in ["", "  "] {
+            let l = load_str(&format!(
+                "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"{blank}\"\n"
+            ));
+            assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
+            assert_eq!(l.config.integrations.twitch.len(), 1);
+        }
     }
 
     #[test]

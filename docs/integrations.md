@@ -815,7 +815,9 @@ does not ask again).
 2. In Scry's settings, *Integrations → Add an integration → Twitch*: enter the Client ID and
    save. Or leave it empty: Scry then reads the standard entry
    `apps/windows/scry/oauth/CLIENT_ID`, which Castellan fills from Vault
-   (`apps/windows/scry/oauth#CLIENT_ID`).
+   (`apps/windows/scry/oauth#CLIENT_ID`). The value is read for every request, so a new one
+   counts without a restart; a value that is no Client ID is never sent, and the error names
+   the entry it came from.
 3. Click **Sign in to Twitch**. Scry opens twitch.tv/activate with the code filled in and shows
    the code; confirm it there. The card then says "Signed in as …".
 
@@ -827,7 +829,9 @@ out never overlap for one entry). As Twitch asks of every app, Scry has the toke
 (`validate`) before the first list and then hourly. If Twitch no longer accepts the refresh token
 (Scry not used for 30 days, or access removed on twitch.tv), the entry is deleted at once: the
 search says the sign-in has expired, the card offers *Sign in to Twitch* again, and the token is
-not sent again. **Sign out** revokes the tokens at Twitch and deletes the entry; from the next fetch
+not sent again. The sign-in remembers the Client ID it was made with: when the current one
+differs (another value in the entry or in Vault), Scry does not renew, so the sign-in is not used
+up; the search asks to sign in again or to restore the earlier Client ID. **Sign out** revokes the tokens at Twitch and deletes the entry; from the next fetch
 (within 30 seconds) the search shows no list of that account any more. Renaming or removing a Twitch entry leaves its
 `scry/twitch/<name>` behind; it can be deleted on the *Credentials* page. `tls`,
 `poll_interval` and `mode` are ignored with a warning: Twitch's addresses are public, nothing is
@@ -844,9 +848,11 @@ not start programs; this action is the one exception, and it is narrow: the prov
 itself, the program is the one configured or found on this PC, and the channel must be in the
 current list with a name of the characters Twitch allows (`a-z`, `0-9`, `_`).
 
-**Cavea.** Without `cavea`, Scry looks for `Cavea.exe` in `%ProgramFiles%\Cavea` (where its
-installer puts it), `%LOCALAPPDATA%\Programs\Cavea` and on PATH; the settings show what it
-found. Scry starts it without a console window as `Cavea.exe --kanal <channel>` and does not wait
-for it: a running Cavea takes the channel over (the new start hands it on and ends), otherwise
+**Cavea.** Without `cavea`, Scry looks for `Cavea.exe` on PATH, then in `%ProgramFiles%\Cavea`
+(where its installer puts it) and `%LOCALAPPDATA%\Programs\Cavea`; the settings show what it
+found. Like Streamlink, it is looked for when the integrations are set up: after installing it,
+reload Scry. When Enter or another way is set to Cavea and it is not found, the browser opens.
+Scry starts it without a console window as `Cavea.exe --kanal <channel>` and does not wait for
+it: a running Cavea takes the channel over (the new start hands it on and ends), otherwise
 Cavea starts and opens it once signed in. The same narrow exception as for Streamlink applies:
 the provider starts the program itself, and only for a channel of the current list.

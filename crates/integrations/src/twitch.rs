@@ -197,6 +197,10 @@ struct Session {
     refresh: SecretString,
     /// Unix seconds.
     expires_at: i64,
+    /// The Client ID the tokens were issued for (unknown for sign-ins of older versions). A token
+    /// is never renewed with another one: Twitch would refuse it and the sign-in would be lost,
+    /// while the Client ID may only be wrong for a moment (the standard entry comes from Vault).
+    client_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +212,8 @@ struct StoredIn {
     #[serde(deserialize_with = "secret")]
     refresh_token: SecretString,
     expires_at: i64,
+    #[serde(default)]
+    client_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -217,6 +223,8 @@ struct StoredOut<'a> {
     access_token: &'a str,
     refresh_token: &'a str,
     expires_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<&'a str>,
 }
 
 impl Session {
@@ -244,6 +252,7 @@ impl Session {
             access: s.access_token,
             refresh: s.refresh_token,
             expires_at: s.expires_at,
+            client_id: s.client_id,
         }))
     }
 
@@ -254,6 +263,7 @@ impl Session {
             access_token: self.access.expose(),
             refresh_token: self.refresh.expose(),
             expires_at: self.expires_at,
+            client_id: self.client_id.as_deref(),
         })
         .map_err(|e| ProviderError::failed(format!("cannot encode the Twitch sign-in: {e}")))?;
         ctx.secrets.store().write(
@@ -587,12 +597,18 @@ impl std::fmt::Debug for Twitch {
 }
 
 impl Twitch {
+    /// The provider of an entry, with every program looked for on this PC.
     pub fn new(cfg: TwitchConfig, ctx: Ctx) -> Result<Arc<Self>, ProviderError> {
-        let streamlink = find_streamlink(cfg.streamlink.as_deref());
-        Self::with_endpoints(cfg, ctx, &Endpoints::twitch()?, streamlink)
+        let programs = Programs {
+            streamlink: find_streamlink(cfg.streamlink.as_deref()),
+            cavea: find_cavea(cfg.cavea.as_deref()),
+            chatterino: find_chatterino(cfg.chatterino.as_deref()),
+        };
+        Self::with_players(cfg, ctx, &Endpoints::twitch()?, programs)
     }
 
-    /// With other addresses and a given Streamlink (tests); Chatterino is looked for.
+    /// With other addresses and a given Streamlink (tests); Chatterino is looked for, Cavea is
+    /// taken as missing (an installed Cavea would add an action to every result).
     pub fn with_endpoints(
         cfg: TwitchConfig,
         ctx: Ctx,
@@ -603,7 +619,8 @@ impl Twitch {
         Self::with_programs(cfg, ctx, endpoints, streamlink, chatterino)
     }
 
-    /// With other addresses and given programs (tests); Cavea is looked for.
+    /// With other addresses and given Streamlink and Chatterino (tests); Cavea is taken as
+    /// missing, so the result does not depend on what is installed here.
     pub fn with_programs(
         cfg: TwitchConfig,
         ctx: Ctx,
@@ -611,20 +628,19 @@ impl Twitch {
         streamlink: Option<PathBuf>,
         chatterino: Option<PathBuf>,
     ) -> Result<Arc<Self>, ProviderError> {
-        let cavea = find_cavea(cfg.cavea.as_deref());
         Self::with_players(
             cfg,
             ctx,
             endpoints,
             Programs {
                 streamlink,
-                cavea,
+                cavea: None,
                 chatterino,
             },
         )
     }
 
-    /// With other addresses and all programs given (tests).
+    /// With other addresses and all programs given (tests; [`Twitch::new`] looks them up).
     pub fn with_players(
         cfg: TwitchConfig,
         ctx: Ctx,
@@ -749,6 +765,18 @@ impl Twitch {
     /// Renews the token (the caller holds the lock).
     async fn renew(&self, s: &Session) -> Result<Session, ProviderError> {
         let client_id = self.client_id().await?;
+        // Another Client ID than at sign-in: Twitch would refuse the refresh token and the sign-in
+        // would be gone. It stays, nothing is sent; with the old Client ID back it works again.
+        if s.client_id.as_deref().is_some_and(|old| old != client_id) {
+            return Err(ProviderError::new(
+                ProviderErrorKind::Unauthorized,
+                self.ctx.tr(
+                    "Die Twitch-Client-ID ist eine andere als bei der Anmeldung; in den Einstellungen unter Integrationen neu anmelden oder die frühere Client-ID wieder eintragen",
+                    "The Twitch Client ID differs from the one at sign-in; sign in again in the settings under Integrations or restore the earlier Client ID",
+                ),
+            )
+            .with_code("twitch-signed-out"));
+        }
         self.id.set_secret("refresh_token", s.refresh.expose());
         let req = self.id.post("token")?.form(&[
             ("grant_type", "refresh_token"),
@@ -763,6 +791,7 @@ impl Twitch {
                     access: t.access_token,
                     refresh: t.refresh_token,
                     expires_at: now_secs() + t.expires_in,
+                    client_id: Some(client_id),
                 };
                 next.write(&self.ctx, &self.target)?;
                 *self.validated.lock() = None;
@@ -1534,6 +1563,7 @@ pub async fn finish_sign_in(
                     access: t.access_token,
                     refresh: t.refresh_token,
                     expires_at: now_secs() + t.expires_in,
+                    client_id: Some(client_id.clone()),
                 };
                 let target = credential_target(&cfg.name);
                 let lock = sign_in_lock(&target);
@@ -1615,13 +1645,30 @@ pub async fn resolve_client_id(cfg: &TwitchConfig, ctx: &Ctx) -> Result<String, 
     let id = ctx.credential_text(cfg, "client_id", own).await?;
     let id = id.trim();
     if valid_client_id(id) {
-        Ok(id.to_owned())
-    } else {
-        Err(ProviderError::config(ctx.tr(
-            "Die Client-ID ist keine Twitch-Client-ID (Buchstaben und Ziffern, von dev.twitch.tv)",
-            "The Client ID is no Twitch Client ID (letters and digits, from dev.twitch.tv)",
-        )))
+        return Ok(id.to_owned());
     }
+    // Where the value came from, so it can be fixed there; the value itself is not repeated.
+    let source = match own {
+        Some(_) => None,
+        None => scry_config::standard::default_source(KIND.key, &cfg.name, "client_id")
+            .map(|s| s.target()),
+    };
+    Err(ProviderError::config(match source {
+        Some(target) if ctx.german => format!(
+            "Der Eintrag „{target}“ im Windows-Tresor enthält keine Twitch-Client-ID (Buchstaben und \
+             Ziffern, von dev.twitch.tv)"
+        ),
+        Some(target) => format!(
+            "The entry \"{target}\" in the Windows Credential Manager holds no Twitch Client ID \
+             (letters and digits, from dev.twitch.tv)"
+        ),
+        None => ctx
+            .tr(
+                "Die Client-ID ist keine Twitch-Client-ID (Buchstaben und Ziffern, von dev.twitch.tv)",
+                "The Client ID is no Twitch Client ID (letters and digits, from dev.twitch.tv)",
+            )
+            .to_owned(),
+    }))
 }
 
 /// The account an instance is signed in with, from the Credential Manager (no request).
@@ -1674,6 +1721,7 @@ mod tests {
             access: SecretString::new(access),
             refresh: SecretString::new(refresh),
             expires_at: now_secs() + expires_in,
+            client_id: None,
         }
         .write(ctx, "scry/twitch/me")
         .unwrap();
@@ -1798,6 +1846,34 @@ mod tests {
         assert_eq!(s.refresh.expose(), "new-refresh");
         assert!(s.expires_at > now_secs() + 13_000);
         assert_eq!(s.login, "viewer");
+        // The renewed sign-in remembers its Client ID.
+        assert_eq!(s.client_id.as_deref(), Some("cid123"));
+    }
+
+    #[tokio::test]
+    async fn another_client_id_than_at_sign_in_keeps_the_sign_in_and_sends_nothing() {
+        let server = MockServer::start().await;
+        let ctx = ctx(true);
+        Session {
+            user_id: "42".into(),
+            login: "viewer".into(),
+            access: SecretString::new("old-access"),
+            refresh: SecretString::new("old-refresh"),
+            expires_at: now_secs() + 30,
+            client_id: Some("othercid".into()),
+        }
+        .write(&ctx, "scry/twitch/me")
+        .unwrap();
+        let t = Twitch::with_endpoints(cfg(), ctx.clone(), &endpoints(&server), None).unwrap();
+        let e = t.inventory().await.unwrap_err();
+        assert_eq!(e.kind, ProviderErrorKind::Unauthorized);
+        assert_eq!(e.code.as_deref(), Some("twitch-signed-out"));
+        assert!(e.message.contains("Client-ID"), "{}", e.message);
+        assert!(!e.message.contains("othercid"), "{}", e.message);
+        // No refresh was sent (it would use up the token), and the sign-in is still there.
+        assert!(server.received_requests().await.unwrap().is_empty());
+        let s = Session::read(&ctx, "scry/twitch/me").unwrap().unwrap();
+        assert_eq!(s.refresh.expose(), "old-refresh");
     }
 
     #[tokio::test]
@@ -2508,6 +2584,40 @@ mod tests {
         let e = resolve_client_id(&cfg, &ctx).await.unwrap_err();
         assert_eq!(e.kind, ProviderErrorKind::Config);
         assert!(!e.message.contains("cid 123"), "{}", e.message);
+        // The message names where the value comes from; the settings show an empty field.
+        assert!(
+            e.message.contains("apps/windows/scry/oauth/CLIENT_ID"),
+            "{}",
+            e.message
+        );
+        // Neither the list nor a due renewal sends it, and the sign-in stays.
+        store(&ctx, "access-1", "refresh-1", 5);
+        let before = server.received_requests().await.unwrap().len();
+        let fresh = Twitch::with_players(
+            cfg.clone(),
+            ctx.clone(),
+            &endpoints(&server),
+            Programs::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            fresh.inventory().await.unwrap_err().kind,
+            ProviderErrorKind::Config
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), before);
+        assert!(Session::read(&ctx, "scry/twitch/me").unwrap().is_some());
+        // An own value that is no Client ID is named as the entry's own.
+        let bad = scry_config::load_str("[[integrations.twitch]]\nname = \"me\"\n")
+            .config
+            .integrations
+            .twitch
+            .remove(0);
+        let bad = TwitchConfig {
+            client_id: Some("cid 123".into()),
+            ..bad
+        };
+        let e = resolve_client_id(&bad, &ctx).await.unwrap_err();
+        assert!(!e.message.contains("apps/windows"), "{}", e.message);
         // The entry's own wins.
         let own = scry_config::load_str(
             "[[integrations.twitch]]\nname = \"me\"\nclient_id = \" own456 \"\n",

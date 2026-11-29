@@ -498,7 +498,7 @@ store.
 | `middle_click` | unset | What a middle click opens, same values; unset: nothing. |
 | `chat` | `"none"` | Chat opened with the channel: `"none"`, `"browser"` (Twitch's chat window) or `"chatterino"`; never with Cavea, which shows it itself. |
 | `streamlink` | found | Full path of `streamlink.exe` for "Open in Streamlink"; on PATH or in its install folder when unset. |
-| `cavea` | found | Full path of `Cavea.exe` for "Open in Cavea"; in its install folder or on PATH when unset. |
+| `cavea` | found | Full path of `Cavea.exe` for "Open in Cavea"; on PATH or in its install folder when unset. |
 | `chatterino` | found | Full path of `chatterino.exe`; on PATH or in its install folder when unset. |
 
 A way set to the same player as Enter runs Enter's action (chat included); another player opens

@@ -67,6 +67,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag, Twitch-Chat) | 7 | 8.7 | bestanden | [phase-5-attempt-7.md](phase-5-attempt-7.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 8 | 8.9 | bestanden | [phase-5-attempt-8.md](phase-5-attempt-8.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 9 | 8.9 | bestanden | [phase-5-attempt-9.md](phase-5-attempt-9.md) |
+| 5 – Network, home and services (Nachtrag, Twitch: Cavea, Öffnungswege, Client-ID aus Vault) | 10 | 8.6 | bestanden | [phase-5-attempt-10.md](phase-5-attempt-10.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -815,6 +816,44 @@ Offen (Niedrig):
 
 Reviewer-Tests: `review-tests/phase-5-attempt-9.rs` (nach
 `crates/integrations/tests/review_phase5_v9.rs`): 4 Gegenproben, 1 Messung (N1).
+
+**Phase 5, Nachtrag Twitch: Cavea, Öffnungswege, Client-ID aus Vault (Stand nach Versuch 10,
+Note 8.6):** bestanden. Geprüft wurde `571bee8` auf Branch `claude/project-thread-cvy8ts`
+(PR #21 nach `dev`).
+
+Behoben im selben PR:
+
+- P5v10-M1: Nur `Twitch::new` sucht Cavea; die Test-Konstruktoren übergeben `cavea: None`. Die
+  Tests bestehen auch mit einem `Cavea.exe` im PATH (gemessen).
+- P5v10-N1: `SECURITY.md` nennt Cavea (`--kanal <channel>`, nur Kanäle der Liste), das
+  Roadmap-Inventar nennt Streamlink oder Cavea, die Suchreihenfolge (konfiguriert, PATH,
+  Installationsordner) steht in `integrations.md`, `configuration.md`, der Hilfe und im
+  CHANGELOG richtig.
+- P5v10-N2: Die Meldung zu einem ungültigen Wert im Standardeintrag nennt den Eintrag (ohne den
+  Wert). `client_id = ""` oder nur Leerzeichen gilt wie nicht gesetzt: Der Eintrag bleibt, die
+  App-Liste nennt den Standardeintrag.
+- P5v10-N3 weitgehend: Die Reviewer-Tests laufen als
+  `crates/integrations/tests/review_phase5_v10.rs` (Messung umgedreht, Herkunft in der Meldung
+  ergänzt) und `ui/src/review/phase-5-attempt-10.test.ts`. Eigene Tests für den leeren Text,
+  die Herkunft in der Meldung und „keine Anfrage, Anmeldung bleibt“ bei einem ungültigen Eintrag.
+- P5v6-N1 weitgehend: Die Anmeldung merkt sich ihre Client-ID. Ist die aktuelle eine andere,
+  sendet die Erneuerung nichts, und die Anmeldung bleibt (Meldung „neu anmelden oder die
+  frühere Client-ID wieder eintragen“). Anmeldungen von vor dieser Änderung kennen ihre
+  Client-ID nicht; für sie gilt der alte Weg bis zur ersten Erneuerung.
+
+Offen (Niedrig):
+
+- P5v6-N4 und P5v7-N2 gelten auch für Cavea: Nach einer Installation hilft erst ein Neuladen;
+  steht ein Weg auf Cavea und fehlt Cavea, öffnet still der Browser.
+- Das Stand-in für Cavea in den Tests des Autors ist das Testprogramm selbst; die Argumente prüft
+  dort nur `cavea_command` (die Reviewer-Gegenproben messen sie auf Unix).
+- P5v9-N1, N2, P5v7-N1, N3 bis N5, P5v6-N3 und alles aus Versuch 4 und 3 unverändert. Die
+  Reviewer-Tests aus Versuch 6 und 7 sind weiter nicht übernommen.
+
+Reviewer-Tests: `review-tests/phase-5-attempt-10.rs` (nach
+`crates/integrations/tests/review_phase5_v10.rs`): 8 Gegenproben, 1 Messung (N2, jetzt
+umgedreht); `review-tests/phase-5-attempt-10.test.ts` (nach
+`ui/src/review/phase-5-attempt-10.test.ts`): 4 Gegenproben.
 
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und

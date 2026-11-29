@@ -300,7 +300,13 @@ impl CredentialFields for VaultServerConfig {}
 impl CredentialFields for UptimeKumaConfig {}
 impl CredentialFields for TwitchConfig {
     fn credential_fields(&self) -> Vec<(&'static str, FieldValue<'_>)> {
-        vec![("client_id", FieldValue::Text(self.client_id.as_deref()))]
+        // A blank `client_id` reads the standard entry, like a missing one.
+        let own = self
+            .client_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        vec![("client_id", FieldValue::Text(own))]
     }
 }
 
