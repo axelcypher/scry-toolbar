@@ -6,7 +6,7 @@
 //! | Form | Source |
 //! |---|---|
 //! | `credman:<target>` | Windows Credential Manager, generic credential `<target>` (password field) |
-//! | `vault:<mount>/<path>#<field>` | HashiCorp Vault KV version 2, e.g. `vault:kv/scry/proxmox#secret` |
+//! | `vault:<mount>/<path>#<field>` | HashiCorp Vault KV version 2, e.g. `vault:apps/server/proxmox/api-scry#TOKEN_SECRET` |
 //! | `env:<NAME>` | environment variable of the Scry process |
 //!
 //! For Vault, `kv/data/scry/proxmox` (the HTTP API path) is accepted as well and means the same
@@ -269,7 +269,7 @@ impl JsonSchema for SecretRef {
             "type": "string",
             "pattern": "^(credman|vault|env):.+$",
             "description": "Reference to a secret: \"credman:<name>\" (Windows Credential Manager), \"vault:<mount>/<path>#<field>\" (HashiCorp Vault KV v2) or \"env:<NAME>\". Never the secret itself.",
-            "examples": ["credman:scry/proxmox", "vault:kv/scry/proxmox#secret", "env:SCRY_TOKEN"],
+            "examples": ["credman:scry/proxmox", "vault:apps/server/proxmox/api-scry#TOKEN_SECRET", "env:SCRY_TOKEN"],
         })
     }
 }

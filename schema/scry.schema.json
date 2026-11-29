@@ -599,7 +599,7 @@
       "description": "Reference to a secret: \"credman:<name>\" (Windows Credential Manager), \"vault:<mount>/<path>#<field>\" (HashiCorp Vault KV v2) or \"env:<NAME>\". Never the secret itself.",
       "examples": [
         "credman:scry/proxmox",
-        "vault:kv/scry/proxmox#secret",
+        "vault:apps/server/proxmox/api-scry#TOKEN_SECRET",
         "env:SCRY_TOKEN"
       ]
     },

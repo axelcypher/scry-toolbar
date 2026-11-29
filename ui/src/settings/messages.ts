@@ -27,8 +27,8 @@ export const diagnosticTexts: Record<string, string> = {
   'secret-credman-long': 'Der Name darf höchstens 256 druckbare Zeichen haben',
   'secret-env-name':
     'Kein gültiger Name einer Umgebungsvariable: nur Buchstaben, Ziffern und „_“, nicht mit einer Ziffer am Anfang (z. B. „SCRY_PROXMOX_TOKEN“)',
-  'secret-vault-field': 'Beim Vault-Verweis fehlt nach „#“ das Feld, z. B. „kv/scry/proxmox#token“',
-  'secret-vault-path': 'Beim Vault-Verweis fehlt „<Mount>/<Pfad>“, z. B. „kv/scry/proxmox#token“',
+  'secret-vault-field': 'Beim Vault-Verweis fehlt nach „#“ das Feld, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“',
+  'secret-vault-path': 'Beim Vault-Verweis fehlt „<Mount>/<Pfad>“, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“',
   'secret-vault-dots': '„.“ und „..“ sind im Vault-Pfad nicht erlaubt',
   'not-a-reference': 'Erwartet wird ein Verweis auf ein Geheimnis wie „credman:<Name>“; der Wert wird hier nicht wiederholt',
   'out-of-range': '{value} liegt außerhalb von {min}–{max}; verwendet wird {used}',

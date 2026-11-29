@@ -126,7 +126,7 @@ export const fields: Record<string, Entry> = {
 
   'ProxmoxConfig.url': { label: L('Adresse', 'Address'), help: L('Weboberfläche, z. B. https://pve.example.internal:8006.', 'Web interface, e.g. https://pve.example.internal:8006.') },
   'ProxmoxConfig.token_id': { label: L('Token-ID', 'Token ID'), help: L('„benutzer@realm!token“, angelegt unter Rechenzentrum → Berechtigungen → API-Token.', '"user@realm!token", created under Datacenter → Permissions → API Tokens.') },
-  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens, z. B. in der Windows-Anmeldeinformationsverwaltung unter scry/proxmox.', 'The token\'s secret, e.g. in the Credential Manager as scry/proxmox.') },
+  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens. Leer liest Scry den Standard-Eintrag der Windows-Anmeldeinformationsverwaltung, den Castellan aus Vault anlegt.', 'The token\'s secret. Left empty, Scry reads the standard entry of the Credential Manager, which Castellan creates from Vault.') },
   'ProxmoxConfig.include_templates': { label: L('Vorlagen zeigen', 'Show templates'), help: L('Auch VM- und Container-Vorlagen auflisten.', 'Also list VM and container templates.') },
 
   'PbsConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://pbs.example.internal:8007.', 'e.g. https://pbs.example.internal:8007.') },

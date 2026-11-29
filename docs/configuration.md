@@ -504,7 +504,7 @@ empty (the standard) or holds a reference:
 | Field | Source |
 |---|---|
 | empty | **Standard:** the entry of the Windows Credential Manager named after the integration's standard path in Vault (table in [Homelab integrations](integrations.md#standard-paths-of-the-credentials)), e.g. `apps/server/proxmox/api-scry/TOKEN_SECRET`. Part of the app list. A type without a standard (Glances, Traefik) needs a reference. |
-| `vault:<mount>/<path>#<field>` | **Own path:** the Credential Manager entry `<mount>/<path>/<field>`, which Castellan fills from exactly this Vault path. Part of the app list. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. Mount, path and field may only contain letters, digits, `_`, `.` and `-`; the entry name has at most 256 characters. |
+| `vault:<mount>/<path>#<field>` | **Own path:** the Credential Manager entry `<mount>/<path>/<field>`, which Castellan fills from exactly this Vault path. Part of the app list. `vault:apps/server/proxmox/api-scry#TOKEN_SECRET` and `vault:apps/data/server/proxmox/api-scry#TOKEN_SECRET` mean the same. Mount, path and field may only contain letters, digits, `_`, `.` and `-`; the entry name has at most 256 characters. |
 | `credman:<name>` | Any generic credential `<name>`, kept by hand: in the settings window (page "Credentials", own entries `scry/…`), with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. Not part of the app list. |
 | `env:<NAME>` | Environment variable of the Scry process. Not part of the app list. |
 
