@@ -9,7 +9,7 @@
 //! | `vault:<mount>/<path>#<field>` | HashiCorp Vault KV version 2, e.g. `vault:apps/server/proxmox/api-scry#TOKEN_SECRET` |
 //! | `env:<NAME>` | environment variable of the Scry process |
 //!
-//! For Vault, `kv/data/scry/proxmox` (the HTTP API path) is accepted as well and means the same
+//! For Vault, `apps/data/server/proxmox/api-scry` (the HTTP API path) is accepted as well and means the same
 //! secret.
 
 use std::fmt;

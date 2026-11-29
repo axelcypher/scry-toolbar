@@ -313,7 +313,7 @@
           placeholder={standardText !== null && chosenScheme === null
             ? standardText
             : scheme === 'vault'
-              ? 'kv/scry/name#token'
+              ? 'apps/server/name/api-scry#TOKEN'
               : scheme === 'env'
                 ? 'SCRY_NAME_TOKEN'
                 : 'scry/name'}

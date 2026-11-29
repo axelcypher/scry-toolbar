@@ -48,7 +48,7 @@ pub struct Secrets {
 /// missing (deprecated; shown as a diagnostic).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LegacyRead {
-    /// The reference as written (`vault:kv/scry/k3s#token`).
+    /// The reference as written (`vault:apps/server/k3s/api-scry#TOKEN`).
     pub reference: String,
     /// The entry Castellan would fill, if the reference can be named in the Credential Manager.
     pub target: Option<String>,
