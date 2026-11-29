@@ -40,7 +40,6 @@ const WITHOUT_CREDENTIALS: &[(&str, &str)] = &[
     ("docker", ""),
     ("vault", ""),
     ("uptime_kuma", "status_pages = [\"home\"]\n"),
-    ("twitch", "client_id = \"abc123\"\n"),
 ];
 
 /// A Credential Manager that holds nothing and records every name asked for.
@@ -278,7 +277,8 @@ async fn every_field_read_under_the_rule_is_in_the_app_list() {
 }
 
 /// The calls `.credential(&self.cfg, "<field>", …)` and `.credential_text(&self.cfg, "<field>", …)`
-/// in `src/<kind>.rs`, with the rest of the line.
+/// in `src/<kind>.rs` (or with `cfg` in a free function such as Twitch's `resolve_client_id`), with
+/// the rest of the line.
 fn reader_calls(kind: &str) -> Vec<(String, String)> {
     let file = format!("{}/src/{kind}.rs", env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -286,6 +286,8 @@ fn reader_calls(kind: &str) -> Vec<(String, String)> {
     for marker in [
         ".credential(&self.cfg, \"",
         ".credential_text(&self.cfg, \"",
+        ".credential(cfg, \"",
+        ".credential_text(cfg, \"",
     ] {
         for (i, _) in source.match_indices(marker) {
             let rest = &source[i + marker.len()..];
@@ -298,6 +300,34 @@ fn reader_calls(kind: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// The value handed to the reader for `field` is that configuration field: directly
+/// (`self.cfg.<field>.…`, `cfg.<field>.…`) or a local binding of it (`let own = cfg.<field>…;`
+/// in `src/<kind>.rs`, as in Twitch's `resolve_client_id`).
+fn reads_own_field(kind: &str, field: &str, value: &str) -> bool {
+    if value.starts_with(&format!("self.cfg.{field}."))
+        || value.starts_with(&format!("cfg.{field}."))
+    {
+        return true;
+    }
+    let Some((binding, _)) = value.split_once(')') else {
+        return false;
+    };
+    if binding.is_empty()
+        || !binding
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return false;
+    }
+    let file = format!("{}/src/{kind}.rs", env!("CARGO_MANIFEST_DIR"));
+    let source: String = std::fs::read_to_string(&file)
+        .unwrap_or_else(|e| panic!("{file}: {e}"))
+        .split_whitespace()
+        .collect();
+    source.contains(&format!("let{binding}=cfg.{field}."))
+        || source.contains(&format!("let{binding}=self.cfg.{field}."))
 }
 
 /// The integrations read exactly the fields the app list knows, each from its own configuration
@@ -315,7 +345,7 @@ fn readers_name_exactly_the_listed_fields() {
         );
         for (field, value) in &calls {
             assert!(
-                value.starts_with(&format!("self.cfg.{field}.")),
+                reads_own_field(d.kind, field, value),
                 "{}: {field} is read from another configuration field: {value}",
                 d.kind
             );

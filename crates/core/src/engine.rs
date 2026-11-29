@@ -1111,7 +1111,7 @@ fn strip_local_references(item: &mut Item) {
 /// remote systems lose references to local files. `false`: no action is left.
 fn sanitize(registered: &Registered, item: &mut Item) -> bool {
     let read_only = registered.info.mode == AccessMode::ReadOnly;
-    item.actions.retain(|a| {
+    item.retain_actions(|a| {
         let allowed = action_allowed(&registered.info, a);
         if let Err(reason) = &allowed {
             tracing::debug!(provider = %registered.info.id, %reason, "action dropped");
@@ -1243,7 +1243,7 @@ fn recent_items(inner: &Inner, generation: u64, providers: &[Arc<Registered>]) -
         if !sanitize(r, &mut item) || item.actions.first().is_none_or(|a| a.risk != Risk::Safe) {
             continue;
         }
-        item.actions.retain(|a| a.risk == Risk::Safe);
+        item.retain_actions(|a| a.risk == Risk::Safe);
         out.push(Ranked {
             provider: r.info.id.clone(),
             provider_name: r.info.name.clone(),

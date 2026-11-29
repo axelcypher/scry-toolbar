@@ -1,13 +1,21 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte';
   import { actionLabel, riskLabel, t } from '../lib/i18n';
-  import type { Action } from '../lib/types';
+  import type { Action, Gestures } from '../lib/types';
+  import { actionKeys } from './logic';
 
   let {
     actions,
+    gestures,
     onrun,
     onclose,
-  }: { actions: Action[]; onrun: (action: Action) => void; onclose: () => void } = $props();
+  }: {
+    actions: Action[];
+    /** The actions Ctrl/Shift+Enter run, when the result names them. */
+    gestures?: Gestures;
+    onrun: (action: Action) => void;
+    onclose: () => void;
+  } = $props();
 
   let filter = $state('');
   let selected = $state(0);
@@ -28,7 +36,7 @@
     if (selected >= visible.length) selected = Math.max(0, visible.length - 1);
   });
 
-  const defaultKeys = ['↵', 'Ctrl+↵', 'Shift+↵'];
+  const keys = $derived(actionKeys(actions, gestures));
 
   function onkeydown(e: KeyboardEvent): void {
     if (e.key === 'ArrowDown') {
@@ -72,7 +80,7 @@
         <span class="icon"><Icon icon={action.icon ?? { type: 'builtin', value: 'play' }} size={16} /></span>
         <span class="label">{actionLabel(action)}</span>
         {#if action.risk !== 'safe'}<span class="risk">{riskLabel(action.risk)}</span>{/if}
-        <kbd>{action.shortcut ?? defaultKeys[index] ?? ''}</kbd>
+        <kbd>{keys[index] ?? ''}</kbd>
       </li>
     {/each}
   </ul>

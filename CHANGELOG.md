@@ -22,6 +22,23 @@
   the rule) and the update token are in the app list with the same entry and Vault source; the
   integrations read exactly the fields of the standard table.
 
+### Twitch: Cavea, a setting for each way to open, Client ID from Vault
+
+- New player **Cavea** next to the browser and Streamlink: *Open in Cavea* starts
+  `Cavea.exe --kanal <channel>` (a running Cavea takes the channel over), and Enter can open
+  Cavea. With Cavea no second chat is opened; Cavea shows it itself. `Cavea.exe` is found on PATH
+  or in its install folder, or set in `cavea`.
+- Each way to open a channel has its own setting: `ctrl_enter`, `shift_enter`, `click` and
+  `middle_click` (browser, Streamlink or Cavea). The launcher runs what a result names for a
+  click, a middle click and Ctrl/Shift+Enter (`Item.gestures`); without it the defaults stay
+  (click like Enter, Ctrl/Shift+Enter the second/third action, middle click nothing).
+- `client_id` may stay empty (or blank): Scry then reads the standard entry
+  `apps/windows/scry/oauth/CLIENT_ID`, which Castellan fills from Vault
+  (`apps/windows/scry/oauth#CLIENT_ID`), for every request. A value there that is no Client ID
+  is never sent; the error names the entry.
+- A sign-in remembers its Client ID. With another one, Scry does not renew it (which would use up
+  the sign-in) and asks to sign in again or to restore the earlier Client ID.
+
 ### Credentials from standard paths through the Windows Credential Manager
 
 - Credential fields of integrations may stay empty: Scry then reads the standard entry of the

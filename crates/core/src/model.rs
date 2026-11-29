@@ -185,6 +185,49 @@ impl Action {
     }
 }
 
+/// Which action of a result a gesture runs, by action id. A gesture that is unset, or names an
+/// action the result does not have (any more), keeps its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gestures {
+    /// A click on the row; default: the first action, like Enter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
+    /// A click with the middle mouse button; default: nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub middle_click: Option<String>,
+    /// Ctrl+Enter; default: the second action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctrl_enter: Option<String>,
+    /// Shift+Enter; default: the third action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shift_enter: Option<String>,
+}
+
+impl Gestures {
+    pub fn is_empty(&self) -> bool {
+        self.click.is_none()
+            && self.middle_click.is_none()
+            && self.ctrl_enter.is_none()
+            && self.shift_enter.is_none()
+    }
+
+    /// Unsets every gesture whose action is not in `actions`.
+    fn retain_known(&mut self, actions: &[Action]) {
+        for g in [
+            &mut self.click,
+            &mut self.middle_click,
+            &mut self.ctrl_enter,
+            &mut self.shift_enter,
+        ] {
+            if g.as_deref()
+                .is_some_and(|id| !actions.iter().any(|a| a.id == id))
+            {
+                *g = None;
+            }
+        }
+    }
+}
+
 /// A search result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -202,6 +245,10 @@ pub struct Item {
     pub keywords: Vec<String>,
     /// The first action is the default (Enter).
     pub actions: Vec<Action>,
+    /// Actions of other gestures (click, middle click, Ctrl/Shift+Enter) where they differ from
+    /// the default.
+    #[serde(default, skip_serializing_if = "Gestures::is_empty")]
+    pub gestures: Gestures,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
     /// Relevance decided by the provider itself (0–1), for results that match by other means
@@ -221,6 +268,7 @@ impl Item {
             badges: Vec::new(),
             keywords: Vec::new(),
             actions: Vec::new(),
+            gestures: Gestures::default(),
             preview: None,
             relevance: None,
         }
@@ -265,7 +313,82 @@ impl Item {
         self
     }
 
+    pub fn gestures(mut self, g: Gestures) -> Self {
+        self.gestures = g;
+        self
+    }
+
     pub fn find_action(&self, id: &str) -> Option<&Action> {
         self.actions.iter().find(|a| a.id == id)
+    }
+
+    /// Keeps the actions for which `keep` is true; gestures that named a dropped action fall
+    /// back to their default.
+    pub fn retain_actions(&mut self, keep: impl FnMut(&Action) -> bool) {
+        self.actions.retain(keep);
+        self.gestures.retain_known(&self.actions);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item() -> Item {
+        Item::new("x", "X")
+            .action(Action::open("https://example.internal/"))
+            .action(Action::invoke(
+                "stop",
+                "Stop",
+                Risk::Dangerous,
+                serde_json::Value::Null,
+            ))
+            .action(Action::copy(
+                "copy-url",
+                "Copy",
+                "https://example.internal/",
+            ))
+    }
+
+    #[test]
+    fn gestures_are_left_out_of_the_json_until_set() {
+        let plain = serde_json::to_value(item()).unwrap();
+        assert!(plain.get("gestures").is_none(), "{plain}");
+
+        let with = item().gestures(Gestures {
+            click: Some("copy-url".to_owned()),
+            middle_click: Some("stop".to_owned()),
+            ..Gestures::default()
+        });
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(
+            json["gestures"],
+            serde_json::json!({"click": "copy-url", "middle_click": "stop"})
+        );
+        let back: Item = serde_json::from_value(json).unwrap();
+        assert_eq!(back, with);
+        // Results stored before gestures existed still load.
+        let old: Item = serde_json::from_value(plain).unwrap();
+        assert!(old.gestures.is_empty());
+    }
+
+    #[test]
+    fn dropping_an_action_resets_the_gestures_that_named_it() {
+        let mut i = item().gestures(Gestures {
+            click: Some("copy-url".to_owned()),
+            middle_click: Some("stop".to_owned()),
+            ctrl_enter: Some("stop".to_owned()),
+            shift_enter: Some("open".to_owned()),
+        });
+        i.retain_actions(|a| a.risk == Risk::Safe);
+        assert_eq!(
+            i.gestures,
+            Gestures {
+                click: Some("copy-url".to_owned()),
+                shift_enter: Some("open".to_owned()),
+                ..Gestures::default()
+            }
+        );
+        assert_eq!(i.actions.len(), 2);
     }
 }

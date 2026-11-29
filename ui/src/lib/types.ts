@@ -46,8 +46,18 @@ export interface Item {
   badges?: Badge[];
   keywords?: string[];
   actions: Action[];
+  /** The actions other ways of opening run (ids of `actions`); unset: the defaults. */
+  gestures?: Gestures;
   preview?: Preview;
   relevance?: number;
+}
+
+/** Ways of opening a result besides Enter, each naming the id of the action it runs. */
+export interface Gestures {
+  click?: string;
+  middle_click?: string;
+  ctrl_enter?: string;
+  shift_enter?: string;
 }
 
 export interface Ranked {

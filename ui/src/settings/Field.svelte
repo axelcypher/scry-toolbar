@@ -3,7 +3,7 @@
   import { settingsApi, type JsonSchema } from '../lib/ipc';
   import { recordHotkey } from './hotkey';
   import { commandErrorText } from './messages';
-  import { fieldHelp, fieldLabel, optionLabel } from './labels';
+  import { fieldHelp, fieldLabel, fieldUnset, optionLabel } from './labels';
   import ObjectList from './ObjectList.svelte';
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
@@ -259,7 +259,7 @@
       {:else if info.field.kind === 'enum'}
         {@const enumType = info.field.type ?? type}
         <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value || null)}>
-          {#if info.optional && info.default === undefined}<option value="">{tx('optional.unset')}</option>{/if}
+          {#if info.optional && info.default === undefined}<option value="">{fieldUnset(type, info.key, lang) ?? tx('optional.unset')}</option>{/if}
           {#each info.field.options as o (o.value)}
             <option value={o.value} title={o.description}>{optionLabel(enumType, o.value, lang)}</option>
           {/each}

@@ -9,7 +9,7 @@ use super::{AccessMode, EntryCheck, Validate};
 use crate::load::Text;
 use crate::types::Tls;
 
-/// What Enter does with a live channel.
+/// What opens a live channel (Enter, and each other way to open it that is set).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TwitchPlayer {
@@ -18,6 +18,9 @@ pub enum TwitchPlayer {
     Browser,
     /// Streamlink, in its player (the browser when Streamlink is not found).
     Streamlink,
+    /// Cavea, started with `--kanal <channel>`; a running Cavea takes the channel over (the
+    /// browser when Cavea is not found). Cavea shows the chat itself.
+    Cavea,
 }
 
 /// The chat opened together with a channel (and by the action "Open chat").
@@ -39,21 +42,39 @@ integration! {
     /// the device code flow (settings window, "Sign in to Twitch") and keeps the token in the
     /// Credential Manager under `scry/twitch/<name>`; the file holds no credential.
     pub struct TwitchConfig: "twitch" {
-        /// Client ID of an application of your own on dev.twitch.tv (client type "Public").
-        pub client_id: String,
-        /// `streamlink.exe` for "Open in Streamlink"; found on PATH or in its default install
-        /// folder when unset.
+        /// Client ID of an application of your own on dev.twitch.tv (client type "Public"); not a
+        /// secret. Empty: read from the Credential Manager entry of the standard path (Castellan
+        /// fills it from Vault).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-path" = "program"))]
-        pub streamlink: Option<String>,
-        /// What Enter opens: the browser or Streamlink.
+        pub client_id: Option<String>,
+        /// What Enter (and Alt+1–9) opens: the browser, Streamlink or Cavea.
         #[serde(default, skip_serializing_if = "crate::integrations::media::is_default")]
         #[schemars(extend("default" = "browser"))]
         pub open_with: TwitchPlayer,
-        /// The chat opened together with the channel.
+        /// What Ctrl+Enter opens; unset: the second action of the list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ctrl_enter: Option<TwitchPlayer>,
+        /// What Shift+Enter opens; unset: the third action of the list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub shift_enter: Option<TwitchPlayer>,
+        /// What a click on the result opens; unset: the same as Enter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub click: Option<TwitchPlayer>,
+        /// What a middle click on the result opens; unset: nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub middle_click: Option<TwitchPlayer>,
+        /// The chat opened together with the channel (not with Cavea, which shows it itself).
         #[serde(default, skip_serializing_if = "crate::integrations::media::is_default")]
         #[schemars(extend("default" = "none"))]
         pub chat: TwitchChat,
+        /// `streamlink.exe`; found on PATH or in its default install folder when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("x-path" = "program"))]
+        pub streamlink: Option<String>,
+        /// `Cavea.exe`; found on PATH or in its default install folder when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("x-path" = "program"))]
+        pub cavea: Option<String>,
         /// `chatterino.exe`; found on PATH or in its default install folder when unset.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("x-path" = "program"))]
@@ -76,6 +97,7 @@ fn check_program(check: &mut EntryCheck<'_, '_>, key: &'static str, program: Opt
             "chatterino-path-not-exe",
             "Chatterino",
         ),
+        "cavea" => ("cavea-path-relative", "cavea-path-not-exe", "Cavea"),
         _ => (
             "streamlink-path-relative",
             "streamlink-path-not-exe",
@@ -132,7 +154,13 @@ impl Validate for TwitchConfig {
                 );
             }
         }
-        if !valid_client_id(self.client_id.trim()) {
+        // Blank like unset: the standard entry is read.
+        if self
+            .client_id
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|id| !id.is_empty() && !valid_client_id(id))
+        {
             check.error_text(
                 "client_id",
                 Text::coded(
@@ -143,6 +171,7 @@ impl Validate for TwitchConfig {
             );
         }
         check_program(check, "streamlink", self.streamlink.as_deref());
+        check_program(check, "cavea", self.cavea.as_deref());
         check_program(check, "chatterino", self.chatterino.as_deref());
     }
 }
@@ -160,20 +189,63 @@ mod tests {
         ));
         assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
         let t = &l.config.integrations.twitch[0];
-        assert_eq!(t.client_id, "abc123def456");
+        assert_eq!(t.client_id.as_deref(), Some("abc123def456"));
         assert!(
             t.streamlink
                 .as_deref()
                 .is_some_and(|s| s.ends_with("streamlink.exe"))
         );
 
+        // Without a Client ID the entry reads it from the standard entry of the Credential
+        // Manager (Castellan fills it from Vault).
         let missing = load_str("[[integrations.twitch]]\nname = \"me\"\n");
-        assert!(missing.config.integrations.twitch.is_empty());
-        assert!(
-            missing.diagnostics[0].message.contains("`client_id`"),
-            "{}",
-            missing.diagnostics[0].message
+        assert!(missing.diagnostics.is_empty(), "{:#?}", missing.diagnostics);
+        assert_eq!(missing.config.integrations.twitch[0].client_id, None);
+
+        // A blank Client ID written by hand counts as unset: the entry stays, without a note.
+        for blank in ["", "  "] {
+            let l = load_str(&format!(
+                "[[integrations.twitch]]\nname = \"me\"\nclient_id = \"{blank}\"\n"
+            ));
+            assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
+            assert_eq!(l.config.integrations.twitch.len(), 1);
+        }
+    }
+
+    #[test]
+    fn every_way_to_open_takes_a_player_of_its_own() {
+        let cavea = crate::test_abs(r"Program Files\Cavea\Cavea.exe");
+        let l = load_str(&format!(
+            "[[integrations.twitch]]\nname = \"me\"\nopen_with = \"cavea\"\nctrl_enter = \"browser\"\n\
+             shift_enter = \"streamlink\"\nclick = \"cavea\"\nmiddle_click = \"browser\"\ncavea = '{cavea}'\n",
+        ));
+        assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
+        let t = &l.config.integrations.twitch[0];
+        assert_eq!(t.open_with, super::TwitchPlayer::Cavea);
+        assert_eq!(
+            (t.ctrl_enter, t.shift_enter, t.click, t.middle_click),
+            (
+                Some(super::TwitchPlayer::Browser),
+                Some(super::TwitchPlayer::Streamlink),
+                Some(super::TwitchPlayer::Cavea),
+                Some(super::TwitchPlayer::Browser)
+            )
         );
+        // Unset ways keep their defaults and are not written.
+        let d = load_str("[[integrations.twitch]]\nname = \"me\"\n");
+        let t = &d.config.integrations.twitch[0];
+        assert_eq!(
+            (t.ctrl_enter, t.shift_enter, t.click, t.middle_click),
+            (None, None, None, None)
+        );
+        let toml = toml::to_string(t).unwrap();
+        assert!(
+            !toml.contains("click") && !toml.contains("enter") && !toml.contains("client_id"),
+            "{toml}"
+        );
+        let rel = load_str("[[integrations.twitch]]\nname = \"me\"\ncavea = \"Cavea.exe\"\n");
+        let codes: Vec<_> = rel.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, [Some("cavea-path-relative")]);
     }
 
     #[test]
