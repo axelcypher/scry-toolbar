@@ -142,6 +142,12 @@ pub const DEFAULTS: &[KindDefaults] = &[
         path: "windows/scry/app",
         fields: &[("token", "GITHUB_TOKEN")],
     },
+    KindDefaults {
+        kind: "twitch",
+        label: "Twitch",
+        path: "windows/scry/oauth",
+        fields: &[("client_id", "CLIENT_ID")],
+    },
 ];
 
 /// The standard of a type, if it has one.
@@ -292,7 +298,17 @@ impl CredentialFields for ServiceConfig {}
 impl CredentialFields for DockerConfig {}
 impl CredentialFields for VaultServerConfig {}
 impl CredentialFields for UptimeKumaConfig {}
-impl CredentialFields for TwitchConfig {}
+impl CredentialFields for TwitchConfig {
+    fn credential_fields(&self) -> Vec<(&'static str, FieldValue<'_>)> {
+        // A blank `client_id` reads the standard entry, like a missing one.
+        let own = self
+            .client_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        vec![("client_id", FieldValue::Text(own))]
+    }
+}
 
 impl CredentialFields for ProxmoxConfig {
     fn credential_fields(&self) -> Vec<(&'static str, FieldValue<'_>)> {
@@ -437,6 +453,7 @@ fn field_label(field: &str, german: bool) -> &str {
         "token" => ("Token", "token"),
         "username" => ("Benutzername", "user name"),
         "password" => ("Passwort", "password"),
+        "client_id" => ("Client-ID", "client ID"),
         other => (other, other),
     };
     if german { de } else { en }
@@ -627,6 +644,12 @@ mod tests {
         assert_eq!(
             default_source("github", "gh", "token").unwrap().target(),
             "apps/windows/scry/app/GITHUB_TOKEN"
+        );
+        assert_eq!(
+            default_source("twitch", "me", "client_id")
+                .unwrap()
+                .target(),
+            "apps/windows/scry/oauth/CLIENT_ID"
         );
         // Instance names that cannot be a path segment give no standard.
         for bad in ["", ".", "..", "my nas", "a/b"] {

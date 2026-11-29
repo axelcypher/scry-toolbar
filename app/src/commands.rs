@@ -402,6 +402,8 @@ pub struct TwitchState {
     pub login: Option<String>,
     /// `streamlink.exe` as found (configured, on PATH or installed).
     pub streamlink: Option<String>,
+    /// `Cavea.exe` as found.
+    pub cavea: Option<String>,
     /// `chatterino.exe` as found.
     pub chatterino: Option<String>,
 }
@@ -421,6 +423,8 @@ pub fn twitch_state(state: S<'_>, name: String) -> Result<TwitchState, CommandEr
     Ok(TwitchState {
         login: scry_integrations::twitch::signed_in_as(&cfg, &ctx),
         streamlink: scry_integrations::twitch::find_streamlink(cfg.streamlink.as_deref())
+            .map(|p| p.display().to_string()),
+        cavea: scry_integrations::twitch::find_cavea(cfg.cavea.as_deref())
             .map(|p| p.display().to_string()),
         chatterino: scry_integrations::twitch::find_chatterino(cfg.chatterino.as_deref())
             .map(|p| p.display().to_string()),

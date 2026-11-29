@@ -11,6 +11,7 @@
     index,
     onselect,
     onrun,
+    onmiddle,
   }: {
     ranked: Ranked;
     query: string;
@@ -18,7 +19,10 @@
     index: number;
     /** The pointer moved over the row. */
     onselect: (e: MouseEvent) => void;
+    /** A click on the row. */
     onrun: () => void;
+    /** A click with the middle button (the mouse wheel). */
+    onmiddle: () => void;
   } = $props();
 
   const item = $derived(ranked.item);
@@ -35,6 +39,15 @@
   data-id={item.id}
   onmousemove={onselect}
   onclick={onrun}
+  onmousedown={(e) => {
+    // The middle button would start the browser's scrolling mode.
+    if (e.button === 1) e.preventDefault();
+  }}
+  onauxclick={(e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    onmiddle();
+  }}
   onkeydown={() => {}}
 >
   <span class="icon"><Icon icon={item.icon} size={22} /></span>

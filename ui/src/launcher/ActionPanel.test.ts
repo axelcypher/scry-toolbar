@@ -42,6 +42,12 @@ describe('ActionPanel', () => {
     expect(onclose).toHaveBeenCalledTimes(2);
   });
 
+  it('shows Ctrl/Shift+Enter next to the actions the result names for them', () => {
+    render(ActionPanel, { props: { actions, gestures: { ctrl_enter: 'vm.stop', shift_enter: 'open' }, onrun: vi.fn(), onclose: vi.fn() } });
+    const keys = screen.getAllByRole('option').map((o) => o.querySelector('kbd')?.textContent);
+    expect(keys).toEqual(['↵ Shift+↵', '', 'Ctrl+↵']);
+  });
+
   it('shows default keys by position and survives repeated ids', () => {
     const twice = [action('open', 'Open'), action('open', 'Open again')];
     render(ActionPanel, { props: { actions: twice, onrun: vi.fn(), onclose: vi.fn() } });

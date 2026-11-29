@@ -349,7 +349,7 @@ pub use infra::{
     ArgoCdConfig, DockerConfig, GlancesConfig, KomodoConfig, KubernetesConfig, PbsConfig,
     ProxmoxConfig,
 };
-pub use media::{TwitchChat, TwitchConfig, TwitchPlayer};
+pub use media::{TwitchChat, TwitchConfig, TwitchPlayer, valid_client_id};
 pub use services::{HealthCheck, ServiceConfig};
 
 // The list grows with the phases that implement the integrations (see docs/roadmap.md).

@@ -139,6 +139,7 @@ export interface VaultHealth {
 export interface TwitchState {
   login: string | null;
   streamlink: string | null;
+  cavea: string | null;
   chatterino: string | null;
 }
 

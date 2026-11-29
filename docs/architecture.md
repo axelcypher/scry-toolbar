@@ -90,7 +90,11 @@ their errors into provider errors.
 An `Item` has an id that is unique within its provider; the engine prefixes it with the provider
 id: `<provider id>:<native id>`, e.g. `proxmox.cluster:vm/100` (integration providers are named
 `<type>.<instance>`). It has a title, subtitle, icon, badges, extra match keywords, a preview
-(table, Markdown, text, image) and a list of actions; the first action is the default.
+(table, Markdown, text, image) and a list of actions; the first action is the default. Optional
+`gestures` name the action ids a click, a middle click, Ctrl+Enter and Shift+Enter run (unset:
+click like Enter, Ctrl/Shift+Enter the second/third action, middle click nothing); whenever
+actions are dropped (`Item::retain_actions`, e.g. by the engine's check), a gesture naming a
+dropped action is removed with it.
 
 Providers only *describe* actions: `open` (URL, file or folder), `launch` (program),
 `copy`, `reveal` (show in Explorer), `set-query` (drill-down) and `invoke` (a provider operation

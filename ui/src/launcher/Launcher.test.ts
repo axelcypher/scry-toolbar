@@ -103,6 +103,44 @@ describe('Launcher', () => {
     expect(cmds('execute')[0]!.args).toMatchObject({ itemId: 'px:2', actionId: 'open', confirmation: null, query: 'web' });
   });
 
+  it('runs what a click, a middle click and Ctrl/Shift+Enter are set to', async () => {
+    await setup();
+    const plain = row('px:1', 'web-01');
+    const named: Ranked = {
+      ...row('tw:1', 'streamer'),
+      item: { ...row('tw:1', 'streamer').item, gestures: { click: 'vm.stop', middle_click: 'open', shift_enter: 'open' } },
+    };
+    await emit('search-update', update(1, [plain, named]));
+    await screen.findAllByRole('option');
+    const [first, second] = screen.getAllByRole('option');
+    // Without gestures: a click runs the first action, a middle click nothing.
+    await fireEvent.click(first!);
+    await waitFor(() => expect(cmds('execute').length).toBe(1));
+    expect(cmds('execute')[0]!.args).toMatchObject({ itemId: 'px:1', actionId: 'open' });
+    await fireEvent(first!, new MouseEvent('auxclick', { button: 1, bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cmds('execute').length).toBe(1);
+    // With gestures: what the result names.
+    await fireEvent.click(second!);
+    await waitFor(() => expect(cmds('execute').length).toBe(2));
+    expect(cmds('execute')[1]!.args).toMatchObject({ itemId: 'tw:1', actionId: 'vm.stop' });
+    await fireEvent(second!, new MouseEvent('auxclick', { button: 1, bubbles: true }));
+    await waitFor(() => expect(cmds('execute').length).toBe(3));
+    expect(cmds('execute')[2]!.args).toMatchObject({ itemId: 'tw:1', actionId: 'open' });
+    // A right click (button 2) is no middle click.
+    await fireEvent(second!, new MouseEvent('auxclick', { button: 2, bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cmds('execute').length).toBe(3);
+    // Shift+Enter on the selected result runs its named action, Ctrl+Enter keeps the default.
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await fireEvent.keyDown(window, { key: 'Enter', shiftKey: true });
+    await waitFor(() => expect(cmds('execute').length).toBe(4));
+    expect(cmds('execute')[3]!.args).toMatchObject({ itemId: 'tw:1', actionId: 'open' });
+    await fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(cmds('execute').length).toBe(5));
+    expect(cmds('execute')[4]!.args).toMatchObject({ itemId: 'tw:1', actionId: 'vm.stop' });
+  });
+
   it('keeps the top selected while results arrive; a chosen one is followed', async () => {
     const input = await setup();
     await userEvent.type(input, 'web');

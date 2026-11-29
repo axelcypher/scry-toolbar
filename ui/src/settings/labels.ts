@@ -5,7 +5,8 @@
 import type { Lang } from '../lib/i18n';
 
 type Text = { de: string; en: string };
-type Entry = { label: Text; help?: Text };
+/** `unset`: what an optional choice left empty does, instead of "not set". */
+type Entry = { label: Text; help?: Text; unset?: Text };
 
 const L = (de: string, en: string): Text => ({ de, en });
 
@@ -193,9 +194,14 @@ export const fields: Record<string, Entry> = {
   'GithubConfig.url': { label: L('API-Adresse', 'API address'), help: L('Nur für GitHub Enterprise Server, z. B. https://ghe.example.internal/api/v3; leer: github.com.', 'GitHub Enterprise Server only, e.g. https://ghe.example.internal/api/v3; empty: github.com.') },
   'GithubConfig.token': { label: L('Token', 'Token'), help: L('Fine-grained-Token mit Leserecht auf Metadaten und Actions (oder ein klassisches mit „repo“).', 'Fine-grained token with read access to metadata and Actions (or a classic one with "repo").') },
   'GithubConfig.owners': { label: L('Besitzer', 'Owners'), help: L('Benutzer oder Organisationen; leer: alle, auf die das Token zugreifen darf.', 'Users or organisations; empty: all the token may access.') },
-  'TwitchConfig.client_id': { label: L('Client-ID', 'Client ID'), help: L('Von einer eigenen Anwendung auf dev.twitch.tv (Client-Typ „Öffentlich“). Kein Geheimnis; die Anmeldung folgt unten.', 'From an application of your own on dev.twitch.tv (client type "Public"). Not a secret; signing in follows below.') },
-  'TwitchConfig.open_with': { label: L('Enter öffnet', 'Enter opens'), help: L('Was Enter mit einem Kanal tut; die übrigen Wege bleiben im Aktionsmenü (Tab).', 'What Enter does with a channel; the other ways stay in the action menu (Tab).') },
-  'TwitchConfig.chat': { label: L('Chat mitöffnen', 'Open the chat too'), help: L('Der Chat, der mit dem Kanal aufgeht. Läuft Chatterino schon, holt Scry es nach vorn und legt den Kanalnamen in die Zwischenablage (Chatterino nimmt von außen keinen Kanal an).', 'The chat opened with the channel. When Chatterino runs already, Scry brings it to the front and puts the channel name on the clipboard (Chatterino takes no channel from outside).') },
+  'TwitchConfig.client_id': { label: L('Client-ID', 'Client ID'), help: L('Von einer eigenen Anwendung auf dev.twitch.tv (Client-Typ „Öffentlich“), kein Geheimnis. Leer: aus dem Standardeintrag, den Castellan aus Vault anlegt. Die Anmeldung folgt unten.', 'From an application of your own on dev.twitch.tv (client type "Public"), not a secret. Empty: from the standard entry Castellan fills from Vault. Signing in follows below.') },
+  'TwitchConfig.open_with': { label: L('Enter öffnet', 'Enter opens'), help: L('Womit Enter (und Alt+1–9) einen Kanal öffnet. Fehlt das Programm, öffnet sich die Seite im Browser. Alle Wege stehen auch im Aktionsmenü (Tab).', 'What Enter (and Alt+1–9) opens a channel with. When the program is missing, the page opens in the browser. Every way is also in the action menu (Tab).') },
+  'TwitchConfig.ctrl_enter': { label: L('Strg+Enter öffnet', 'Ctrl+Enter opens'), help: L('Dasselbe Programm wie bei Enter öffnet wie Enter, also samt Chat; ein anderes öffnet nur den Kanal.', 'The same program as Enter opens like Enter, chat included; another one opens only the channel.'), unset: L('Zweite Aktion der Liste', 'Second action of the list') },
+  'TwitchConfig.shift_enter': { label: L('Umschalt+Enter öffnet', 'Shift+Enter opens'), help: L('Wie bei Strg+Enter.', 'As with Ctrl+Enter.'), unset: L('Dritte Aktion der Liste', 'Third action of the list') },
+  'TwitchConfig.click': { label: L('Klick öffnet', 'A click opens'), help: L('Der Klick auf einen Kanal in der Ergebnisliste; wie bei Strg+Enter.', 'A click on a channel in the result list; as with Ctrl+Enter.'), unset: L('Wie Enter', 'Same as Enter') },
+  'TwitchConfig.middle_click': { label: L('Mittelklick öffnet', 'A middle click opens'), help: L('Der Klick mit dem Mausrad; wie bei Strg+Enter.', 'A click with the mouse wheel; as with Ctrl+Enter.'), unset: L('Nichts', 'Nothing') },
+  'TwitchConfig.chat': { label: L('Chat mitöffnen', 'Open the chat too'), help: L('Der Chat, der mit dem Kanal aufgeht; nicht bei Cavea, das ihn selbst zeigt. Läuft Chatterino schon, holt Scry es nach vorn und legt den Kanalnamen in die Zwischenablage (Chatterino nimmt von außen keinen Kanal an).', 'The chat opened with the channel; not with Cavea, which shows it itself. When Chatterino runs already, Scry brings it to the front and puts the channel name on the clipboard (Chatterino takes no channel from outside).') },
+  'TwitchConfig.cavea': { label: L('Cavea', 'Cavea'), help: L('Cavea.exe für „In Cavea öffnen“; leer: im PATH oder im Installationsordner gesucht. Scry übergibt den Kanal, ein laufendes Cavea übernimmt ihn.', 'Cavea.exe for "Open in Cavea"; empty: looked for on PATH or in its install folder. Scry hands over the channel; a running Cavea takes it over.') },
   'TwitchConfig.chatterino': { label: L('Chatterino', 'Chatterino'), help: L('chatterino.exe; leer: im PATH oder im Installationsordner gesucht.', 'chatterino.exe; empty: looked for on PATH or in its install folder.') },
   'TwitchConfig.streamlink': { label: L('Streamlink', 'Streamlink'), help: L('streamlink.exe für „In Streamlink öffnen“; leer: im PATH oder im Installationsordner gesucht.', 'streamlink.exe for "Open in Streamlink"; empty: looked for on PATH or in its install folder.') },
 
@@ -248,6 +254,7 @@ const options: Record<string, Text> = {
   'VaultAuthMethod.approle': L('AppRole', 'AppRole'),
   'TwitchPlayer.browser': L('Browser', 'Browser'),
   'TwitchPlayer.streamlink': L('Streamlink', 'Streamlink'),
+  'TwitchPlayer.cavea': L('Cavea', 'Cavea'),
   'TwitchChat.none': L('Keinen', 'None'),
   'TwitchChat.browser': L('Twitch-Chat im Browser', "Twitch's chat in the browser"),
   'TwitchChat.chatterino': L('Chatterino', 'Chatterino'),
@@ -273,6 +280,11 @@ export function fieldHelp(type: string, key: string, lang: Lang, fallback?: stri
   if (own) return own;
   // Schema descriptions are English: never mixed into the German interface.
   return lang === 'en' ? fallback : undefined;
+}
+
+/** What an optional choice left empty does, where the field says so; else `undefined`. */
+export function fieldUnset(type: string, key: string, lang: Lang): string | undefined {
+  return entry(type, key)?.unset?.[lang];
 }
 
 export function optionLabel(type: string, value: string, lang: Lang): string {

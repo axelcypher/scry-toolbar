@@ -75,6 +75,10 @@ export const diagnosticTexts: Record<string, string> = {
   'twitch-client-id': 'client_id muss die Client-ID einer Twitch-Anwendung sein (Buchstaben und Ziffern, von dev.twitch.tv)',
   'streamlink-path-relative': '{path} ist kein vollständiger Pfad; Streamlink wird im PATH gesucht',
   'streamlink-path-not-exe': '{path} ist kein Programm (.exe); Streamlink wird im PATH gesucht',
+  'cavea-path-relative': '{path} ist kein vollständiger Pfad; Cavea wird im PATH gesucht',
+  'cavea-path-not-exe': '{path} ist kein Programm (.exe); Cavea wird im PATH gesucht',
+  'chatterino-path-relative': '{path} ist kein vollständiger Pfad; Chatterino wird im PATH gesucht',
+  'chatterino-path-not-exe': '{path} ist kein Programm (.exe); Chatterino wird im PATH gesucht',
   'service-icon-url': 'Das Symbol „{icon}“ ist keine https://-Bildadresse; angezeigt wird die Weltkugel',
   'integration-setup': '{system} „{name}“ lässt sich nicht einrichten: {detail}',
   'vault-legacy-read':
