@@ -59,11 +59,13 @@ that cannot be part of a path (spaces, `.`, `..`) has no standard.
 | `synology` | `server/{name}/api-scry` | `username` → `USERNAME`, `password` → `PASSWORD` |
 | `authentik` | `server/authentik/api-scry` | `token` → `TOKEN` |
 | `gitea` | `server/gitea/api-scry` | `token` → `TOKEN` |
-| `github` | `extern/github/scry-repos-read` | `token` → `TOKEN` |
+| `github` | `extern/github/latinum-releases-read` | `token` → `TOKEN` |
 | `twitch` | `windows/scry/oauth` | `client_id` → `CLIENT_ID` (no secret; the sign-in stays local) |
 
 GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN` (Homelab's Vault
-schema); Scry's own token needs read access to metadata and Actions, see [GitHub](#github).
+schema). Scry uses the Latinum token in Vault that the updates read as well
+(`latinum-releases-read`, Castellan fills it into a second entry under the rule); it reaches the
+repositories it was made for, and the status needs **Actions: Read** on it, see [GitHub](#github).
 
 Glances, Traefik (optional basic authentication), Docker, Vault servers, Uptime Kuma and web
 applications have no standard; Twitch keeps its sign-in locally (only its Client ID has a

@@ -4,10 +4,11 @@
 
 ### Credentials: GitHub standard, credman names under the rule, reading and app list agree
 
-- GitHub's standard is now `apps/extern/github/scry-repos-read#TOKEN` (entry
-  `apps/extern/github/scry-repos-read/TOKEN`): GitHub tokens always live under
-  `extern/github/<purpose>` with the field `TOKEN` in Homelab's Vault schema. The former
-  `apps/windows/scry/app#GITHUB_TOKEN` does not exist in Vault, so Castellan never filled it.
+- GitHub's standard is now `apps/extern/github/latinum-releases-read#TOKEN` (entry
+  `apps/extern/github/latinum-releases-read/TOKEN`), the Latinum token in Vault the updates read
+  as well: GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN` in
+  Homelab's Vault schema. The former `apps/windows/scry/app#GITHUB_TOKEN` does not exist in Vault,
+  so Castellan never filled it. For the status of the runs the token needs Actions: Read.
 - A `credman:` name that follows the rule (`credman:apps/<path>/<FIELD>`) counts as
   `vault:apps/<path>#<FIELD>`: it is in the app list and Castellan fills it. Before, typing the
   shown entry name into a field took it out of `scry.json`. Any other `credman:` name under

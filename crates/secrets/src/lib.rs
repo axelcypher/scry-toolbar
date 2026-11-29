@@ -656,11 +656,14 @@ mod tests {
         let server = MockServer::start().await;
         let cfg = vault_config(&server, "token = \"env:VT\"");
         let s = Secrets::with_env(
-            store_with(&[("apps/extern/github/scry-repos-read/TOKEN", "gh-token\r\n")]),
+            store_with(&[(
+                "apps/extern/github/latinum-releases-read/TOKEN",
+                "gh-token\r\n",
+            )]),
             Some(&cfg),
             env(&[("VT", "vault-token")]),
         );
-        let gh = r("credman:apps/extern/github/scry-repos-read/TOKEN");
+        let gh = r("credman:apps/extern/github/latinum-releases-read/TOKEN");
         assert_eq!(
             s.resolve_field("github", "gh", "token", Some(&gh))
                 .await

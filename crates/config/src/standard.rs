@@ -143,8 +143,9 @@ pub const DEFAULTS: &[KindDefaults] = &[
         kind: "github",
         label: "GitHub",
         // GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN`
-        // (Homelab's Vault schema); Scry's own one reads repositories and Actions.
-        path: "extern/github/scry-repos-read",
+        // (Homelab's Vault schema). Scry uses the Latinum token the updates read too (decision
+        // of 29.11.2026); for the status it needs Actions: Read besides Contents.
+        path: "extern/github/latinum-releases-read",
         fields: &[("token", "TOKEN")],
     },
     KindDefaults {
@@ -674,7 +675,7 @@ mod tests {
         assert_eq!(k.target(), "apps/server/k3s-prod/api-scry/TOKEN");
         assert_eq!(
             default_source("github", "gh", "token").unwrap().display(),
-            "apps/extern/github/scry-repos-read#TOKEN"
+            "apps/extern/github/latinum-releases-read#TOKEN"
         );
         assert_eq!(
             default_source("twitch", "me", "client_id")
@@ -733,8 +734,11 @@ mod tests {
 
     #[test]
     fn credman_names_under_the_rule_have_a_source() {
-        let gh = credman_source("apps/extern/github/scry-repos-read/TOKEN").unwrap();
-        assert_eq!(gh.display(), "apps/extern/github/scry-repos-read#TOKEN");
+        let gh = credman_source("apps/extern/github/latinum-releases-read/TOKEN").unwrap();
+        assert_eq!(
+            gh.display(),
+            "apps/extern/github/latinum-releases-read#TOKEN"
+        );
         assert_eq!(gh, default_source("github", "gh", "token").unwrap());
         assert_eq!(
             credman_source("apps/server/proxmox/api-scry/TOKEN_SECRET"),

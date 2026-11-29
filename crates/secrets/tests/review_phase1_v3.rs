@@ -96,7 +96,7 @@ fn standard_table_matches_the_specification() {
         // Seit 29.11.: GitHub-Tokens immer unter extern/github/<zweck> mit TOKEN (Homelab).
         (
             "github",
-            "extern/github/scry-repos-read",
+            "extern/github/latinum-releases-read",
             &[("token", "TOKEN")],
         ),
         // Nachtrag 29.11.2026 (Entscheidung des Auftraggebers): eigener Pfad für die Client-ID.
