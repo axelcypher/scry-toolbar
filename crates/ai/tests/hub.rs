@@ -538,6 +538,15 @@ async fn the_answer_stands_once_the_final_event_arrived() {
     assert!(!env.hub.is_running(id));
 }
 
+/// Whether the heartbeat file of the stand-in's child changes within 300 ms (it is written
+/// every 50 ms while the child lives).
+async fn heartbeat_moves(env: &Env) -> bool {
+    let beat = env.dir.path().join("heartbeat.txt");
+    let before = std::fs::read_to_string(&beat).unwrap_or_default();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::read_to_string(&beat).unwrap_or_default() != before
+}
+
 /// Waits until the heartbeat file of the stand-in's child stops changing.
 async fn heartbeat_stops(env: &Env) {
     let beat = env.dir.path().join("heartbeat.txt");
@@ -561,18 +570,19 @@ async fn the_answer_is_reported_with_the_final_event_and_the_program_ends_later(
     let env = env(
         json!([{ "lines": fixture_lines("claude-answer.jsonl"), "hang": true, "child": true }]),
     );
-    let started = Instant::now();
     let id = env.hub.ask(Some(Tool::Claude), "q").unwrap();
     assert!(matches!(env.end(id, 0).await, AiEvent::Done { text, .. } if text == "OK"));
-    // No wait for the exit of the program (it would take EXIT_GRACE, 5 s).
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "{:?}",
-        started.elapsed()
-    );
     assert!(!env.hub.is_running(id));
-    // It is ended in the background, with everything it started.
+    // No wait for the exit of the program: when the answer is reported, the child it started is
+    // still alive (its heartbeat moves on). Waiting for the exit would have taken EXIT_GRACE and
+    // ended the child first. Checked by the heartbeat instead of the elapsed time, which also
+    // counts the start of the program and varies with the load of the machine.
     env.wait_for_file("heartbeat.txt").await;
+    assert!(
+        heartbeat_moves(&env).await,
+        "the answer was reported only after the program ended"
+    );
+    // It is ended in the background, with everything it started.
     heartbeat_stops(&env).await;
 }
 
