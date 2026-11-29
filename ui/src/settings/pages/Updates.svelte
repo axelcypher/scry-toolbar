@@ -4,13 +4,15 @@
   import { onMount, untrack } from 'svelte';
   import { Download, ExternalLink, RefreshCw } from '@lucide/svelte';
   import { trapFocus } from '../../lib/focus';
-  import { updateApi, type JsonSchema, type ReleaseInfo, type UpdateStatus } from '../../lib/ipc';
+  import { settingsApi, updateApi, type JsonSchema, type ReleaseInfo, type UpdateStatus } from '../../lib/ipc';
+  import type { UiState } from '../../lib/types';
   import SchemaForm from '../SchemaForm.svelte';
   import { tx, type TextKey } from '../texts';
   import {
     activityLine,
     availableLine,
     cmdkeyCommand,
+    installedVersion,
     offerOf,
     problemText,
     progress,
@@ -42,6 +44,8 @@
   const IDLE_POLL_MS = 5000;
 
   let status = $state<UpdateStatus | null>(null);
+  /** For the build number of the running Scry, shown next to its version. */
+  let ui = $state<UiState | null>(null);
   let unavailable = $state('');
   let failure = $state('');
   /** The release whose confirmation is shown. */
@@ -77,6 +81,10 @@
       await refresh();
       if (!stopped) timer = setTimeout(() => void next(), busy ? BUSY_POLL_MS : IDLE_POLL_MS);
     };
+    void settingsApi
+      .uiState()
+      .then((u) => (ui = u ?? null))
+      .catch(() => {});
     void next();
     return () => {
       stopped = true;
@@ -164,7 +172,7 @@
     {:else}
       <dl>
         <dt>{tx('updates.installed')}</dt>
-        <dd>Scry {status.current}</dd>
+        <dd>Scry {installedVersion(status.current, ui)}</dd>
         <dt>{tx('updates.found')}</dt>
         <dd class:found={status.available !== null}>{availableLine(status)}</dd>
         <dt>{tx('updates.access')}</dt>
@@ -255,7 +263,7 @@
       <h2 id="update-confirm-title">
         {canInstall ? tx('updates.confirm.title', { name: release.name }) : tx('updates.confirm.open.title', { name: release.name })}
       </h2>
-      <p>{tx('updates.confirm.installed', { version: status.current })}</p>
+      <p>{tx('updates.confirm.installed', { version: installedVersion(status.current, ui) })}</p>
       {#if release.notes.trim()}
         <h3>{tx('updates.confirm.notes')}</h3>
         <pre class="notes">{release.notes}</pre>

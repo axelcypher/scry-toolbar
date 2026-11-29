@@ -1,0 +1,102 @@
+name: Test build
+
+# Every push on dev (and a start by hand on any branch) builds the installer with the version
+# unchanged and the build number git rev-list --count HEAD: Scry-<X.Y.Z>.<N>-windows-x64.msi, shown
+# in the app as "X.Y.Z (build N)". Kept as an artifact for 14 days and, on helen, copied into the
+# build folder (vars.TESTBUILD_DIR, default F:\Repositories\Builds). Nothing is published and the
+# built programs are never started. See docs/releasing.md.
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testbuild-${{ github.ref }}
+  # A newer push makes the build of the older one pointless.
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: Build the test installer
+    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'helen' && '["self-hosted","windows","helen"]' || '"windows-latest"') }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history for the build number; no token kept in .git/config.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1 (master, 2026-10)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Build number
+        id: number
+        shell: pwsh
+        run: |
+          $build = node scripts/release-check.mjs build-number
+          if ($LASTEXITCODE -ne 0) { throw 'no build number' }
+          "build_number=$build" >> $env:GITHUB_OUTPUT
+          Write-Host "build number $build"
+
+      - name: User interface
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      # Only this step sees the certificate and its password; it is removed again at once.
+      - name: Installer
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.SCRY_SIGN_PFX_BASE64 }}
+          SCRY_SIGN_PASSWORD: ${{ secrets.SCRY_SIGN_PASSWORD }}
+          SCRY_BUILD_NUMBER: ${{ steps.number.outputs.build_number }}
+        run: |
+          if ($env:PFX) {
+            $env:SCRY_SIGN_PFX = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
+            [IO.File]::WriteAllBytes($env:SCRY_SIGN_PFX, [Convert]::FromBase64String($env:PFX))
+          }
+          $env:PFX = $null
+          $out = Join-Path $env:RUNNER_TEMP 'scry-testbuild'
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          try { ./scripts/release.ps1 -SkipUi -Out $out }
+          finally { if ($env:SCRY_SIGN_PFX) { Remove-Item -Force -ErrorAction SilentlyContinue $env:SCRY_SIGN_PFX } }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scry-testbuild-${{ steps.number.outputs.build_number }}
+          path: ${{ runner.temp }}/scry-testbuild/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Copy into the build folder (helen)
+        if: vars.CI_RUNNER == 'helen'
+        shell: pwsh
+        env:
+          TESTBUILD_DIR: ${{ vars.TESTBUILD_DIR }}
+        run: |
+          $dir = if ($env:TESTBUILD_DIR) { $env:TESTBUILD_DIR } else { 'F:\Repositories\Builds' }
+          if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+            Write-Host "::notice::The build folder $dir does not exist; the test build is only kept as an artifact."
+            exit 0
+          }
+          # Flat: the file names carry version and build number (Scry-0.1.0.177-windows-x64.msi).
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP 'scry-testbuild') -File | ForEach-Object {
+            Copy-Item -Force -LiteralPath $_.FullName -Destination $dir -ErrorAction Stop
+            Write-Host "copied $($_.Name) to $dir"
+          }

@@ -28,6 +28,29 @@
   again*); empty credential fields show "Default: <entry>" as placeholder (schema extension
   `x-standard`). Scry writes entries outside `scry/` only for names of its own current app list.
 
+### Branches, test builds and releases
+
+- Development on `dev`, releases through a pull request `dev` → `main` (merge commit); the rule
+  for when a release is due and which version it gets is in `docs/releasing.md`.
+- Every push on `dev` builds a test build (`.github/workflows/testbuild.yml`):
+  `Scry-X.Y.Z.N-windows-x64.msi` with the build number N = `git rev-list --count HEAD`, kept as an
+  artifact for 14 days and copied into the build folder on helen (`vars.TESTBUILD_DIR`).
+- Every push on `main` releases `vX.Y.Z` when the tag is missing: checks, builds, sets the tag and
+  publishes the assets the updater expects; the build number of a merge commit is that of the
+  `dev` commit (`HEAD^2`). A tag pushed by hand and the run by hand still work.
+- CI runs on pushes on `main` and `dev`, on every pull request and by hand; pull requests into
+  `main` get a release check (source `dev`, equal versions greater than every tag, tag missing,
+  changelog section), in `scripts/release-check.mjs` with its tests. Dependabot targets `dev`.
+- Scry shows its version as `X.Y.Z (build N)` (settings *About* and *Updates*, `scryctl --version`,
+  `scryctl ping`, the log line at the start); a local build shows `X.Y.Z`. The build number is
+  embedded at build time (`SCRY_BUILD_NUMBER`, `scry_common::version`), the IPC answer to `ping`
+  carries it as the optional field `build`, and the user interface gets it as `version_label`.
+  The updater still compares the SemVer version only.
+- `scripts/release.ps1` takes the build number from `SCRY_BUILD_NUMBER` or
+  `git rev-list --count HEAD` instead of its own counter `dist\build-number.txt`, and passes it to
+  the builds of `scry.exe` and `scryctl.exe`.
+- The prerelease channel no longer promises test builds (settings text, configuration schema).
+
 ### Automatic updates
 
 - New crate `scry-update`, after Tessera's updater: Scry looks for a new release on GitHub every

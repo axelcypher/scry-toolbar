@@ -148,6 +148,17 @@ async fn ipc_at(_: &str, _: &Request, _: Duration) -> Result<Response, ClientErr
     Err(ClientError::NotRunning)
 }
 
+/// `scryctl --version`: `scryctl X.Y.Z (build N)`, or `scryctl X.Y.Z` for a local build.
+fn version_text() -> String {
+    format!("scryctl {}\n", scry_common::version::label())
+}
+
+/// The answer of a running Scry to `ping`, with its build number when it has one.
+fn ping_text(version: &str, protocol: u32, build: Option<u32>) -> String {
+    let label = scry_common::version::version_label(&printable(version), build);
+    format!("Scry {label} is running (protocol {protocol})\n")
+}
+
 /// Text from the homelab for a terminal: control characters (and so escape sequences) removed.
 fn printable(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
@@ -193,11 +204,13 @@ async fn run(command: Command, store: &dyn CredentialStore) -> Outcome {
     };
     match command {
         Command::Help => Outcome::ok(USAGE),
-        Command::Version => Outcome::ok(format!("scryctl {}\n", env!("CARGO_PKG_VERSION"))),
+        Command::Version => Outcome::ok(version_text()),
         Command::Ping => match ask(Request::Ping).await {
-            Ok(Response::Pong { version, protocol }) => {
-                Outcome::ok(format!("Scry {version} is running (protocol {protocol})\n"))
-            }
+            Ok(Response::Pong {
+                version,
+                protocol,
+                build,
+            }) => Outcome::ok(ping_text(&version, protocol, build)),
             Ok(other) => Outcome::fail(1, format!("unexpected answer: {other:?}")),
             Err(o) => o,
         },
@@ -390,6 +403,26 @@ mod tests {
             text: "Scry – 1 problem".into(),
             short: short.into(),
         }
+    }
+
+    #[test]
+    fn versions_show_the_build_number_of_test_builds_and_releases() {
+        let own = version_text();
+        assert!(own.starts_with("scryctl "), "{own:?}");
+        assert_eq!(own, format!("scryctl {}\n", scry_common::version::label()));
+        assert_eq!(
+            ping_text("0.2.0", 1, Some(27)),
+            "Scry 0.2.0 (build 27) is running (protocol 1)\n"
+        );
+        // A local build (or an older Scry) sends no build number.
+        assert_eq!(
+            ping_text("0.2.0", 1, None),
+            "Scry 0.2.0 is running (protocol 1)\n"
+        );
+        assert_eq!(
+            ping_text("0.2.0\u{1b}[2J", 1, None),
+            "Scry 0.2.0[2J is running (protocol 1)\n"
+        );
     }
 
     #[test]

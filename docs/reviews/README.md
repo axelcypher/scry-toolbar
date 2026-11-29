@@ -77,6 +77,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachtrag, Auto-Update) | 4 | 8.8 | bestanden | [phase-7-attempt-4.md](phase-7-attempt-4.md) |
 | 7 – Status IPC, release (Nachtrag, Auto-Update, Behebung P7v4) | 5 | 9.0 | bestanden | [phase-7-attempt-5.md](phase-7-attempt-5.md) |
 | 7 – Status IPC, release (Nachtrag, Befunde des Code-Reviews des Updaters) | 6 | 8.8 | bestanden | [phase-7-attempt-6.md](phase-7-attempt-6.md) |
+| 7 – Status IPC, release (Nachtrag, Release-Ablauf dev → main, Testbuilds, Buildnummer) | 7 | 8.9 | bestanden | [phase-7-attempt-7.md](phase-7-attempt-7.md) |
 
 ## Offene Punkte
 
@@ -944,3 +945,13 @@ P7v6-N2 die Reihenfolge `publish()` vor `notify`; die Reviewer-Tests laufen in
 `crates/update/src/updater/tests.rs`. Offen (Niedrig): P7v5-N1, P7v5-N2, Rest von P7v5-N3; aus
 P7v6-N2 die Meldung mit der restlichen Frist beim zweiten Download-Schritt und die Startzeit über
 die Systemuhr (auf Windows mit Schnellstart und Ruhezustand mitzumessen).
+
+**Phase 7 (Stand nach Versuch 7, Nachtrag Release-Ablauf dev → main, Note 8.9):** bestanden.
+Geprüft wurde `fd7e36a` (Testbuild bei Push auf `dev`, Release bei Push auf `main` mit `HEAD^2`,
+Release-Prüfung für PRs nach `main`, Anzeige „X.Y.Z (build N)“, Dependabot nach `dev`). Keine Befunde
+der Stufen Hoch oder Mittel. Offen (Niedrig): P7v7-N1 (`release-check.mjs` endet still mit Code 0,
+wenn es über einen Pfad mit symbolischer Verknüpfung gestartet wird), P7v7-N2 (der Test der
+Versionsstellen nutzt `URL.pathname`, scheitert mit Leerzeichen im Pfad und unter Windows), P7v7-N3
+(eine Concurrency-Gruppe für Release und Probelauf, Testbuild von Hand im flachen Buildordner,
+Wire-Format von `Pong.build` ungetestet, Skripttest fehlt in `CLAUDE.md`); P7v2-N2 gilt jetzt auch
+für `testbuild.yml`. Die Reviewer-Tests liegen noch nicht in den regulären Suites.

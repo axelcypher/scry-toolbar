@@ -9,7 +9,10 @@ use crate::state::AppState;
 /// Appearance and status of the application, sent to the user interface.
 #[derive(Debug, Clone, Serialize)]
 pub struct UiState {
+    /// The SemVer version (`0.2.0`, `0.2.0-rc.1`); the updater compares this one.
     pub version: &'static str,
+    /// What people see: `0.2.0 (build 27)`, or `0.2.0` for a local build.
+    pub version_label: String,
     /// `de` or `en`.
     pub language: &'static str,
     /// `dark` or `light`.
@@ -122,7 +125,8 @@ pub fn resolve(
         .map(|c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
         .unwrap_or_else(|| system_accent.clone());
     UiState {
-        version: env!("CARGO_PKG_VERSION"),
+        version: scry_common::version::VERSION,
+        version_label: scry_common::version::label(),
         language,
         theme,
         accent,
@@ -162,6 +166,21 @@ mod tests {
         assert_eq!(ui.accent, "#0078d4");
         let ui = resolve(&Config::default(), &system(true), None, Vec::new());
         assert_eq!(ui.theme, "light");
+    }
+
+    #[test]
+    fn the_version_is_semver_and_the_label_adds_the_build_number() {
+        let ui = resolve(&Config::default(), &system(false), None, Vec::new());
+        assert_eq!(ui.version, env!("CARGO_PKG_VERSION"));
+        let expected = match scry_common::version::build() {
+            Some(n) => format!("{} (build {n})", ui.version),
+            None => ui.version.to_owned(),
+        };
+        assert_eq!(ui.version_label, expected);
+        // The user interface reads both fields under these names.
+        let json = serde_json::to_value(&ui).unwrap();
+        assert_eq!(json["version"], ui.version);
+        assert_eq!(json["version_label"], expected.as_str());
     }
 
     #[test]

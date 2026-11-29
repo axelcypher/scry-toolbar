@@ -2928,7 +2928,7 @@
         },
         "channel": {
           "$ref": "#/$defs/UpdateChannel",
-          "description": "Which releases are offered: `stable` (releases only) or `prerelease` (also release\ncandidates and test builds).",
+          "description": "Which releases are offered: `stable` (releases only) or `prerelease` (also release\ncandidates such as `0.2.0-rc.1`). Test builds are never offered.",
           "default": "stable"
         },
         "interval_hours": {
@@ -2952,7 +2952,7 @@
         {
           "type": "string",
           "const": "prerelease",
-          "description": "Releases and prereleases (release candidates, test builds)."
+          "description": "Releases and prereleases (release candidates such as `0.2.0-rc.1`; test builds are never\noffered)."
         }
       ],
       "description": "Which releases are offered."

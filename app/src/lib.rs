@@ -117,7 +117,7 @@ pub fn run() -> Result<(), StartError> {
         tracing::error!(panic = %info, "panic");
         default_hook(info);
     }));
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Scry starting");
+    tracing::info!(version = %scry_common::version::label(), "Scry starting");
 
     // Started elevated by the installer after an update: start again with the user's rights
     // and end here, before single instance, tray and IPC exist.
