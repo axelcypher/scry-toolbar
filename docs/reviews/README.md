@@ -25,6 +25,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 |-------|---------|------|----------|---------|
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
+| 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden) | 3 | 8.8 | bestanden | [phase-1-attempt-3.md](phase-1-attempt-3.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
@@ -83,6 +84,11 @@ wurden nach dem Review behoben (`64e90b4..4e984b9`) und im Review von Phase 2 (V
 nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/review_phase1_v2.rs`.
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 3, Note 8.8):** bestanden. Geprüft wurde `6af93f1`
+(Zugangsdaten aus Standardpfaden über den Windows-Tresor, App-Liste für Castellan). Offen:
+P1v3-N1 bis P1v3-N6, alle niedrig; sie werden vor dem Merge behoben und erneut geprüft. Dazu die
+angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
 
 **Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Behebungen `c0ac206` und `c17f14d`:
