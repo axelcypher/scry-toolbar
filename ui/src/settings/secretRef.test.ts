@@ -140,7 +140,43 @@ describe('the shown default and names under the rule (review phase 1, attempt 5)
     expect(source.value).toBe('vault');
     await fireEvent.change(input, { target: { value: 'apps/server/gitea/api-scry#TOKEN' } });
     expect(value.token).toBe('vault:apps/server/gitea/api-scry#TOKEN');
-    expect(input.getAttribute('aria-invalid')).toBe('false');
+    // The form hands the value out without redrawing here: draw it again with that value (P1v6-N1).
+    document.body.innerHTML = '';
+    render(SchemaForm, { props: { schema: schema.$defs.GiteaConfig, type: 'GiteaConfig', root: schema, value } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((screen.getByRole('textbox', { name: /Token/ }) as HTMLInputElement).getAttribute('aria-invalid')).toBe('false');
+  });
+
+  it('the source "Credential Manager" chosen on purpose: the shown default typed in is refused (review phase 1, attempt 6)', async () => {
+    setLanguage('en');
+    let value: Record<string, unknown> = gitea();
+    render(SchemaForm, {
+      props: {
+        schema: schema.$defs.GiteaConfig,
+        type: 'GiteaConfig',
+        root: schema,
+        get value() {
+          return value;
+        },
+        set value(v) {
+          value = v;
+        },
+      },
+    });
+    const source = screen.getByRole('combobox', { name: 'Token: source' }) as HTMLSelectElement;
+    await fireEvent.change(source, { target: { value: 'credman' } });
+    const input = screen.getByRole('textbox', { name: /Token/ }) as HTMLInputElement;
+    await fireEvent.change(input, { target: { value: 'apps/server/gitea/api-scry#TOKEN' } });
+    expect(value.token).toBe('credman:apps/server/gitea/api-scry#TOKEN');
+    document.body.innerHTML = '';
+    render(SchemaForm, { props: { schema: schema.$defs.GiteaConfig, type: 'GiteaConfig', root: schema, value } });
+    expect(screen.getByRole('alert')).toHaveTextContent('A name under "apps/" is an entry Castellan creates from Vault');
+  });
+
+  it('"apps" alone and names that only start like it stay names kept by hand (review phase 1, attempt 6)', () => {
+    expect(secretRefProblem('credman', 'apps')).toBeNull();
+    expect(secretRefProblem('credman', 'apps-old/x#y')).toBeNull();
+    expect(secretRefProblem('credman', ' apps/x#y')).not.toBeNull();
   });
 
   it('the shown default as a Credential Manager name is refused with both forms that work', async () => {

@@ -28,6 +28,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden) | 3 | 8.8 | bestanden | [phase-1-attempt-3.md](phase-1-attempt-3.md) |
 | 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden, Behebung) | 4 | 9.0 | bestanden | [phase-1-attempt-4.md](phase-1-attempt-4.md) |
 | 1 – Foundation (Nachtrag, GitHub-Standard, credman:-Namen nach der Regel, Abgleichstest) | 5 | 8.9 | bestanden | [phase-1-attempt-5.md](phase-1-attempt-5.md) |
+| 1 – Foundation (Nachtrag, abgetippter Platzhalter, credman:-Namen unter apps/) | 6 | 9.1 | bestanden | [phase-1-attempt-6.md](phase-1-attempt-6.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
@@ -133,6 +134,15 @@ Platzhalter mit Vault-Quelle, Abgleichstest). Danach behoben, Nachtrags-Review s
 Die Reviewer-Tests liegen unter `review-tests/phase-1-attempt-5.rs` und `.test.ts`; übernommen
 als `crates/secrets/tests/review_phase1_v5.rs` (P1v5-N1 prüft jetzt die Behebung) und als
 UI-Tests in `ui/src/settings/secretRef.test.ts`.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 6, Note 9.1):** bestanden. Geprüft wurde `eb19028`
+(Behebung der Befunde aus Versuch 5). P1v5-N1 bis N3 und P1v4-N2 sind behoben. Der neue
+Befund P1v6-N1 (niedrig: die Prüfung von `aria-invalid` nach der Eingabe konnte nicht
+fehlschlagen) ist danach behoben: Der Test zeichnet das Formular mit dem ausgegebenen Wert neu
+und prüft, dass keine Meldung erscheint. Die Reviewer-Tests liegen unter
+`review-tests/phase-1-attempt-6.rs` und `.test.ts`; übernommen als
+`crates/secrets/tests/review_phase1_v6.rs` und als UI-Tests in
+`ui/src/settings/secretRef.test.ts`. Offen bleibt nichts.
 
 **Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Behebungen `c0ac206` und `c17f14d`:
