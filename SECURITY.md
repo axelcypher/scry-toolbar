@@ -45,8 +45,15 @@ Its design rules:
   state (present or missing, never a value) of the entries in Scry's own app list for Castellan
   and writes a value typed by hand only under a name of that current list (user `latinum`); the
   backend derives the list from the saved configuration itself and refuses any other name. It
-  never deletes these entries. Certificates can only be inspected for `https://`
-  addresses. Only the settings window may look for the AI programs (`ai_check`).
+  never deletes these entries. That list follows the configuration, which the same window may
+  save: a `vault:` reference makes its entry name (`<mount>/<path>/<field>` of letters, digits,
+  `_`, `.` and `-`) writable by hand, also a name another program uses. This is accepted: the
+  window, the configuration file and the Credential Manager belong to the same Windows user, who
+  can write any of their own entries with `cmdkey` anyway, so no boundary is crossed; the
+  launcher, which shows data of other systems, can neither save the configuration nor store a
+  value; only generic entries are written, always with user `latinum`, and the value is never
+  shown or returned; and the shared `apps/…` names are meant to be used by several Latinum apps.
+  Certificates can only be inspected for `https://` addresses. Only the settings window may look for the AI programs (`ai_check`).
 - **AI tools** are used only through their official command line programs with the user's own
   login; Scry never reads, copies or stores their credentials (see below).
 

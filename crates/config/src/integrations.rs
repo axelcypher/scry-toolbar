@@ -288,13 +288,14 @@ macro_rules! define_integrations {
                 )*
             }
 
-            /// The credential fields of every entry, with its type key, name and whether it is
-            /// enabled (see [`crate::standard::needed`]).
+            /// The credential fields of every entry, with its type key, index, name and whether
+            /// it is enabled (see [`crate::standard::needed`]).
             #[allow(clippy::type_complexity)]
             pub fn all_credential_fields(
                 &self,
             ) -> Vec<(
                 &'static str,
+                usize,
                 &str,
                 bool,
                 Vec<(&'static str, $crate::standard::FieldValue<'_>)>,
@@ -302,10 +303,11 @@ macro_rules! define_integrations {
                 #[allow(unused_mut)]
                 let mut out = Vec::new();
                 $(
-                    for entry in &self.$field {
+                    for (i, entry) in self.$field.iter().enumerate() {
                         let common = $crate::integrations::Integration::common(entry);
                         out.push((
                             <$ty as $crate::integrations::Integration>::KIND,
+                            i,
                             common.name,
                             common.enabled,
                             $crate::standard::CredentialFields::credential_fields(entry),

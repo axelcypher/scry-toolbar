@@ -8,7 +8,9 @@
 //! the standard entry of the Credential Manager, a `vault:` reference the entry named after it
 //! (see [`scry_config::standard`]); Castellan fills both from Vault. Only while such an entry is
 //! missing and `[vault]` is configured does Scry still read Vault itself (deprecated; recorded in
-//! [`Secrets::legacy_reads`]). [`app_list`] writes the list of these entries for Castellan.
+//! [`Secrets::legacy_reads`] after a successful read). Fields of a credential conflict
+//! ([`scry_config::standard::Conflict`]) are refused. [`app_list`] writes the list of these
+//! entries for Castellan.
 
 pub mod app_list;
 pub mod credman;
@@ -38,6 +40,8 @@ pub struct Secrets {
     vault: Result<Option<Arc<VaultClient>>, Arc<str>>,
     env: EnvLookup,
     legacy: Arc<Mutex<BTreeSet<LegacyRead>>>,
+    /// Entry names (lower case) of credential conflicts; fields naming them are refused.
+    conflicts: Arc<BTreeSet<String>>,
 }
 
 /// A `vault:` reference Scry read from Vault itself because its Credential Manager entry was
@@ -88,7 +92,27 @@ impl Secrets {
             vault,
             env,
             legacy: Arc::default(),
+            conflicts: Arc::default(),
         }
+    }
+
+    /// The resolver for `config`: its `[vault]` section, and the fields of its credential
+    /// conflicts refused (see [`Secrets::with_conflicts`]).
+    pub fn for_config(store: Arc<dyn CredentialStore>, config: &scry_config::Config) -> Self {
+        Self::new(store, config.vault.as_ref()).with_conflicts(&standard::conflicts(config))
+    }
+
+    /// Refuses the fields of `conflicts` in [`Secrets::resolve_field`]
+    /// ([`SecretError::Conflict`]): their entry could hold the value of another Vault source.
+    #[must_use]
+    pub fn with_conflicts(mut self, conflicts: &[standard::Conflict]) -> Self {
+        self.conflicts = Arc::new(
+            conflicts
+                .iter()
+                .map(|c| c.target.to_ascii_lowercase())
+                .collect(),
+        );
+        self
     }
 
     /// The credential store, for writing secrets from the settings window or `scryctl`.
@@ -110,10 +134,12 @@ impl Secrets {
     ///
     /// - empty (`None`): the standard entry of the Credential Manager;
     /// - `vault:`: the entry named after the reference; only if it is missing and `[vault]` is
-    ///   configured, Vault itself (deprecated, see [`Secrets::legacy_reads`]);
+    ///   configured, Vault itself (deprecated, see [`Secrets::legacy_reads`]); if that fails as
+    ///   well, [`SecretError::VaultFallback`] names the missing entry first;
     /// - `credman:` and `env:`: as [`Secrets::resolve`].
     ///
-    /// A missing entry is [`SecretError::Missing`], naming the entry and its Vault source.
+    /// A missing entry is [`SecretError::Missing`], naming the entry and its Vault source. An
+    /// entry of a credential conflict is [`SecretError::Conflict`] and is not read.
     pub async fn resolve_field(
         &self,
         kind: &str,
@@ -127,25 +153,36 @@ impl Secrets {
                     field: field.to_owned(),
                 }
             })?;
+            self.check_conflict(&source)?;
             return self.read_entry(&source)?.ok_or_else(|| missing(&source));
         };
         if !matches!(reference, SecretRef::Vault { .. }) {
             return self.resolve(reference).await;
         }
         let source = standard::vault_source(reference);
-        if let Some(source) = &source
-            && let Some(value) = self.read_entry(source)?
-        {
-            return Ok(value);
+        if let Some(source) = &source {
+            self.check_conflict(source)?;
+            if let Some(value) = self.read_entry(source)? {
+                return Ok(value);
+            }
         }
+        let entry = match &source {
+            Some(source) => missing(source),
+            None => SecretError::NoTarget {
+                reference: reference.to_string(),
+            },
+        };
         if matches!(self.vault, Ok(None)) {
-            return Err(match &source {
-                Some(source) => missing(source),
-                None => SecretError::NoTarget {
-                    reference: reference.to_string(),
-                },
-            });
+            return Err(entry);
         }
+        // Transition: Vault itself. If it fails too, the entry is still the way to fix it.
+        let value =
+            self.resolve(reference)
+                .await
+                .map_err(|vault_error| SecretError::VaultFallback {
+                    entry: Box::new(entry),
+                    vault_error: Box::new(vault_error),
+                })?;
         let read = LegacyRead {
             reference: reference.to_string(),
             target: source.as_ref().map(VaultSource::target),
@@ -156,7 +193,16 @@ impl Secrets {
                 "read directly from Vault because its Credential Manager entry is missing (deprecated)"
             );
         }
-        self.resolve(reference).await
+        Ok(value)
+    }
+
+    /// [`SecretError::Conflict`] if the entry of `source` belongs to a credential conflict.
+    fn check_conflict(&self, source: &VaultSource) -> Result<(), SecretError> {
+        let target = source.target();
+        if self.conflicts.contains(&target.to_ascii_lowercase()) {
+            return Err(SecretError::Conflict { target });
+        }
+        Ok(())
     }
 
     /// The value of a Credential Manager entry under the shared rule, without a trailing line
@@ -644,6 +690,142 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.code(), "missing");
         assert!(!format!("{e} {e:?}").contains("from-vault"));
+    }
+
+    /// P1v3-N1: if Vault fails during the transition, the error names the missing entry (and
+    /// Castellan) first and keeps Vault's reason and whether a retry may help; nothing is
+    /// recorded as read from Vault.
+    #[tokio::test]
+    async fn a_failed_transition_still_names_the_missing_entry() {
+        let server = MockServer::start().await;
+        Mock::given(path("/v1/apps/data/server/argocd/api-scry"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"errors": ["permission denied"]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/v1/kv/data/sealed"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let cfg = vault_config(&server, "token = \"env:VT\"\ncache_ttl = \"0s\"\n");
+        let s = Secrets::with_env(
+            Arc::new(MemoryStore::new()),
+            Some(&cfg),
+            env(&[("VT", "t")]),
+        );
+        let denied = r("vault:apps/server/argocd/api-scry#TOKEN");
+        let e = s
+            .resolve_field("argocd", "argo", "token", Some(&denied))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "missing");
+        assert!(!e.is_transient());
+        let text = e.to_string();
+        assert!(
+            text.starts_with(
+                "The entry \"apps/server/argocd/api-scry/TOKEN\" is missing from the Windows \
+                 Credential Manager. Castellan creates it from Vault"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(
+                "Reading Vault directly (deprecated) failed as well: Vault denied access to \
+                 apps/data/server/argocd/api-scry: the token's policy lacks read permission"
+            ),
+            "{text}"
+        );
+        let sealed = s
+            .resolve_field("argocd", "argo", "token", Some(&r("vault:kv/sealed#x")))
+            .await
+            .unwrap_err();
+        assert_eq!(sealed.code(), "missing");
+        assert!(sealed.is_transient(), "Scry retries a sealed Vault");
+        let unnamed = s
+            .resolve_field("argocd", "argo", "token", Some(&r("vault:kv/sealed x#y")))
+            .await
+            .unwrap_err();
+        assert_eq!(unnamed.code(), "no-target");
+        assert!(unnamed.to_string().contains("failed as well"), "{unnamed}");
+        assert!(s.legacy_reads().is_empty(), "{:?}", s.legacy_reads());
+    }
+
+    /// P1v3-N3: fields of a credential conflict are refused, also the one whose spelling the
+    /// entry happens to have, and also while `[vault]` is configured; other fields still read.
+    #[tokio::test]
+    async fn fields_of_a_conflict_are_refused() {
+        let l = scry_config::load_str(
+            r#"
+[[integrations.argocd]]
+name = "a"
+url = "https://a.example.internal"
+token = "vault:apps/server/team/api-scry#TOKEN"
+
+[[integrations.argocd]]
+name = "b"
+url = "https://b.example.internal"
+token = "vault:apps/server/Team/api-scry#TOKEN"
+
+[[integrations.kubernetes]]
+name = "TEAM"
+url = "https://k3s.example.internal:6443"
+"#,
+        );
+        let server = MockServer::start().await;
+        let cfg = vault_config(&server, "token = \"env:VT\"\n");
+        let s = Secrets::with_env(
+            store_with(&[
+                ("apps/server/team/api-scry/TOKEN", "token-of-a"),
+                ("apps/server/argocd/api-scry/TOKEN", "argo"),
+            ]),
+            Some(&cfg),
+            env(&[("VT", "t")]),
+        )
+        .with_conflicts(&standard::conflicts(&l.config));
+        for (name, reference) in [
+            ("a", l.config.integrations.argocd[0].token.as_ref()),
+            ("b", l.config.integrations.argocd[1].token.as_ref()),
+            ("TEAM", None),
+        ] {
+            let kind = if name == "TEAM" {
+                "kubernetes"
+            } else {
+                "argocd"
+            };
+            let e = s
+                .resolve_field(kind, name, "token", reference)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), "conflict", "{name}");
+            assert!(!format!("{e} {e:?}").contains("token-of-a"));
+        }
+        // Not part of the conflict: read as usual.
+        assert_eq!(
+            s.resolve_field("argocd", "x", "token", None)
+                .await
+                .unwrap()
+                .expose(),
+            "argo"
+        );
+        // A resolver without the conflicts of a configuration refuses nothing.
+        let plain = Secrets::with_env(
+            store_with(&[("apps/server/team/api-scry/TOKEN", "token-of-a")]),
+            None,
+            env(&[]),
+        );
+        assert!(
+            plain
+                .resolve_field(
+                    "argocd",
+                    "a",
+                    "token",
+                    l.config.integrations.argocd[0].token.as_ref()
+                )
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]

@@ -129,8 +129,9 @@ addresses (`http`, `https`); they cannot start programs or open local files.
 Optional and **deprecated** (a transition). Scry reads `vault:` references from the Windows
 Credential Manager, from the entries Castellan fills from Vault (see [Secrets](#secrets)). Only
 while such an entry is missing does Scry read Vault itself through this section; each reference
-read that way is listed as a warning on the page "Diagnostics". Standard entries (empty fields)
-never go to Vault directly. Without this section a missing entry fails with a clear message, and
+read that way is listed as a warning on the page "Diagnostics". If Vault fails as well (no
+permission, sealed, unusable settings), the message names the missing entry and Castellan first
+and Vault's reason after it. Standard entries (empty fields) never go to Vault directly. Without this section a missing entry fails with a clear message, and
 everything else keeps working.
 
 | Key | Default | Description |
@@ -512,13 +513,27 @@ empty (the standard) or holds a reference:
 the end is removed). Several apps that use the same Vault field read the same entry. The update
 token keeps its name `latinum/github/releases` (Vault `apps/extern/github/latinum-releases-read#TOKEN`).
 
+Entry names ignore case, as in Windows. Fields whose entries differ only in case but name
+different Vault sources (`vault:apps/server/team/api-scry#TOKEN` and
+`vault:apps/server/Team/api-scry#TOKEN`, or a Kubernetes instance `Gitea` next to the Gitea
+standard), or a field whose entry is `latinum/github/releases`, are a conflict: the entry could
+hold the value of either source, so none of these fields is read (error "conflict"), the entry is
+not in the app list, and the configuration reports an error at each field
+(`credential-entry-conflict`, `credential-entry-reserved`; the settings window does not save a
+new one). The same source written the same way is one entry for all its fields.
+
 **App list.** Scry writes the entries it reads under this rule to
 `%LOCALAPPDATA%\Latinum\credentials\scry.json` (format 1: `app`, `displayName` and
 `credentials` with `target`, `mount`, `path`, `field` and `purpose`, sorted by `target` in
 ordinal order, at most 128 entries and 64 KB): every empty field with a standard and every
-`vault:` reference of the enabled integrations, and always the update token. It is written at
-start and after each reload of the configuration, only when its content changes, and atomically;
-a failure is only logged. Castellan reads every app list and fills the entries from Vault. Without
+`vault:` reference of the enabled integrations (a Glances or Traefik password only together with
+`username`, since only then is it read), and always the update token. Over the limits, the update
+token stays and the last other entries in ordinal order are left out until the list fits in
+both languages; they are named in a warning on the page "Diagnostics" (`app-list-truncated`).
+It is written at start and after each reload of the configuration, only when its content
+changes, and atomically (a temporary file of its own, then a rename, tried once more after a
+short pause while another program holds the file); a failure is only logged and the next start
+or reload writes again. Castellan reads every app list and fills the entries from Vault. Without
 Castellan, the settings page "Credentials" shows which entries are missing and stores a value by
 hand.
 

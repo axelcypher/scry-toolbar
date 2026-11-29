@@ -133,13 +133,21 @@ Credential fields of integrations are optional and go through `Secrets::resolve_
 Manager, `vault:` the entry named after the reference (`<mount>/<path>/<FIELD>`, the rule shared
 by the Latinum apps); `credman:`/`env:` resolve as before. Scry does not read Vault for these:
 Castellan fills the entries. Only while a `vault:` entry is missing and `[vault]` is configured
-does Scry read Vault itself (deprecated; `Secrets::legacy_reads` becomes a warning on the page
-"Diagnostics"). The standard paths are one table, `scry_config::standard` (also the schema's
-`x-standard`, kept equal by a test). `scry_secrets::app_list` writes the app list
-`%LOCALAPPDATA%\Latinum\credentials\scry.json` (`Paths::credentials_dir`) at start and after
-each applied reload (`reload::publish_app_list`), only when its content changes and atomically;
-it lists the rows of the settings area "Credentials" and stores a hand-typed value only under a
-name of the current list (user `latinum`).
+does Scry read Vault itself (deprecated; a successful read is recorded in
+`Secrets::legacy_reads`, which becomes a warning on the page "Diagnostics"); if that fails too,
+`SecretError::VaultFallback` names the missing entry first (code `missing`, transient like
+Vault's error). The standard paths are one table, `scry_config::standard::DEFAULTS`; the
+schema's `x-standard` is filled from it when the schema is made (`json_schema`). Entry names
+ignore case: fields with different Vault sources for one name, or the update token's name, are a
+`standard::Conflict`; validation reports each field, `Secrets::for_config` refuses them
+(`SecretError::Conflict`) and the app list leaves them out. `scry_secrets::app_list` writes the
+app list `%LOCALAPPDATA%\Latinum\credentials\scry.json` (`Paths::credentials_dir`) at start and
+after each applied reload (`reload::publish_app_list`, both under `reload_lock`), only when its
+content changes and atomically (temporary file with a name per call, one more rename attempt);
+over 128 entries or 64 KB it keeps the update token and leaves out the last other entries in
+ordinal order, the same in both languages (`AppList::left_out`, a warning through
+`scry_integrations::app_list_diagnostics`). The same list gives the rows of the settings area
+"Credentials", and a hand-typed value is stored only under one of its names (user `latinum`).
 
 ## Status hub *(phase 4)*
 

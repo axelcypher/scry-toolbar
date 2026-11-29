@@ -37,9 +37,12 @@ pub use validate::{check_keyword, validate_config};
 pub use watch::{ConfigWatcher, ReloadEvent, watch};
 
 /// The JSON schema of `scry.toml` (draft 2020-12), used by editors and the settings window.
+/// The standard paths of the credential fields (`x-standard`) come from
+/// [`standard::DEFAULTS`], the one place they are written.
 pub fn json_schema() -> serde_json::Value {
-    let schema = schemars::schema_for!(model::Config);
-    schema.to_value()
+    let mut schema = schemars::schema_for!(model::Config).to_value();
+    standard::extend_schema(&mut schema);
+    schema
 }
 
 /// A full path in the platform's form, for tests: `tools\x.cmd` becomes `C:\tools\x.cmd` on

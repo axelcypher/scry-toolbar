@@ -81,6 +81,12 @@ export const diagnosticTexts: Record<string, string> = {
     '{reference} wird direkt aus Vault gelesen, weil der Eintrag „{target}“ im Windows-Tresor fehlt; das ist veraltet: Castellan den Eintrag anlegen lassen oder unter Einstellungen › Zugangsdaten speichern',
   'vault-legacy-read-unnamed':
     '{reference} wird direkt aus Vault gelesen (veraltet): Der Verweis lässt sich im Windows-Tresor nicht benennen; einen Pfad aus Buchstaben, Ziffern, „_“, „.“ und „-“ verwenden',
+  'credential-entry-conflict':
+    'Der Eintrag „{target}“ im Windows-Tresor wird mit verschiedenen Vault-Quellen benannt ({sources}); Namen im Tresor unterscheiden nicht zwischen Groß- und Kleinschreibung, deshalb wird keines dieser Felder gelesen: dasselbe Vault-Feld gleich schreiben',
+  'credential-entry-reserved':
+    'Der Eintrag „{target}“ im Windows-Tresor gehört dem Update-Token; dieses Feld ({source}) wird nicht gelesen: einen anderen Vault-Pfad verwenden',
+  'app-list-truncated':
+    'Die App-Liste für Castellan fasst höchstens 128 Einträge und 64 KB; {count} Einträge fehlen darin (die letzten in ordinaler Reihenfolge, das Update-Token bleibt immer), Castellan legt sie nicht an: {entries}',
 };
 
 /** What Scry does about a problem, appended to the diagnostic. */
@@ -115,6 +121,8 @@ export const commandErrorTexts: Record<string, string> = {
   'secret.missing': 'Ein Eintrag fehlt im Windows-Tresor ({detail}).',
   'secret.no-default': 'Das Feld ist leer und hat hier keinen Standard ({detail}).',
   'secret.no-target': 'Der Vault-Verweis lässt sich im Windows-Tresor nicht benennen ({detail}).',
+  'secret.conflict':
+    'Der Eintrag wird mit verschiedenen Vault-Quellen benannt oder ist der des Update-Tokens und wird nicht gelesen ({detail}).',
   'secret.empty': 'Der Wert ist leer ({detail}).',
   'secret.encoding': 'Der gespeicherte Wert ist weder UTF-8- noch UTF-16-Text.',
   'secret.too-large': 'Das Geheimnis ist zu lang ({detail}).',

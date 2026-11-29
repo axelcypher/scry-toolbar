@@ -153,6 +153,35 @@ pub fn legacy_vault_diagnostics(secrets: &scry_secrets::Secrets) -> Vec<Diagnost
         .collect()
 }
 
+/// A warning when the app list for Castellan is over its limits (at most 128 entries and
+/// 64 KB) and entries are left out: the last ones in ordinal order, never the update token (see
+/// [`scry_secrets::app_list`]). Castellan does not fill those entries.
+pub fn app_list_diagnostics(config: &scry_config::Config) -> Vec<Diagnostic> {
+    let list = scry_secrets::app_list::AppList::from_config(config, false);
+    let left_out = list.left_out();
+    if left_out.is_empty() {
+        return Vec::new();
+    }
+    let mut args = BTreeMap::new();
+    args.insert("count", left_out.len().to_string());
+    args.insert("entries", left_out.join(", "));
+    vec![Diagnostic {
+        severity: Severity::Warning,
+        path: "integrations".to_owned(),
+        line: None,
+        message: format!(
+            "the app list for Castellan holds at most 128 entries and 64 KB; {} entries are left \
+             out (the last ones in ordinal order, the update token always stays) and Castellan does \
+             not create them: {}",
+            left_out.len(),
+            left_out.join(", ")
+        ),
+        code: Some("app-list-truncated"),
+        effects: Vec::new(),
+        args,
+    }]
+}
+
 /// The providers and status sources of a configuration.
 #[derive(Default)]
 pub struct Built {
@@ -509,6 +538,28 @@ mod tests {
 
     use super::*;
     use scry_secrets::{MemoryStore, Secrets};
+
+    /// P1v3-N2: entries left out by the limits of the app list are named in a warning.
+    #[test]
+    fn a_clipped_app_list_is_a_warning() {
+        assert!(app_list_diagnostics(&scry_config::Config::default()).is_empty());
+        let mut text = String::new();
+        for i in 0..129 {
+            text.push_str(&format!(
+                "[[integrations.kubernetes]]\nname = \"k{i:03}\"\nurl = \"https://k{i}.example.internal\"\n\n"
+            ));
+        }
+        let config = scry_config::load_str(&text).config;
+        let d = app_list_diagnostics(&config);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].severity, Severity::Warning);
+        assert_eq!(d[0].code, Some("app-list-truncated"));
+        assert_eq!(d[0].args["count"], "2");
+        assert_eq!(
+            d[0].args["entries"],
+            "apps/server/k127/api-scry/TOKEN, apps/server/k128/api-scry/TOKEN"
+        );
+    }
 
     #[test]
     fn every_built_type_has_a_label_and_a_connection_check() {

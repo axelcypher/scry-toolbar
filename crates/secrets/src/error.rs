@@ -35,9 +35,25 @@ pub enum SecretError {
     NoDefault { field: String },
     #[error(
         "{reference} cannot be named in the Windows Credential Manager (mount, path and field \
-         allow only letters, digits, '_', '.' and '-', the name at most 256 characters)"
+         allow only letters, digits, '_', '.' and '-', the name at most 256 characters)."
     )]
     NoTarget { reference: String },
+    /// The entry of a `vault:` reference is missing ([`SecretError::Missing`]) or cannot be named
+    /// ([`SecretError::NoTarget`]), and reading Vault itself during the transition failed too.
+    /// The entry comes first: it is the way to fix it.
+    #[error("{entry} Reading Vault directly (deprecated) failed as well: {vault_error}")]
+    VaultFallback {
+        entry: Box<SecretError>,
+        vault_error: Box<SecretError>,
+    },
+    /// The entry is named by fields with different Vault sources, or is the update token's (see
+    /// `scry_config::standard::Conflict`); it is not read.
+    #[error(
+        "The entry \"{target}\" is not read: it is named with different Vault sources or is the \
+         update token's entry (entry names in the Windows Credential Manager ignore case). Write \
+         the same Vault field the same way."
+    )]
+    Conflict { target: String },
     #[error("{reference}: the value is empty")]
     Empty { reference: String },
     #[error("the stored value is neither UTF-8 nor UTF-16 text")]
@@ -64,6 +80,8 @@ impl SecretError {
             Self::Missing { .. } => "missing",
             Self::NoDefault { .. } => "no-default",
             Self::NoTarget { .. } => "no-target",
+            Self::VaultFallback { entry, .. } => entry.code(),
+            Self::Conflict { .. } => "conflict",
             Self::Empty { .. } => "empty",
             Self::Encoding => "encoding",
             Self::TooLarge { .. } => "too-large",
@@ -77,6 +95,7 @@ impl SecretError {
         match self {
             Self::VaultSealed => true,
             Self::Vault(e) => e.is_transient(),
+            Self::VaultFallback { vault_error, .. } => vault_error.is_transient(),
             _ => false,
         }
     }

@@ -86,9 +86,26 @@ Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N
 nichts.
 
 **Phase 1 (Nachtrag, Stand nach Versuch 3, Note 8.8):** bestanden. Geprüft wurde `6af93f1`
-(Zugangsdaten aus Standardpfaden über den Windows-Tresor, App-Liste für Castellan). Offen:
-P1v3-N1 bis P1v3-N6, alle niedrig; sie werden vor dem Merge behoben und erneut geprüft. Dazu die
-angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
+(Zugangsdaten aus Standardpfaden über den Windows-Tresor, App-Liste für Castellan). Die Befunde
+P1v3-N1 bis P1v3-N6 (alle niedrig) sind danach behoben, eine erneute Prüfung steht aus:
+
+- N1: Scheitert Vault im Übergang, nennt die Meldung zuerst den fehlenden Tresor-Eintrag und
+  Castellan, dahinter den Grund von Vault (`SecretError::VaultFallback`, Code `missing`); als
+  veralteter Lesevorgang zählt nur ein erfolgreicher.
+- N2: Die App-Liste wird mit eigenem temporärem Namen je Aufruf geschrieben, das Umbenennen
+  einmal wiederholt, beim Start unter `reload_lock`. Über den Grenzen bleibt das Update-Token;
+  weggelassen werden die letzten anderen Einträge in ordinaler Reihenfolge, in beiden Sprachen
+  dieselben, mit Warnung unter „Diagnose“ (`app-list-truncated`).
+- N3: Namen, die sich nur in Groß-/Kleinschreibung unterscheiden, mit verschiedenen Quellen (oder
+  der Name des Update-Tokens) sind ein Konflikt: Fehler an jedem Feld, keines wird gelesen oder
+  gelistet.
+- N4: Glances und Traefik listen das Passwort nur mit `username`.
+- N5: `x-standard` entsteht beim Erzeugen des Schemas aus `DEFAULTS`; `is_needed` und
+  `Ctx::secret` sind entfernt.
+- N6: SECURITY.md begründet, warum die von Hand schreibbaren Namen der Konfiguration folgen dürfen.
+
+Die Reviewer-Tests liegen angepasst in `crates/secrets/tests/review_phase1_v3.rs`. Offen bleibt
+die angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
 
 **Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Behebungen `c0ac206` und `c17f14d`:

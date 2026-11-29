@@ -11,9 +11,13 @@
 //! using the app list Scry writes ([`needed`]). The only exception to the rule is the update
 //! token, [`UPDATE_TOKEN_TARGET`].
 //!
-//! The table of standard paths ([`DEFAULTS`]) is the one place to change them. The schema shows
-//! the same values to the settings window (`x-standard` at each field, with `{name}` for the
-//! instance name); a test keeps both equal.
+//! The table of standard paths ([`DEFAULTS`]) is the one place to change them. The schema takes
+//! them from it ([`extend_schema`]: `x-standard` at each field, with `{name}` for the instance
+//! name), so the settings window shows the same values.
+//!
+//! Entry names in the Credential Manager ignore case. Fields whose entries differ only in case
+//! but come from different Vault sources, or that name the update token's entry, are a
+//! [`Conflict`]: none of them is read or listed, and the configuration reports each of them.
 
 use std::collections::BTreeMap;
 
@@ -160,6 +164,48 @@ pub fn schema_value(kind: &str, field: &str) -> Option<String> {
     field_default(kind, field).map(|(path, vault)| format!("{MOUNT}/{path}#{vault}"))
 }
 
+/// Writes the standard path of every credential field into `schema` as `x-standard` (see
+/// [`schema_value`]), at the properties of each integration type, so the paths are written only
+/// in [`DEFAULTS`].
+pub(crate) fn extend_schema(schema: &mut serde_json::Value) {
+    let Some(defs) = schema
+        .get_mut("$defs")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let kinds: Vec<(String, String)> = defs
+        .get("Integrations")
+        .and_then(|i| i.get("properties"))
+        .and_then(serde_json::Value::as_object)
+        .map(|kinds| {
+            kinds
+                .iter()
+                .filter_map(|(kind, node)| {
+                    let def = node.get("items")?.get("$ref")?.as_str()?;
+                    Some((kind.clone(), def.trim_start_matches("#/$defs/").to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for (kind, def) in kinds {
+        let Some(properties) = defs
+            .get_mut(&def)
+            .and_then(|d| d.get_mut("properties"))
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            continue;
+        };
+        for (key, property) in properties.iter_mut() {
+            if let (Some(value), Some(property)) =
+                (schema_value(&kind, key), property.as_object_mut())
+            {
+                property.insert("x-standard".to_owned(), value.into());
+            }
+        }
+    }
+}
+
 /// A field of a KV v2 secret in Vault that the shared rule can name in the Credential Manager.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VaultSource {
@@ -281,10 +327,21 @@ impl CredentialFields for KomodoConfig {
     }
 }
 
+/// The password of HTTP Basic, which has no standard and is read only together with a user name:
+/// only then does a `vault:` reference put it in the app list.
+fn basic_password<'a>(
+    username: Option<&str>,
+    password: Option<&'a SecretRef>,
+) -> Vec<(&'static str, FieldValue<'a>)> {
+    match username {
+        Some(_) => vec![("password", FieldValue::Secret(password))],
+        None => Vec::new(),
+    }
+}
+
 impl CredentialFields for GlancesConfig {
     fn credential_fields(&self) -> Vec<(&'static str, FieldValue<'_>)> {
-        // No standard: only a `vault:` reference puts the password in the app list.
-        vec![("password", FieldValue::Secret(self.password.as_ref()))]
+        basic_password(self.username.as_deref(), self.password.as_ref())
     }
 }
 
@@ -338,8 +395,7 @@ impl CredentialFields for AuthentikConfig {
 
 impl CredentialFields for TraefikConfig {
     fn credential_fields(&self) -> Vec<(&'static str, FieldValue<'_>)> {
-        // No standard: only a `vault:` reference puts the password in the app list.
-        vec![("password", FieldValue::Secret(self.password.as_ref()))]
+        basic_password(self.username.as_deref(), self.password.as_ref())
     }
 }
 
@@ -402,41 +458,124 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-/// The entries Scry reads from the Credential Manager under the shared rule: every empty field
-/// with a standard and every `vault:` reference of the enabled integrations, and the update
-/// token. Sorted by entry name in ordinal (byte) order, one entry per name (case-insensitive; several uses of one entry
-/// are named together), at most [`MAX_ENTRIES`] (the rest is logged and left out).
-pub fn needed(config: &Config, german: bool) -> Vec<Needed> {
-    let mut by_target: BTreeMap<String, Needed> = BTreeMap::new();
-    let mut add = |source: VaultSource, target: String, purpose: String| {
-        let key = target.to_lowercase();
-        match by_target.get_mut(&key) {
-            None => {
-                by_target.insert(
-                    key,
-                    Needed {
-                        target,
-                        source,
-                        purpose: clip(&purpose, MAX_PURPOSE),
-                    },
-                );
-            }
-            Some(existing) if existing.source == source => {
-                if !existing.purpose.split("; ").any(|p| p == purpose) {
-                    existing.purpose =
-                        clip(&format!("{}; {purpose}", existing.purpose), MAX_PURPOSE);
-                }
-            }
-            Some(existing) => {
-                tracing::warn!(
-                    target = %existing.target,
-                    kept = %existing.source.display(),
-                    dropped = %source.display(),
-                    "two Vault sources for one Credential Manager entry; the first is kept"
-                );
+/// A field that reads a Credential Manager entry under the shared rule: the field `field` of
+/// the entry `index` (position in the loaded list of its type) of type `kind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldUse {
+    pub kind: &'static str,
+    pub index: usize,
+    /// Name of the instance.
+    pub name: String,
+    pub field: &'static str,
+    /// Where Castellan takes the value from; the entry is its [`VaultSource::target`].
+    pub source: VaultSource,
+}
+
+/// Fields that name one Credential Manager entry (names ignore case) with different Vault
+/// sources, such as `vault:apps/server/team/api-scry#TOKEN` and
+/// `vault:apps/server/Team/api-scry#TOKEN`, or that name the entry of the update token. The
+/// entry could hold the value of either source, so none of these fields is read and the entry is
+/// not in the app list (Castellan does not write such an entry either).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// The entry as the first field names it.
+    pub target: String,
+    /// The fields, in the order of the configuration.
+    pub uses: Vec<FieldUse>,
+}
+
+impl Conflict {
+    /// Whether the fields take the name of the update token's entry.
+    pub fn is_update_token(&self) -> bool {
+        self.target.eq_ignore_ascii_case(UPDATE_TOKEN_TARGET)
+    }
+
+    /// The different Vault sources of the fields, as `<mount>/<path>#<field>`.
+    pub fn sources(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for u in &self.uses {
+            let s = u.source.display();
+            if !out.contains(&s) {
+                out.push(s);
             }
         }
-    };
+        out
+    }
+}
+
+/// Every field of the enabled integrations that reads an entry under the shared rule (empty with
+/// a standard, or a `vault:` reference), by entry name in lower case, in configuration order.
+fn uses_by_target(config: &Config) -> BTreeMap<String, Vec<FieldUse>> {
+    let mut groups: BTreeMap<String, Vec<FieldUse>> = BTreeMap::new();
+    for (kind, index, name, enabled, fields) in config.integrations.all_credential_fields() {
+        if !enabled {
+            continue;
+        }
+        for (field, value) in fields {
+            let source = match value {
+                FieldValue::Secret(None) | FieldValue::Text(None) => {
+                    default_source(kind, name, field)
+                }
+                FieldValue::Secret(Some(r)) => vault_source(r),
+                FieldValue::Text(Some(_)) => None,
+            };
+            let Some(source) = source else { continue };
+            groups
+                .entry(source.target().to_ascii_lowercase())
+                .or_default()
+                .push(FieldUse {
+                    kind,
+                    index,
+                    name: name.to_owned(),
+                    field,
+                    source,
+                });
+        }
+    }
+    groups
+}
+
+/// Whether the fields of one entry name are a [`Conflict`].
+fn is_conflict(key: &str, uses: &[FieldUse]) -> bool {
+    key.eq_ignore_ascii_case(UPDATE_TOKEN_TARGET)
+        || uses
+            .first()
+            .is_some_and(|first| uses.iter().any(|u| u.source != first.source))
+}
+
+/// The conflicts of the enabled integrations of `config`, by entry name.
+pub fn conflicts(config: &Config) -> Vec<Conflict> {
+    uses_by_target(config)
+        .into_iter()
+        .filter(|(key, uses)| is_conflict(key, uses))
+        .filter_map(|(_, uses)| {
+            Some(Conflict {
+                target: uses.first()?.source.target(),
+                uses,
+            })
+        })
+        .collect()
+}
+
+/// What a field is for, in the app list ("Proxmox VE „cluster“: Token-Secret").
+fn purpose(u: &FieldUse, german: bool) -> String {
+    let kind = kind_label(u.kind);
+    let field = field_label(u.field, german);
+    if german {
+        format!("{kind} „{}“: {field}", u.name)
+    } else {
+        format!("{kind} \"{}\": {field}", u.name)
+    }
+}
+
+/// The entries Scry reads from the Credential Manager under the shared rule: every empty field
+/// with a standard and every `vault:` reference of the enabled integrations, and always the
+/// update token. Sorted by entry name in ordinal (byte) order, one entry per name ignoring case
+/// (several uses of one entry are named together in `purpose`); the fields of a [`Conflict`] are
+/// left out. Not limited in number or size: the app list applies its limits
+/// (`scry_secrets::app_list`).
+pub fn needed(config: &Config, german: bool) -> Vec<Needed> {
+    let mut out = Vec::new();
     let (mount, path, field) = UPDATE_TOKEN_SOURCE;
     if let Some(source) = VaultSource::new(mount, path, field) {
         let purpose = if german {
@@ -444,63 +583,39 @@ pub fn needed(config: &Config, german: bool) -> Vec<Needed> {
         } else {
             "Update token (GitHub releases)"
         };
-        add(source, UPDATE_TOKEN_TARGET.to_owned(), purpose.to_owned());
+        out.push(Needed {
+            target: UPDATE_TOKEN_TARGET.to_owned(),
+            source,
+            purpose: purpose.to_owned(),
+        });
     }
-    for (kind, name, enabled, fields) in config.integrations.all_credential_fields() {
-        if !enabled {
+    for (key, uses) in uses_by_target(config) {
+        if is_conflict(&key, &uses) {
             continue;
         }
-        for (key, value) in fields {
-            let source = match value {
-                FieldValue::Secret(None) | FieldValue::Text(None) => {
-                    default_source(kind, name, key)
-                }
-                FieldValue::Secret(Some(r)) => vault_source(r),
-                FieldValue::Text(Some(_)) => None,
-            };
-            let Some(source) = source else { continue };
-            let purpose = if german {
-                format!(
-                    "{} „{name}“: {}",
-                    kind_label(kind),
-                    field_label(key, german)
-                )
-            } else {
-                format!(
-                    "{} \"{name}\": {}",
-                    kind_label(kind),
-                    field_label(key, german)
-                )
-            };
-            add(source.clone(), source.target(), purpose);
+        let Some(first) = uses.first() else { continue };
+        let mut purposes: Vec<String> = Vec::new();
+        for u in &uses {
+            let p = purpose(u, german);
+            if !purposes.contains(&p) {
+                purposes.push(p);
+            }
         }
+        out.push(Needed {
+            target: first.source.target(),
+            source: first.source.clone(),
+            purpose: clip(&purposes.join("; "), MAX_PURPOSE),
+        });
     }
-    let mut out: Vec<Needed> = by_target.into_values().collect();
     // Ordinal order (bytes, upper before lower case), as every Latinum app writes its list.
     out.sort_by(|a, b| a.target.cmp(&b.target));
-    if out.len() > MAX_ENTRIES {
-        tracing::warn!(
-            count = out.len(),
-            max = MAX_ENTRIES,
-            "too many credentials for the app list; the rest is left out"
-        );
-        out.truncate(MAX_ENTRIES);
-    }
     out
-}
-
-/// Whether Scry may write `target` under the shared rule: it is in the current app list.
-pub fn is_needed(config: &Config, target: &str) -> bool {
-    let t = target.trim();
-    needed(config, false)
-        .iter()
-        .any(|n| n.target.eq_ignore_ascii_case(t))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load_str;
+    use crate::{Severity, load_str};
 
     #[test]
     fn standard_sources_follow_the_rule() {
@@ -617,11 +732,48 @@ token = "env:GITHUB_TOKEN"
         );
         let en = needed(&l.config, false);
         assert_eq!(en[2].purpose, "Proxmox VE \"cluster\": token secret");
-        assert!(is_needed(
-            &l.config,
-            "APPS/server/proxmox/api-scry/token_secret"
-        ));
-        assert!(!is_needed(&l.config, "scry/lab"));
+    }
+
+    /// Glances and Traefik read the password only together with a user name; without one, its
+    /// `vault:` reference is not in the list. (Loading skips such an entry; a configuration built
+    /// in code can still have one.)
+    #[test]
+    fn a_basic_password_is_listed_only_with_a_user_name() {
+        let mut l = load_str(
+            r#"
+[[integrations.glances]]
+name = "nas"
+url = "http://nas.example.internal:61208"
+username = "glances"
+password = "vault:apps/server/glances/api-scry#PASSWORD"
+
+[[integrations.traefik]]
+name = "edge"
+url = "https://traefik.example.internal"
+username = "scry"
+password = "vault:apps/server/traefik/api-scry#PASSWORD"
+
+[[integrations.traefik]]
+name = "edge2"
+url = "https://traefik2.example.internal"
+username = "scry"
+password = "vault:apps/server/traefik2/api-scry#PASSWORD"
+"#,
+        );
+        assert!(l.diagnostics.is_empty(), "{:#?}", l.diagnostics);
+        l.config.integrations.glances[0].username = None;
+        l.config.integrations.traefik[0].username = None;
+        let targets: Vec<_> = needed(&l.config, false)
+            .into_iter()
+            .map(|n| n.target)
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                "apps/server/traefik2/api-scry/PASSWORD",
+                "latinum/github/releases"
+            ]
+        );
     }
 
     #[test]
@@ -647,9 +799,9 @@ api_secret = "vault:apps/server/komodo/api-scry#API_SECRET"
         );
     }
 
-    /// Ordinal order: upper case before lower case; names differing only in case are one entry.
+    /// Ordinal order: upper case before lower case.
     #[test]
-    fn the_order_is_ordinal_and_names_are_unique_ignoring_case() {
+    fn the_order_is_ordinal() {
         let l = load_str(
             r#"
 [[integrations.argocd]]
@@ -661,11 +813,6 @@ token = "vault:apps/server/b#TOKEN"
 name = "b"
 url = "https://b.example.internal"
 token = "vault:Apps/server/z#TOKEN"
-
-[[integrations.argocd]]
-name = "c"
-url = "https://c.example.internal"
-token = "vault:apps/server/B#TOKEN"
 "#,
         );
         let n = needed(&l.config, false);
@@ -678,6 +825,115 @@ token = "vault:apps/server/B#TOKEN"
                 "latinum/github/releases"
             ]
         );
+        assert!(conflicts(&l.config).is_empty());
+    }
+
+    /// Entry names ignore case: the same source spelled the same way is one entry; sources that
+    /// differ only in case, or a field that names the update token's entry, are a conflict that
+    /// leaves every such field out of the list. The update token always stays.
+    #[test]
+    fn names_differing_only_in_case_are_a_conflict() {
+        let l = load_str(
+            r#"
+[[integrations.argocd]]
+name = "a"
+url = "https://a.example.internal"
+token = "vault:apps/server/team/api-scry#TOKEN"
+
+[[integrations.argocd]]
+name = "b"
+url = "https://b.example.internal"
+token = "vault:apps/server/Team/api-scry#TOKEN"
+
+[[integrations.argocd]]
+name = "c"
+url = "https://c.example.internal"
+token = "vault:apps/server/team/api-scry#TOKEN"
+
+[[integrations.gitea]]
+name = "git"
+url = "https://git.example.internal"
+token = "vault:Latinum/github#releases"
+
+[[integrations.kubernetes]]
+name = "Gitea"
+url = "https://k3s.example.internal:6443"
+
+[[integrations.authentik]]
+name = "id"
+url = "https://auth.example.internal"
+"#,
+        );
+        // Each field is reported (an error, so the settings window does not save a new one).
+        let reported: Vec<_> = l
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.as_str(), d.code.unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (
+                    Severity::Error,
+                    "integrations.argocd[0].token",
+                    "credential-entry-conflict"
+                ),
+                (
+                    Severity::Error,
+                    "integrations.argocd[1].token",
+                    "credential-entry-conflict"
+                ),
+                (
+                    Severity::Error,
+                    "integrations.argocd[2].token",
+                    "credential-entry-conflict"
+                ),
+                (
+                    Severity::Error,
+                    "integrations.gitea[0].token",
+                    "credential-entry-reserved"
+                ),
+            ],
+            "{:#?}",
+            l.diagnostics
+        );
+        assert!(
+            l.diagnostics[1]
+                .message
+                .contains("apps/server/team/api-scry#TOKEN, apps/server/Team/api-scry#TOKEN"),
+            "{}",
+            l.diagnostics[1].message
+        );
+        let targets: Vec<_> = needed(&l.config, false)
+            .into_iter()
+            .map(|n| n.target)
+            .collect();
+        // Kubernetes "Gitea" alone reads apps/server/Gitea/api-scry/TOKEN; the Gitea instance
+        // names another entry here (its own reference), so there is no conflict between them.
+        assert_eq!(
+            targets,
+            [
+                "apps/server/Gitea/api-scry/TOKEN",
+                "apps/server/authentik/api-scry/TOKEN",
+                "latinum/github/releases"
+            ]
+        );
+        let c = conflicts(&l.config);
+        assert_eq!(c.len(), 2, "{c:#?}");
+        assert_eq!(c[0].target, "apps/server/team/api-scry/TOKEN");
+        assert!(!c[0].is_update_token());
+        let who: Vec<_> = c[0].uses.iter().map(|u| (u.kind, u.index)).collect();
+        assert_eq!(who, [("argocd", 0), ("argocd", 1), ("argocd", 2)]);
+        assert_eq!(
+            c[0].sources(),
+            [
+                "apps/server/team/api-scry#TOKEN",
+                "apps/server/Team/api-scry#TOKEN"
+            ]
+        );
+        assert_eq!(c[1].target, "Latinum/github/releases");
+        assert!(c[1].is_update_token());
+        assert_eq!(c[1].uses[0].field, "token");
     }
 
     #[test]
@@ -691,6 +947,25 @@ token = "vault:apps/server/B#TOKEN"
     fn purposes_are_clipped() {
         assert_eq!(clip("äöü", 2), "äö");
         assert_eq!(clip("ab", 5), "ab");
+    }
+
+    /// P1v3-N5: the paths are written only in the table; the model's own schema has none, the
+    /// schema of [`crate::json_schema`] gets them from [`DEFAULTS`].
+    #[test]
+    fn the_schema_takes_the_paths_from_the_table() {
+        let raw = schemars::schema_for!(Config).to_value().to_string();
+        assert!(
+            !raw.contains("x-standard"),
+            "paths written outside the table"
+        );
+        let mut schema = schemars::schema_for!(Config).to_value();
+        extend_schema(&mut schema);
+        assert_eq!(schema, crate::json_schema());
+        assert!(
+            schema
+                .to_string()
+                .contains("apps/server/{name}/api-scry#TOKEN")
+        );
     }
 
     /// The schema shows the same standard paths as the table, and only for fields that are

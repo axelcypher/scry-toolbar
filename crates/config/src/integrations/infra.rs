@@ -33,11 +33,9 @@ integration! {
         /// API token id: "user@realm!tokenname" (Datacenter → Permissions → API Tokens); empty
         /// reads it from the standard entry in the Windows Credential Manager.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/proxmox/api-scry#TOKEN_ID"))]
         pub token_id: Option<String>,
         /// Secret of the API token, e.g. "credman:scry/proxmox"; empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/proxmox/api-scry#TOKEN_SECRET"))]
         pub token_secret: Option<SecretRef>,
         /// Also list VM and container templates.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -64,11 +62,9 @@ integration! {
         pub url: HttpUrl,
         /// API token id: "user@realm!tokenname"; empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/pbs/api-scry#TOKEN_ID"))]
         pub token_id: Option<String>,
         /// Secret of the API token; empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/pbs/api-scry#TOKEN_SECRET"))]
         pub token_secret: Option<SecretRef>,
         /// Datastores to show; all when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -101,11 +97,9 @@ integration! {
         pub url: HttpUrl,
         /// API key (Settings → API keys); empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/komodo/api-scry#API_KEY"))]
         pub api_key: Option<SecretRef>,
         /// API secret belonging to the key; empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/komodo/api-scry#API_SECRET"))]
         pub api_secret: Option<SecretRef>,
     }
 }
@@ -205,7 +199,6 @@ integration! {
         /// Bearer token of a service account; empty reads the standard entry (path with the
         /// instance name).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/{name}/api-scry#TOKEN"))]
         pub token: Option<SecretRef>,
         /// Namespaces to show; all when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -228,7 +221,6 @@ integration! {
         pub url: HttpUrl,
         /// API token (account with `apiKey` capability); empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/argocd/api-scry#TOKEN"))]
         pub token: Option<SecretRef>,
     }
 }

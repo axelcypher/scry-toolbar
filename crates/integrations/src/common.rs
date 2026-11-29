@@ -39,14 +39,6 @@ impl Ctx {
         if self.german { de } else { en }
     }
 
-    /// Resolves a credential of the configuration.
-    pub async fn secret(&self, reference: &SecretRef) -> Result<SecretString, ProviderError> {
-        self.secrets
-            .resolve(reference)
-            .await
-            .map_err(|e| self.secret_error(e))
-    }
-
     /// Resolves the credential field `field` of an integration entry: empty reads the standard
     /// entry of the Windows Credential Manager, a `vault:` reference the entry named after it
     /// (see [`Secrets::resolve_field`]).
@@ -82,27 +74,42 @@ impl Ctx {
 
     /// A secret error for the user, in German where the code has a German text.
     fn secret_error(&self, e: SecretError) -> ProviderError {
-        let german = match &e {
-            _ if !self.german => None,
-            SecretError::Missing { target, vault } => Some(format!(
-                "Eintrag „{target}“ fehlt im Windows-Tresor. Castellan legt ihn aus Vault an \
-                 ({vault}); ohne Castellan unter Einstellungen › Zugangsdaten von Hand speichern."
-            )),
-            SecretError::NoDefault { field } => Some(format!(
-                "{field} ist leer und hat hier keinen Standard (der Name der Instanz kann nicht \
-                 Teil eines Vault-Pfads sein); bitte einen Verweis wie „credman:<Name>“ eintragen."
-            )),
-            SecretError::NoTarget { reference } => Some(format!(
-                "{reference} lässt sich nicht im Windows-Tresor benennen (Mount, Pfad und Feld \
-                 nur aus Buchstaben, Ziffern, „_“, „.“ und „-“, der Name höchstens 256 Zeichen)."
-            )),
-            _ => None,
-        };
+        let german = if self.german { german_text(&e) } else { None };
         let mut out = ProviderError::from(e);
         if let Some(message) = german {
             out.message = message;
         }
         out
+    }
+}
+
+/// The German text of the errors of the shared rule; `None` keeps the English text.
+fn german_text(e: &SecretError) -> Option<String> {
+    match e {
+        SecretError::Missing { target, vault } => Some(format!(
+            "Eintrag „{target}“ fehlt im Windows-Tresor. Castellan legt ihn aus Vault an \
+             ({vault}); ohne Castellan unter Einstellungen › Zugangsdaten von Hand speichern."
+        )),
+        SecretError::NoDefault { field } => Some(format!(
+            "{field} ist leer und hat hier keinen Standard (der Name der Instanz kann nicht \
+             Teil eines Vault-Pfads sein); bitte einen Verweis wie „credman:<Name>“ eintragen."
+        )),
+        SecretError::NoTarget { reference } => Some(format!(
+            "{reference} lässt sich nicht im Windows-Tresor benennen (Mount, Pfad und Feld \
+             nur aus Buchstaben, Ziffern, „_“, „.“ und „-“, der Name höchstens 256 Zeichen)."
+        )),
+        SecretError::VaultFallback { entry, vault_error } => Some(format!(
+            "{} Auch das direkte Lesen aus Vault (veraltet) ist gescheitert: {}",
+            german_text(entry).unwrap_or_else(|| entry.to_string()),
+            german_text(vault_error).unwrap_or_else(|| vault_error.to_string())
+        )),
+        SecretError::Conflict { target } => Some(format!(
+            "Eintrag „{target}“ wird nicht gelesen: Er wird mit verschiedenen Vault-Quellen \
+             benannt oder ist der Eintrag des Update-Tokens (Namen im Windows-Tresor \
+             unterscheiden nicht zwischen Groß- und Kleinschreibung). Dasselbe Vault-Feld bitte \
+             gleich schreiben."
+        )),
+        _ => None,
     }
 }
 
@@ -727,6 +734,44 @@ pub fn percent(part: f64, german: bool) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A failed transition names the missing entry first, a conflict says why it is not read;
+    /// both in German, with Vault's own reason kept in English.
+    #[test]
+    fn errors_of_the_shared_rule_have_german_texts() {
+        let ctx = Ctx {
+            secrets: Secrets::new(Arc::new(scry_secrets::MemoryStore::default()), None),
+            german: true,
+        };
+        let fallback = SecretError::VaultFallback {
+            entry: Box::new(SecretError::Missing {
+                target: "apps/server/argocd/api-scry/TOKEN".into(),
+                vault: "apps/server/argocd/api-scry#TOKEN".into(),
+            }),
+            vault_error: Box::new(SecretError::VaultSealed),
+        };
+        let e = ctx.secret_error(fallback);
+        assert_eq!(e.code.as_deref(), Some("missing"));
+        assert_eq!(e.kind, scry_core::ProviderErrorKind::Unavailable, "retried");
+        assert_eq!(
+            e.message,
+            "Eintrag „apps/server/argocd/api-scry/TOKEN“ fehlt im Windows-Tresor. Castellan legt \
+             ihn aus Vault an (apps/server/argocd/api-scry#TOKEN); ohne Castellan unter \
+             Einstellungen › Zugangsdaten von Hand speichern. Auch das direkte Lesen aus Vault \
+             (veraltet) ist gescheitert: Vault is sealed; unseal it, then Scry retries \
+             automatically"
+        );
+        let e = ctx.secret_error(SecretError::Conflict {
+            target: "apps/server/Team/api-scry/TOKEN".into(),
+        });
+        assert_eq!(e.code.as_deref(), Some("conflict"));
+        assert!(
+            e.message
+                .starts_with("Eintrag „apps/server/Team/api-scry/TOKEN“ wird nicht gelesen"),
+            "{}",
+            e.message
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn cache_fetches_when_stale_and_serves_old_values_on_failure() {

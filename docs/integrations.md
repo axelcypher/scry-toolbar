@@ -61,8 +61,8 @@ the instance; a name that cannot be part of a path (spaces, `.`, `..`) has no st
 
 Glances, Traefik (optional basic authentication), Docker, Vault servers, Uptime Kuma and web
 applications have no standard; Twitch keeps its sign-in locally. The table lives in one place,
-`crates/config/src/standard.rs`; the schema shows the same values to the settings window
-(`x-standard`), and a test keeps both equal. The update token is always part of the app list:
+`crates/config/src/standard.rs`; the schema takes its values from there for the settings window
+(`x-standard`). The update token is always part of the app list:
 `latinum/github/releases` from `apps/extern/github/latinum-releases-read#TOKEN`.
 
 ```toml

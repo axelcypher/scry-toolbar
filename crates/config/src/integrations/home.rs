@@ -37,7 +37,6 @@ integration! {
         /// Long-lived access token (profile → Security → Long-lived access tokens); empty reads
         /// the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/home-assistant/api-scry#TOKEN"))]
         pub token: Option<SecretRef>,
         /// Entity domains to search ("light", "switch", "climate", …); the common ones when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -72,11 +71,9 @@ integration! {
         pub url: HttpUrl,
         /// API key (System → Access → Users → API keys); empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/opnsense/api-scry#API_KEY"))]
         pub api_key: Option<SecretRef>,
         /// API secret belonging to the key; empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/opnsense/api-scry#API_SECRET"))]
         pub api_secret: Option<SecretRef>,
     }
 }
@@ -95,7 +92,6 @@ integration! {
         /// API key (Network → Settings → Control Plane → Integrations); empty reads the standard
         /// entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/unifi-network/api-scry#API_KEY"))]
         pub api_key: Option<SecretRef>,
         /// Site whose devices are shown.
         #[serde(default = "default_site")]
@@ -122,11 +118,9 @@ integration! {
         /// A DSM account without two-factor sign-in (best a dedicated one with read access);
         /// empty reads the standard entry (path with the instance name).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/{name}/api-scry#USERNAME"))]
         pub username: Option<String>,
         /// Its password; empty reads the standard entry (path with the instance name).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/{name}/api-scry#PASSWORD"))]
         pub password: Option<SecretRef>,
     }
 }
@@ -161,7 +155,6 @@ integration! {
         /// API token (Directory → Tokens and App passwords, intent "API") of a user who may
         /// view applications and outposts; empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/authentik/api-scry#TOKEN"))]
         pub token: Option<SecretRef>,
     }
 }
@@ -224,7 +217,6 @@ integration! {
         /// Access token with read access to repositories (and to Actions for workflow runs);
         /// empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/server/gitea/api-scry#TOKEN"))]
         pub token: Option<SecretRef>,
         /// Users or organisations whose repositories are listed; all the token sees when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -250,7 +242,6 @@ integration! {
         /// Fine-grained or classic token with read access to the repositories (and Actions);
         /// empty reads the standard entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("x-standard" = "apps/windows/scry/app#GITHUB_TOKEN"))]
         pub token: Option<SecretRef>,
         /// Users or organisations whose repositories are listed; all the token may access
         /// (own, collaborations, organisations) when empty.
