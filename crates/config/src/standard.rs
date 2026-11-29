@@ -509,7 +509,8 @@ pub struct FieldUse {
 pub struct Conflict {
     /// The entry as the first field names it.
     pub target: String,
-    /// The fields, in the order of the configuration.
+    /// The fields, by integration type in the order of the types, and within a type in the order
+    /// of the configuration.
     pub uses: Vec<FieldUse>,
 }
 
@@ -534,7 +535,7 @@ impl Conflict {
 
 /// Every field of the enabled integrations that reads an entry under the shared rule (empty with
 /// a standard, a `vault:` reference or a `credman:` name under the rule), by entry name in lower
-/// case, in configuration order.
+/// case; by type in the order of the types, within a type in configuration order.
 fn uses_by_target(config: &Config) -> BTreeMap<String, Vec<FieldUse>> {
     let mut groups: BTreeMap<String, Vec<FieldUse>> = BTreeMap::new();
     for (kind, index, name, enabled, fields) in config.integrations.all_credential_fields() {

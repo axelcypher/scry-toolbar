@@ -27,6 +27,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
 | 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden) | 3 | 8.8 | bestanden | [phase-1-attempt-3.md](phase-1-attempt-3.md) |
 | 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden, Behebung) | 4 | 9.0 | bestanden | [phase-1-attempt-4.md](phase-1-attempt-4.md) |
+| 1 – Foundation (Nachtrag, GitHub-Standard, credman:-Namen nach der Regel, Abgleichstest) | 5 | 8.9 | bestanden | [phase-1-attempt-5.md](phase-1-attempt-5.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
@@ -113,6 +114,25 @@ Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
 
 Die Reviewer-Tests liegen angepasst in `crates/secrets/tests/review_phase1_v3.rs`. Offen bleibt
 die angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 5, Note 8.9):** bestanden. Geprüft wurde `c038503`
+(GitHub-Standard `apps/extern/github/scry-repos-read#TOKEN`, `credman:`-Namen nach der Regel,
+Platzhalter mit Vault-Quelle, Abgleichstest). Danach behoben, Nachtrags-Review steht aus:
+
+- P1v5-N1 (mittel): Der abgetippte Platzhalter `apps/<pfad>#<FELD>` wurde bei der Quelle
+  „Windows-Tresor“ still zu einem Namen außerhalb der App-Liste. Jetzt hat ein leeres Feld mit
+  Standard die Quelle „HashiCorp Vault“, und ein `credman:`-Name unter `apps/`, der der Regel
+  nicht folgt, ist ein Fehler (`secret-credman-apps`) in Backend und Oberfläche, mit beiden
+  richtigen Schreibweisen (einheitlich mit Tessera und Cavea).
+- P1v5-N2 (niedrig): Ein Name nach der Regel zeigt „Castellan legt diesen Eintrag aus Vault an
+  (apps/…#FELD)“ statt „nur unter scry/“.
+- P1v5-N3 (niedrig): docs/settings.md (Platzhalter, Tabelle), SECURITY.md nachgezogen.
+- P1v4-N2 (niedrig): Doc-Kommentare nennen jetzt die tatsächliche Reihenfolge (nach Typ, darin
+  nach Datei).
+
+Die Reviewer-Tests liegen unter `review-tests/phase-1-attempt-5.rs` und `.test.ts`; übernommen
+als `crates/secrets/tests/review_phase1_v5.rs` (P1v5-N1 prüft jetzt die Behebung) und als
+UI-Tests in `ui/src/settings/secretRef.test.ts`.
 
 **Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Behebungen `c0ac206` und `c17f14d`:

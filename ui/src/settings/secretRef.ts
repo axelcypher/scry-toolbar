@@ -32,6 +32,25 @@ export function standardSource(standard: string, name: string): string | null {
   return source;
 }
 
+const SEGMENT = /^[A-Za-z0-9_.-]+$/;
+const segmentOk = (s: string): boolean => SEGMENT.test(s) && s !== '.' && s !== '..';
+
+/**
+ * The Vault source (`apps/<path>#<FIELD>`) of a Credential Manager name under the rule shared by
+ * the Latinum apps (`apps/<path>/<FIELD>`: first part exactly `apps`, at least three parts, path
+ * 1–8 parts not starting with `data/`, field at most 64 characters, each part of
+ * `[A-Za-z0-9_.-]`, at most 256 characters), as `scry_config::standard::credman_source`. Castellan
+ * fills such an entry; any other name has none (`null`) and is kept by hand.
+ */
+export function credmanRuleSource(name: string): string | null {
+  const parts = name.split('/');
+  if (name.length > 256 || parts.length < 3 || parts[0] !== 'apps') return null;
+  const field = parts[parts.length - 1] ?? '';
+  const path = parts.slice(1, -1);
+  if (path.length > 8 || (path.length > 1 && path[0] === 'data') || field.length > 64) return null;
+  return path.every(segmentOk) && segmentOk(field) ? `apps/${path.join('/')}#${field}` : null;
+}
+
 /** Splits a reference; a value without a known source gives `scheme: null`. */
 export function splitSecretRef(value: string): { scheme: SecretScheme | null; rest: string } {
   const i = value.indexOf(':');
@@ -55,6 +74,9 @@ export function secretRefProblem(scheme: SecretScheme, rest: string): TextKey | 
       if (new TextEncoder().encode(r).length > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(r)) {
         return 'secret.problem.credman-long';
       }
+      // A name under `apps/` is an entry Castellan fills: only under the rule. The Vault source
+      // as the empty field shows it (`apps/<path>#<FIELD>`) names no such entry.
+      if (/^apps[/#]/i.test(r) && credmanRuleSource(r) === null) return 'secret.problem.credman-apps';
       return null;
     case 'env':
       return /^[A-Za-z_][A-Za-z0-9_]*$/.test(r) ? null : 'secret.problem.env-name';

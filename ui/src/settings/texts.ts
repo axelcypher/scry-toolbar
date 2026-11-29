@@ -213,6 +213,14 @@ const texts = {
   'secret.problem.vault-field': ['Nach „#“ fehlt das Feld im Geheimnis, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“.', 'The field of the secret after "#" is missing, e.g. "apps/server/proxmox/api-scry#TOKEN_SECRET".'],
   'secret.problem.vault-path': ['Es fehlt „<Mount>/<Pfad>“, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“.', '"<mount>/<path>" is missing, e.g. "apps/server/proxmox/api-scry#TOKEN_SECRET".'],
   'secret.problem.vault-dots': ['„.“ und „..“ sind im Pfad nicht erlaubt.', '"." and ".." are not allowed in the path.'],
+  'secret.problem.credman-apps': [
+    'Ein Name unter „apps/“ ist ein Eintrag, den Castellan aus Vault anlegt, und lautet „apps/<Pfad>/<FELD>“. Für das Feld in Vault die Quelle „Vault“ wählen („apps/<Pfad>#<FELD>“) oder das Feld leer lassen (Standard).',
+    'A name under "apps/" is an entry Castellan creates from Vault and reads "apps/<path>/<FIELD>". For the field in Vault choose the source "Vault" ("apps/<path>#<FIELD>"), or leave the field empty (default).',
+  ],
+  'secret.rule': [
+    'Castellan legt diesen Eintrag aus Vault an ({source}); einen Wert von Hand speichern im Bereich „Zugangsdaten“.',
+    'Castellan creates this entry from Vault ({source}); store a value by hand in the area "Credentials".',
+  ],
   'secret.prefix': ['Einen Wert speichern kann Scry nur unter einem Namen, der mit „scry/“ beginnt.', 'Scry can store a value only under a name that starts with "scry/".'],
   'reload.done': ['{message}', '{message}'],
   'cert.stale': ['Adresse geändert – Zertifikat erneut abrufen.', 'Address changed – fetch the certificate again.'],

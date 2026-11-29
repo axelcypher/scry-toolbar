@@ -5,7 +5,7 @@ import { setLanguage } from '../lib/i18n';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import SchemaForm from './SchemaForm.svelte';
 import { fieldsOf } from './schema';
-import { secretRefProblem, secretSchemes, splitSecretRef, standardSource } from './secretRef';
+import { credmanRuleSource, secretRefProblem, secretSchemes, splitSecretRef, standardSource } from './secretRef';
 import { describePath } from './where';
 
 const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../schema/scry.schema.json'), 'utf8'));
@@ -47,6 +47,36 @@ describe('secret references', () => {
     expect(standardSource('apps/server/argocd/api-scry#TOKEN', 'my argo')).toBe('apps/server/argocd/api-scry#TOKEN');
   });
 
+  it('know the credential names under the rule, as scry_config::standard::credman_source', () => {
+    expect(credmanRuleSource('apps/server/gitea/api-scry/TOKEN')).toBe('apps/server/gitea/api-scry#TOKEN');
+    expect(credmanRuleSource('apps/x/TOKEN')).toBe('apps/x#TOKEN');
+    expect(credmanRuleSource('apps/data/TOKEN')).toBe('apps/data#TOKEN');
+    expect(credmanRuleSource('apps/1/2/3/4/5/6/7/8/T')).toBe('apps/1/2/3/4/5/6/7/8#T');
+    for (const other of [
+      'apps/server/gitea/api-scry#TOKEN',
+      'Apps/server/gitea/api-scry/TOKEN',
+      'apps/TOKEN',
+      'apps//x/TOKEN',
+      'apps/data/x/TOKEN',
+      'apps/1/2/3/4/5/6/7/8/9/T',
+      'apps/x/../TOKEN',
+      `apps/x/${'F'.repeat(65)}`,
+      'scry/proxmox',
+      'latinum/github/releases',
+    ]) {
+      expect(credmanRuleSource(other), other).toBeNull();
+    }
+  });
+
+  it('refuse a name under apps/ that does not follow the rule (the shown default typed as a name)', () => {
+    expect(secretRefProblem('credman', 'apps/server/gitea/api-scry#TOKEN')).toBe('secret.problem.credman-apps');
+    expect(secretRefProblem('credman', 'APPS/server/gitea/api-scry/TOKEN')).toBe('secret.problem.credman-apps');
+    expect(secretRefProblem('credman', 'apps#TOKEN')).toBe('secret.problem.credman-apps');
+    expect(secretRefProblem('credman', 'apps/server/gitea/api-scry/TOKEN')).toBeNull();
+    expect(secretRefProblem('credman', 'applications/x')).toBeNull();
+    expect(secretRefProblem('credman', 'scry/apps/x#y')).toBeNull();
+  });
+
   it('come with their standard from the schema; the fields are no longer required', () => {
     const fields = fieldsOf(schema.$defs.ProxmoxConfig, schema);
     const secret = fields.find((f) => f.key === 'token_secret')!;
@@ -83,6 +113,53 @@ describe('secret references', () => {
   it('never offer Vault for the sign-in to Vault itself', () => {
     expect(secretSchemes('Vault')).toEqual(['credman', 'env']);
     expect(secretSchemes('ProxmoxConfig')).toContain('vault');
+  });
+});
+
+describe('the shown default and names under the rule (review phase 1, attempt 5)', () => {
+  const gitea = (token?: string) => ({ name: 'git', url: 'https://git.example.internal', ...(token ? { token } : {}) });
+
+  it('an empty field with a standard has the source "Vault": the shown default typed in is that default', async () => {
+    setLanguage('en');
+    let value: Record<string, unknown> = gitea();
+    render(SchemaForm, {
+      props: {
+        schema: schema.$defs.GiteaConfig,
+        type: 'GiteaConfig',
+        root: schema,
+        get value() {
+          return value;
+        },
+        set value(v) {
+          value = v;
+        },
+      },
+    });
+    const input = screen.getByPlaceholderText('Default: apps/server/gitea/api-scry#TOKEN') as HTMLInputElement;
+    const source = screen.getByRole('combobox', { name: 'Token: source' }) as HTMLSelectElement;
+    expect(source.value).toBe('vault');
+    await fireEvent.change(input, { target: { value: 'apps/server/gitea/api-scry#TOKEN' } });
+    expect(value.token).toBe('vault:apps/server/gitea/api-scry#TOKEN');
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+  });
+
+  it('the shown default as a Credential Manager name is refused with both forms that work', async () => {
+    setLanguage('en');
+    render(SchemaForm, {
+      props: { schema: schema.$defs.GiteaConfig, type: 'GiteaConfig', root: schema, value: gitea('credman:apps/server/gitea/api-scry#TOKEN') },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('A name under "apps/" is an entry Castellan creates from Vault');
+    expect(screen.queryByText(/only under a name that starts with "scry\/"/)).toBeNull();
+  });
+
+  it('a name under the rule says that Castellan fills it, not "only under scry/"', () => {
+    setLanguage('en');
+    render(SchemaForm, {
+      props: { schema: schema.$defs.GiteaConfig, type: 'GiteaConfig', root: schema, value: gitea('credman:apps/server/gitea/api-scry/TOKEN') },
+    });
+    expect(screen.getByText('Castellan creates this entry from Vault (apps/server/gitea/api-scry#TOKEN); store a value by hand in the area "Credentials".')).toBeTruthy();
+    expect(screen.queryByText(/only under a name that starts with "scry\/"/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

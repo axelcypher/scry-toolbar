@@ -10,7 +10,11 @@
   `apps/windows/scry/app#GITHUB_TOKEN` does not exist in Vault, so Castellan never filled it.
 - A `credman:` name that follows the rule (`credman:apps/<path>/<FIELD>`) counts as
   `vault:apps/<path>#<FIELD>`: it is in the app list and Castellan fills it. Before, typing the
-  shown entry name into a field took it out of `scry.json`.
+  shown entry name into a field took it out of `scry.json`. Any other `credman:` name under
+  `apps/` (another case, or the shown default `apps/<path>#<FIELD>`) is refused with both forms
+  that work, and an empty field with a standard now has the source "HashiCorp Vault", so the
+  shown default typed in is that default. A name under the rule says that Castellan creates it
+  instead of "only under scry/".
 - Empty credential fields show the Vault source as placeholder ("Default:
   apps/server/proxmox/api-scry#TOKEN_SECRET"), as in all Latinum apps; the entry name with `/`
   stays on the page *Credentials*.

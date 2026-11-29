@@ -10,7 +10,7 @@
   import { formContext } from './context';
   import { durationMs, durationText, joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
   import { choicesOf, detectedOf } from './rules';
-  import { secretRefProblem, secretSchemes, splitSecretRef, standardSource, type SecretScheme } from './secretRef';
+  import { credmanRuleSource, secretRefProblem, secretSchemes, splitSecretRef, standardSource, type SecretScheme } from './secretRef';
   import { tx } from './texts';
 
   let {
@@ -99,10 +99,14 @@
   }
 
   // Secret references: source + name, and storing a value in the Credential Manager. The chosen
-  // source is kept while the name is still empty (the field then holds no reference).
+  // source is kept while the name is still empty (the field then holds no reference). An empty
+  // field with a standard shows its Vault source, so its source is "Vault": the shown default
+  // typed in is that default (`vault:apps/<path>#<FIELD>`), not a name nobody fills.
   const schemes = $derived(secretSchemes(type));
   let chosenScheme = $state<SecretScheme | null>(null);
-  const scheme = $derived(splitSecretRef(text(value)).scheme ?? chosenScheme ?? 'credman');
+  const scheme = $derived(
+    splitSecretRef(text(value)).scheme ?? chosenScheme ?? (standardText !== null && schemes.includes('vault') ? 'vault' : 'credman'),
+  );
   const rest = $derived(splitSecretRef(text(value)).rest);
   const secretProblem = $derived(info.field.kind === 'secret' && rest !== '' ? secretRefProblem(scheme, rest) : null);
   let storing = $state(false);
@@ -110,6 +114,8 @@
   let secretMessage = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
   // Scry stores values only under its own prefix (the backend refuses anything else).
   const storable = $derived(scheme === 'credman' && rest.startsWith('scry/') && rest.length > 'scry/'.length);
+  // A name under the rule (`apps/<path>/<FIELD>`) is an entry Castellan fills from Vault.
+  const ruleSource = $derived(scheme === 'credman' ? credmanRuleSource(rest) : null);
 
   function setSecretRef(s: SecretScheme, r: string): void {
     value = r.trim() === '' ? null : `${s}:${r.trim()}`;
@@ -322,7 +328,9 @@
         />
         {#if storable}
           <button type="button" class="ghost" onclick={() => (storing = !storing)}>{tx('secret.store')}</button>
-        {:else if scheme === 'credman' && rest}
+        {:else if scheme === 'credman' && rest && ruleSource !== null}
+          <span class="muted">{tx('secret.rule', { source: ruleSource })}</span>
+        {:else if scheme === 'credman' && rest && secretProblem === null}
           <span class="muted">{tx('secret.prefix')}</span>
         {/if}
       {:else if info.field.kind === 'list' && choices}
