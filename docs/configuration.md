@@ -476,7 +476,7 @@ every 300 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | github.com | API address of a GitHub Enterprise Server, e.g. `https://ghe.example.internal/api/v3`. |
-| `token` | standard | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`); empty reads the standard entry. |
+| `token` | standard | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`); empty reads the standard entry, the Latinum token `apps/extern/github/latinum-releases-read#TOKEN` (without `owners` Scry lists the repositories that token reaches; the status needs Actions: Read on it). |
 | `owners` | `[]` | Users or organisations whose repositories are listed; all the token may access when empty. Empty names are ignored (warning). |
 
 ### `twitch`
