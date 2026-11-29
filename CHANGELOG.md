@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Credentials: GitHub standard, credman names under the rule, reading and app list agree
+
+- GitHub's standard is now `apps/extern/github/scry-repos-read#TOKEN` (entry
+  `apps/extern/github/scry-repos-read/TOKEN`): GitHub tokens always live under
+  `extern/github/<purpose>` with the field `TOKEN` in Homelab's Vault schema. The former
+  `apps/windows/scry/app#GITHUB_TOKEN` does not exist in Vault, so Castellan never filled it.
+- A `credman:` name that follows the rule (`credman:apps/<path>/<FIELD>`) counts as
+  `vault:apps/<path>#<FIELD>`: it is in the app list and Castellan fills it. Before, typing the
+  shown entry name into a field took it out of `scry.json`.
+- Empty credential fields show the Vault source as placeholder ("Default:
+  apps/server/proxmox/api-scry#TOKEN_SECRET"), as in all Latinum apps; the entry name with `/`
+  stays on the page *Credentials*.
+- New test: every field an integration reads under the rule (empty, `vault:`, `credman:` under
+  the rule) and the update token are in the app list with the same entry and Vault source; the
+  integrations read exactly the fields of the standard table.
+
 ### Credentials from standard paths through the Windows Credential Manager
 
 - Credential fields of integrations may stay empty: Scry then reads the standard entry of the
@@ -25,7 +41,7 @@
   Diagnostics.
 - Settings: new area *Credentials* at the top of the page of the same name (rows with purpose,
   entry, Vault source, state Present/Missing, *Store value…* with user `latinum`, *Check
-  again*); empty credential fields show "Default: <entry>" as placeholder (schema extension
+  again*); empty credential fields show "Default: <Vault source>" as placeholder (schema extension
   `x-standard`). Scry writes entries outside `scry/` only for names of its own current app list.
 
 ### Branches, test builds and releases

@@ -64,4 +64,34 @@ mod tests {
             .unwrap();
         assert!(token.token().unwrap().is_none());
     }
+
+    /// Reading and the app list agree: the entry the updater reads is in the app list of every
+    /// configuration, with the update token's Vault source. Each listed entry holds its own name,
+    /// so the value read names the entry the updater asked for.
+    #[test]
+    fn the_entry_read_is_in_the_app_list() {
+        let config = scry_config::load_str("").config;
+        let list = scry_secrets::app_list::AppList::from_config(&config, true);
+        let store: Arc<dyn CredentialStore> = Arc::new(MemoryStore::new());
+        for e in &list.credentials {
+            store
+                .write(&e.target, &SecretString::new(e.target.clone()), None)
+                .unwrap();
+        }
+        let read = CredentialToken::new(store).token().unwrap().unwrap();
+        let entry = list
+            .credentials
+            .iter()
+            .find(|e| e.target == read.expose())
+            .unwrap();
+        let (mount, path, field) = scry_config::standard::UPDATE_TOKEN_SOURCE;
+        assert_eq!(
+            (
+                entry.mount.as_str(),
+                entry.path.as_str(),
+                entry.field.as_str()
+            ),
+            (mount, path, field)
+        );
+    }
 }

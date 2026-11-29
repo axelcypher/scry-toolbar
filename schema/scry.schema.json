@@ -2771,7 +2771,7 @@
             }
           ],
           "description": "Fine-grained or classic token with read access to the repositories (and Actions);\nempty reads the standard entry.",
-          "x-standard": "apps/windows/scry/app#GITHUB_TOKEN"
+          "x-standard": "apps/extern/github/scry-repos-read#TOKEN"
         },
         "owners": {
           "type": "array",

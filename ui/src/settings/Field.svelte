@@ -10,7 +10,7 @@
   import { formContext } from './context';
   import { durationMs, durationText, joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
   import { choicesOf, detectedOf } from './rules';
-  import { secretRefProblem, secretSchemes, splitSecretRef, standardTarget, type SecretScheme } from './secretRef';
+  import { secretRefProblem, secretSchemes, splitSecretRef, standardSource, type SecretScheme } from './secretRef';
   import { tx } from './texts';
 
   let {
@@ -45,8 +45,9 @@
   const label = $derived(fieldLabel(type, info.key, lang));
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
-  // A credential field left empty reads the standard entry of the Credential Manager.
-  const standard = $derived(info.standard === undefined ? undefined : standardTarget(info.standard, entryName));
+  // A credential field left empty reads the standard entry of the Credential Manager; the field
+  // shows its Vault source (`apps/<path>#<FIELD>`).
+  const standard = $derived(info.standard === undefined ? undefined : standardSource(info.standard, entryName));
   const standardText = $derived(
     standard === undefined ? null : standard === null ? tx('credential.no-default') : tx('credential.default', { name: standard }),
   );

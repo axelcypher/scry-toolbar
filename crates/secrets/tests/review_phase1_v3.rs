@@ -93,7 +93,12 @@ fn standard_table_matches_the_specification() {
             &[("token", "TOKEN")],
         ),
         ("gitea", "server/gitea/api-scry", &[("token", "TOKEN")]),
-        ("github", "windows/scry/app", &[("token", "GITHUB_TOKEN")]),
+        // Seit 29.11.: GitHub-Tokens immer unter extern/github/<zweck> mit TOKEN (Homelab).
+        (
+            "github",
+            "extern/github/scry-repos-read",
+            &[("token", "TOKEN")],
+        ),
     ];
     assert_eq!(standard::MOUNT, "apps");
     assert_eq!(DEFAULTS.len(), spec.len());

@@ -131,7 +131,9 @@ parameters) of failed requests.
 Credential fields of integrations are optional and go through `Secrets::resolve_field` (called as
 `Ctx::credential` / `Ctx::credential_text`): empty reads the standard entry of the Credential
 Manager, `vault:` the entry named after the reference (`<mount>/<path>/<FIELD>`, the rule shared
-by the Latinum apps); `credman:`/`env:` resolve as before. Scry does not read Vault for these:
+by the Latinum apps), a `credman:` name under the rule (`credman:apps/<path>/<FIELD>`,
+`standard::credman_source`) that entry like a `vault:` reference to the same source; other
+`credman:` names and `env:` resolve as before. Scry does not read Vault for these:
 Castellan fills the entries. Only while a `vault:` entry is missing and `[vault]` is configured
 does Scry read Vault itself (deprecated; a successful read is recorded in
 `Secrets::legacy_reads`, which becomes a warning on the page "Diagnostics"); if that fails too,

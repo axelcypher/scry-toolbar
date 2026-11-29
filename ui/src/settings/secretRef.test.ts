@@ -5,7 +5,7 @@ import { setLanguage } from '../lib/i18n';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import SchemaForm from './SchemaForm.svelte';
 import { fieldsOf } from './schema';
-import { secretRefProblem, secretSchemes, splitSecretRef, standardTarget } from './secretRef';
+import { secretRefProblem, secretSchemes, splitSecretRef, standardSource } from './secretRef';
 import { describePath } from './where';
 
 const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../schema/scry.schema.json'), 'utf8'));
@@ -37,14 +37,14 @@ describe('secret references', () => {
     expect(splitSecretRef('keyring:x').scheme).toBeNull();
   });
 
-  it('name the standard entry of an empty credential field', () => {
-    expect(standardTarget('apps/server/proxmox/api-scry#TOKEN_SECRET', 'cluster')).toBe('apps/server/proxmox/api-scry/TOKEN_SECRET');
-    expect(standardTarget('apps/server/{name}/api-scry#TOKEN', 'k3s')).toBe('apps/server/k3s/api-scry/TOKEN');
+  it('name the standard source of an empty credential field', () => {
+    expect(standardSource('apps/server/proxmox/api-scry#TOKEN_SECRET', 'cluster')).toBe('apps/server/proxmox/api-scry#TOKEN_SECRET');
+    expect(standardSource('apps/server/{name}/api-scry#TOKEN', 'k3s')).toBe('apps/server/k3s/api-scry#TOKEN');
     // Without a name yet the placeholder stays; a name that is no path segment gives no standard.
-    expect(standardTarget('apps/server/{name}/api-scry#TOKEN', '')).toBe('apps/server/{name}/api-scry/TOKEN');
-    for (const bad of ['.', '..', 'my nas', 'a/b']) expect(standardTarget('apps/server/{name}/api-scry#TOKEN', bad), bad).toBeNull();
+    expect(standardSource('apps/server/{name}/api-scry#TOKEN', '')).toBe('apps/server/{name}/api-scry#TOKEN');
+    for (const bad of ['.', '..', 'my nas', 'a/b']) expect(standardSource('apps/server/{name}/api-scry#TOKEN', bad), bad).toBeNull();
     // A fixed path does not depend on the name.
-    expect(standardTarget('apps/server/argocd/api-scry#TOKEN', 'my argo')).toBe('apps/server/argocd/api-scry/TOKEN');
+    expect(standardSource('apps/server/argocd/api-scry#TOKEN', 'my argo')).toBe('apps/server/argocd/api-scry#TOKEN');
   });
 
   it('come with their standard from the schema; the fields are no longer required', () => {
@@ -62,9 +62,9 @@ describe('secret references', () => {
     render(SchemaForm, {
       props: { schema: schema.$defs.SynologyConfig, type: 'SynologyConfig', root: schema, value: { name: 'nas', url: 'https://nas.example.internal:5001' } },
     });
-    expect(screen.getByPlaceholderText('Standard: apps/server/nas/api-scry/PASSWORD')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Standard: apps/server/nas/api-scry#PASSWORD')).toBeTruthy();
     // The text field of the user name too.
-    expect(screen.getByPlaceholderText('Standard: apps/server/nas/api-scry/USERNAME')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Standard: apps/server/nas/api-scry#USERNAME')).toBeTruthy();
     expect(screen.getByText(/^Leer liest Scry den Standard-Eintrag im Windows-Tresor/)).toBeTruthy();
     setLanguage('en');
   });
@@ -74,7 +74,7 @@ describe('secret references', () => {
     render(SchemaForm, {
       props: { schema: schema.$defs.ArgoCdConfig, type: 'ArgoCdConfig', root: schema, value: { name: 'argo', url: 'https://argocd.example.internal' } },
     });
-    expect(screen.getByPlaceholderText('Default: apps/server/argocd/api-scry/TOKEN')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Default: apps/server/argocd/api-scry#TOKEN')).toBeTruthy();
     const source = screen.getByRole('combobox', { name: 'Token: source' }) as HTMLSelectElement;
     await fireEvent.change(source, { target: { value: 'env' } });
     expect(screen.getByPlaceholderText('SCRY_NAME_TOKEN')).toBeTruthy();

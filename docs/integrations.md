@@ -40,9 +40,11 @@ audit log before they run.
 A credential field left empty reads the Windows Credential Manager entry named after the type's
 standard path in Vault (mount `apps`): `<mount>/<path>/<FIELD>`, e.g.
 `apps/server/proxmox/api-scry/TOKEN_SECRET`. Castellan fills these entries from Vault using
-Scry's app list; without Castellan, store them on the settings page "Credentials". A reference
-in the field replaces the standard ([Secrets](configuration.md#secrets)). `{name}` is the name of
-the instance; a name that cannot be part of a path (spaces, `.`, `..`) has no standard.
+Scry's app list; without Castellan, store them on the settings page "Credentials". The empty
+field shows the Vault source as its placeholder ("Default: apps/server/proxmox/api-scry#TOKEN_SECRET");
+the entry name with `/` appears only on the page "Credentials". A reference in the field replaces
+the standard ([Secrets](configuration.md#secrets)). `{name}` is the name of the instance; a name
+that cannot be part of a path (spaces, `.`, `..`) has no standard.
 
 | Type | Path | Fields (configuration → Vault) |
 |---|---|---|
@@ -57,7 +59,10 @@ the instance; a name that cannot be part of a path (spaces, `.`, `..`) has no st
 | `synology` | `server/{name}/api-scry` | `username` → `USERNAME`, `password` → `PASSWORD` |
 | `authentik` | `server/authentik/api-scry` | `token` → `TOKEN` |
 | `gitea` | `server/gitea/api-scry` | `token` → `TOKEN` |
-| `github` | `windows/scry/app` | `token` → `GITHUB_TOKEN` |
+| `github` | `extern/github/scry-repos-read` | `token` → `TOKEN` |
+
+GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN` (Homelab's Vault
+schema); Scry's own token needs read access to metadata and Actions, see [GitHub](#github).
 
 Glances, Traefik (optional basic authentication), Docker, Vault servers, Uptime Kuma and web
 applications have no standard; Twitch keeps its sign-in locally. The table lives in one place,

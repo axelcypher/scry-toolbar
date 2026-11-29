@@ -70,9 +70,11 @@ const INVALID: &[(&str, &str)] = &[
 const CREDMAN_EMPTY: &str = "credman: needs a target name";
 const CREDMAN_LONG: &str = "credman target must be at most 256 printable characters";
 const ENV_NAME: &str = "env: needs a variable name of letters, digits and underscores";
-const VAULT_NO_FIELD: &str = "vault: needs a field after '#', e.g. vault:kv/app#token";
+const VAULT_NO_FIELD: &str =
+    "vault: needs a field after '#', e.g. vault:apps/server/example/api-scry#TOKEN";
 const VAULT_FIELD_EMPTY: &str = "vault: the field after '#' is empty";
-const VAULT_NO_MOUNT: &str = "vault: needs <mount>/<path>, e.g. vault:kv/app#token";
+const VAULT_NO_MOUNT: &str =
+    "vault: needs <mount>/<path>, e.g. vault:apps/server/example/api-scry#TOKEN";
 const VAULT_PATH_EMPTY: &str = "vault: the secret path after the mount is empty";
 const VAULT_DOTS: &str = "vault: '.' and '..' are not allowed in the path";
 

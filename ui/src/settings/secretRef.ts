@@ -14,12 +14,13 @@ export function secretSchemes(type: string): SecretScheme[] {
 }
 
 /**
- * The Credential Manager entry an empty credential field reads: its standard source in Vault
- * (`apps/server/{name}/api-scry#TOKEN`) with the instance name, `#` becoming `/`
- * (`apps/server/k3s/api-scry/TOKEN`), as `scry_config::standard`. `{name}` stays while the
- * name is still empty; `null` for a name that cannot be part of a path (no standard then).
+ * The Vault source an empty credential field reads, as the field shows it (the rule shared by
+ * the Latinum apps): its standard (`apps/server/{name}/api-scry#TOKEN`) with the instance name
+ * (`apps/server/k3s/api-scry#TOKEN`), as `scry_config::standard`. Castellan fills the entry of
+ * the same name with `/` for `#`, which only the page "Credentials" shows. `{name}` stays while
+ * the name is still empty; `null` for a name that cannot be part of a path (no standard then).
  */
-export function standardTarget(standard: string, name: string): string | null {
+export function standardSource(standard: string, name: string): string | null {
   let source = standard;
   if (standard.includes('{name}')) {
     const n = name.trim();
@@ -28,7 +29,7 @@ export function standardTarget(standard: string, name: string): string | null {
       source = standard.replace('{name}', n);
     }
   }
-  return source.replace('#', '/');
+  return source;
 }
 
 /** Splits a reference; a value without a known source gives `scheme: null`. */
