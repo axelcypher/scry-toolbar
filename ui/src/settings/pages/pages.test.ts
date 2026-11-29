@@ -65,6 +65,69 @@ describe('Credentials page', () => {
     expect(cmds('secrets_set')[0]!.args).toEqual({ target: 'scry/new', value: 's3cret' });
   });
 
+  it('shows the entries Scry needs with their state and stores a value by hand', async () => {
+    let present = false;
+    handlers.secrets_list = () => [];
+    handlers.credentials_list = () => [
+      {
+        target: 'apps/server/proxmox/api-scry/TOKEN_SECRET',
+        source: 'apps/server/proxmox/api-scry#TOKEN_SECRET',
+        purpose: 'Proxmox VE "cluster": token secret',
+        present,
+      },
+      {
+        target: 'latinum/github/releases',
+        source: 'apps/extern/github/latinum-releases-read#TOKEN',
+        purpose: 'Update token (GitHub releases)',
+        present: true,
+      },
+    ];
+    handlers.credentials_set = () => {
+      present = true;
+      return null;
+    };
+    render(Secrets);
+    expect(await screen.findByText('apps/server/proxmox/api-scry/TOKEN_SECRET')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Credentials' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Scry needs these entries in the Windows Credential Manager. Castellan creates them from Vault when its automatic sync is on. Without Castellan you can store a value here by hand.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('apps/server/proxmox/api-scry#TOKEN_SECRET')).toBeTruthy();
+    expect(screen.getByText('Proxmox VE "cluster": token secret')).toBeTruthy();
+    expect(screen.getByText('Missing').classList.contains('missing')).toBe(true);
+    expect(screen.getByText('Present').classList.contains('present')).toBe(true);
+    expect(cmds('credentials_list').length).toBe(1);
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Store value…' })[0]!);
+    const input = screen.getByLabelText('Secret value: apps/server/proxmox/api-scry/TOKEN_SECRET') as HTMLInputElement;
+    expect(input.type).toBe('password');
+    await fireEvent.input(input, { target: { value: 'v4lue' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('credentials_set').length).toBe(1));
+    expect(cmds('credentials_set')[0]!.args).toEqual({ target: 'apps/server/proxmox/api-scry/TOKEN_SECRET', value: 'v4lue' });
+    // Read again after storing: both present now, and the value is shown nowhere.
+    await waitFor(() => expect(screen.getAllByText('Present').length).toBe(2));
+    expect(document.body.textContent).not.toContain('v4lue');
+    await fireEvent.click(screen.getByRole('button', { name: /Check again/ }));
+    await waitFor(() => expect(cmds('credentials_list').length).toBe(3));
+  });
+
+  it('words the area in German', async () => {
+    setLanguage('de');
+    handlers.secrets_list = () => [];
+    handlers.credentials_list = () => [
+      { target: 'latinum/github/releases', source: 'apps/extern/github/latinum-releases-read#TOKEN', purpose: 'Update-Token', present: false },
+    ];
+    render(Secrets);
+    expect(await screen.findByText('Fehlt')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Zugangsdaten' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Wert speichern…' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Neu prüfen/ })).toBeTruthy();
+    expect(screen.getByText(/^Diese Einträge im Windows-Tresor braucht Scry\./)).toBeTruthy();
+  });
+
   it('shows errors', async () => {
     handlers.secrets_list = () => {
       throw 'Credential Manager unavailable';

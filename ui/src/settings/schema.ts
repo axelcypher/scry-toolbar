@@ -38,6 +38,8 @@ export interface FieldInfo {
   path?: 'folder' | 'program' | 'relative';
   /** The range of a duration the loader accepts (`["100ms", "30s"]`). */
   range?: [string, string];
+  /** A credential field: its standard source in Vault (`apps/server/{name}/api-scry#TOKEN`). */
+  standard?: string;
 }
 
 /** Follows `$ref`s into `$defs` of `root`. */
@@ -155,6 +157,7 @@ export function fieldsOf(objectSchema: JsonSchema, root: JsonSchema): FieldInfo[
     if (prop['x-empty-disables'] === true) info.emptyDisables = true;
     if (prop['x-path']) info.path = prop['x-path'];
     if (prop['x-range']) info.range = prop['x-range'];
+    if (prop['x-standard']) info.standard = prop['x-standard'];
     return info;
   });
 }

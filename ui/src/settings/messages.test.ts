@@ -115,7 +115,7 @@ describe('errors of the settings commands', () => {
     const net = variants(read('crates/net/src/error.rs'), 'ErrorKind').map((v) => `net.${kebab(v)}`);
     const platform = variants(read('crates/core/src/platform.rs'), 'PlatformErrorKind').map((v) => `platform.${kebab(v)}`);
     const integration = variants(read('crates/core/src/provider.rs'), 'ProviderErrorKind').map((v) => `integration.${kebab(v)}`);
-    expect(secret.length).toBe(12);
+    expect(secret.length).toBe(15);
     expect(net.length).toBe(11);
     expect(platform.length).toBe(5);
     expect(integration.length).toBe(6);

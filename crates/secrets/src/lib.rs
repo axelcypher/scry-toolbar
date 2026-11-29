@@ -3,16 +3,28 @@
 //! Configuration fields that hold credentials contain a [`SecretRef`]. [`Secrets::resolve`]
 //! turns it into a [`SecretString`] at the moment an integration needs it, so a locked Vault or a
 //! missing credential only affects that integration and is reported next to it.
+//!
+//! Credential fields of integrations go through [`Secrets::resolve_field`]: an empty field reads
+//! the standard entry of the Credential Manager, a `vault:` reference the entry named after it
+//! (see [`scry_config::standard`]); Castellan fills both from Vault. Only while such an entry is
+//! missing and `[vault]` is configured does Scry still read Vault itself (deprecated; recorded in
+//! [`Secrets::legacy_reads`]). [`app_list`] writes the list of these entries for Castellan.
 
+pub mod app_list;
 pub mod credman;
 pub mod error;
 pub mod secret;
 pub mod vault;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use parking_lot::Mutex;
+use scry_config::standard::{self, VaultSource};
+
 pub use credman::{
-    CredentialInfo, CredentialStore, MemoryStore, SCRY_PREFIX, platform_store, scry_target,
+    CredentialInfo, CredentialStore, MemoryStore, SCRY_PREFIX, SCRY_USER, platform_store,
+    scry_target,
 };
 pub use error::SecretError;
 pub use scry_config::SecretRef;
@@ -25,6 +37,17 @@ pub struct Secrets {
     store: Arc<dyn CredentialStore>,
     vault: Result<Option<Arc<VaultClient>>, Arc<str>>,
     env: EnvLookup,
+    legacy: Arc<Mutex<BTreeSet<LegacyRead>>>,
+}
+
+/// A `vault:` reference Scry read from Vault itself because its Credential Manager entry was
+/// missing (deprecated; shown as a diagnostic).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LegacyRead {
+    /// The reference as written (`vault:kv/scry/k3s#token`).
+    pub reference: String,
+    /// The entry Castellan would fill, if the reference can be named in the Credential Manager.
+    pub target: Option<String>,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -60,7 +83,12 @@ impl Secrets {
                 }
             },
         };
-        Self { store, vault, env }
+        Self {
+            store,
+            vault,
+            env,
+            legacy: Arc::default(),
+        }
     }
 
     /// The credential store, for writing secrets from the settings window or `scryctl`.
@@ -71,6 +99,82 @@ impl Secrets {
     /// The Vault client, if Vault is configured and usable.
     pub fn vault(&self) -> Option<&Arc<VaultClient>> {
         self.vault.as_ref().ok().and_then(Option::as_ref)
+    }
+
+    /// `vault:` references read from Vault itself since this resolver was created.
+    pub fn legacy_reads(&self) -> Vec<LegacyRead> {
+        self.legacy.lock().iter().cloned().collect()
+    }
+
+    /// Resolves the credential field `field` of the integration instance `kind`/`name`:
+    ///
+    /// - empty (`None`): the standard entry of the Credential Manager;
+    /// - `vault:`: the entry named after the reference; only if it is missing and `[vault]` is
+    ///   configured, Vault itself (deprecated, see [`Secrets::legacy_reads`]);
+    /// - `credman:` and `env:`: as [`Secrets::resolve`].
+    ///
+    /// A missing entry is [`SecretError::Missing`], naming the entry and its Vault source.
+    pub async fn resolve_field(
+        &self,
+        kind: &str,
+        name: &str,
+        field: &str,
+        reference: Option<&SecretRef>,
+    ) -> Result<SecretString, SecretError> {
+        let Some(reference) = reference else {
+            let source = standard::default_source(kind, name, field).ok_or_else(|| {
+                SecretError::NoDefault {
+                    field: field.to_owned(),
+                }
+            })?;
+            return self.read_entry(&source)?.ok_or_else(|| missing(&source));
+        };
+        if !matches!(reference, SecretRef::Vault { .. }) {
+            return self.resolve(reference).await;
+        }
+        let source = standard::vault_source(reference);
+        if let Some(source) = &source
+            && let Some(value) = self.read_entry(source)?
+        {
+            return Ok(value);
+        }
+        if matches!(self.vault, Ok(None)) {
+            return Err(match &source {
+                Some(source) => missing(source),
+                None => SecretError::NoTarget {
+                    reference: reference.to_string(),
+                },
+            });
+        }
+        let read = LegacyRead {
+            reference: reference.to_string(),
+            target: source.as_ref().map(VaultSource::target),
+        };
+        if self.legacy.lock().insert(read) {
+            tracing::warn!(
+                %reference,
+                "read directly from Vault because its Credential Manager entry is missing (deprecated)"
+            );
+        }
+        self.resolve(reference).await
+    }
+
+    /// The value of a Credential Manager entry under the shared rule, without a trailing line
+    /// break; `Ok(None)` if there is no such entry.
+    fn read_entry(&self, source: &VaultSource) -> Result<Option<SecretString>, SecretError> {
+        let target = source.target();
+        let Some(value) = self.store.read(&target)? else {
+            return Ok(None);
+        };
+        let trimmed = value.expose().trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            return Err(SecretError::Empty { reference: target });
+        }
+        Ok(Some(if trimmed.len() == value.expose().len() {
+            value
+        } else {
+            SecretString::new(trimmed)
+        }))
     }
 
     /// Resolves a reference. Empty values are an error: no integration accepts an empty
@@ -114,6 +218,14 @@ impl Secrets {
             });
         }
         Ok(value)
+    }
+}
+
+/// The error of a missing entry under the shared rule.
+fn missing(source: &VaultSource) -> SecretError {
+    SecretError::Missing {
+        target: source.target(),
+        vault: source.display(),
     }
 }
 
@@ -367,6 +479,171 @@ mod tests {
             !e.to_string().contains("bad"),
             "the secret id is not echoed"
         );
+    }
+
+    #[tokio::test]
+    async fn empty_fields_read_the_standard_entry() {
+        let s = Secrets::with_env(
+            store_with(&[
+                ("apps/server/proxmox/api-scry/TOKEN_SECRET", "px-secret\r\n"),
+                ("apps/server/nas/api-scry/USERNAME", "scry"),
+                ("apps/server/blank/api-scry/TOKEN", "\n"),
+            ]),
+            None,
+            env(&[]),
+        );
+        let v = s
+            .resolve_field("proxmox", "cluster", "token_secret", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            v.expose(),
+            "px-secret",
+            "the line break at the end is removed"
+        );
+        let user = s
+            .resolve_field("synology", "nas", "username", None)
+            .await
+            .unwrap();
+        assert_eq!(user.expose(), "scry");
+        let e = s
+            .resolve_field("pbs", "backup", "token_secret", None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "missing");
+        assert_eq!(
+            e.to_string(),
+            "The entry \"apps/server/pbs/api-scry/TOKEN_SECRET\" is missing from the Windows \
+             Credential Manager. Castellan creates it from Vault \
+             (apps/server/pbs/api-scry#TOKEN_SECRET); without Castellan, store it by hand under \
+             Settings › Credentials."
+        );
+        assert_eq!(
+            s.resolve_field("kubernetes", "blank", "token", None)
+                .await
+                .unwrap_err()
+                .code(),
+            "empty"
+        );
+        // No standard: a name that cannot be part of a path, or a field without one.
+        assert_eq!(
+            s.resolve_field("kubernetes", "..", "token", None)
+                .await
+                .unwrap_err()
+                .code(),
+            "no-default"
+        );
+        assert_eq!(
+            s.resolve_field("glances", "nas", "password", None)
+                .await
+                .unwrap_err()
+                .code(),
+            "no-default"
+        );
+    }
+
+    #[tokio::test]
+    async fn vault_references_read_their_entry_without_vault() {
+        let s = Secrets::with_env(
+            store_with(&[("kv/scry/k3s/token", "k3s-token"), ("scry/x", "1")]),
+            None,
+            env(&[("T", "2")]),
+        );
+        let f = |r: &str| r.parse::<SecretRef>().unwrap();
+        let k = f("vault:kv/scry/k3s#token");
+        assert_eq!(
+            s.resolve_field("kubernetes", "k3s", "token", Some(&k))
+                .await
+                .unwrap()
+                .expose(),
+            "k3s-token"
+        );
+        let missing = f("vault:kv/scry/argo#token");
+        let e = s
+            .resolve_field("argocd", "argo", "token", Some(&missing))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "missing");
+        assert!(e.to_string().contains("\"kv/scry/argo/token\""), "{e}");
+        assert!(e.to_string().contains("(kv/scry/argo#token)"), "{e}");
+        let unnamed = f("vault:kv/scry argo#token");
+        assert_eq!(
+            s.resolve_field("argocd", "argo", "token", Some(&unnamed))
+                .await
+                .unwrap_err()
+                .code(),
+            "no-target"
+        );
+        // credman: and env: as before.
+        let c = f("credman:scry/x");
+        assert_eq!(
+            s.resolve_field("argocd", "a", "token", Some(&c))
+                .await
+                .unwrap()
+                .expose(),
+            "1"
+        );
+        let v = f("env:T");
+        assert_eq!(
+            s.resolve_field("argocd", "a", "token", Some(&v))
+                .await
+                .unwrap()
+                .expose(),
+            "2"
+        );
+        assert!(s.legacy_reads().is_empty());
+    }
+
+    /// While an entry is missing and `[vault]` is configured, Vault is read directly; an entry
+    /// that exists wins, and a default never goes to Vault.
+    #[tokio::test]
+    async fn vault_is_read_directly_only_as_a_transition() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/kv/data/scry/argo"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"data": {"token": "from-vault"}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let cfg = vault_config(&server, "token = \"env:VT\"\n");
+        let s = Secrets::with_env(
+            store_with(&[("kv/scry/k3s/token", "from-credman")]),
+            Some(&cfg),
+            env(&[("VT", "t")]),
+        );
+        let f = |r: &str| r.parse::<SecretRef>().unwrap();
+        let k = f("vault:kv/scry/k3s#token");
+        assert_eq!(
+            s.resolve_field("kubernetes", "k3s", "token", Some(&k))
+                .await
+                .unwrap()
+                .expose(),
+            "from-credman"
+        );
+        let a = f("vault:kv/scry/argo#token");
+        assert_eq!(
+            s.resolve_field("argocd", "argo", "token", Some(&a))
+                .await
+                .unwrap()
+                .expose(),
+            "from-vault"
+        );
+        assert_eq!(
+            s.legacy_reads(),
+            [LegacyRead {
+                reference: "vault:kv/scry/argo#token".into(),
+                target: Some("kv/scry/argo/token".into()),
+            }]
+        );
+        // The standard never asks Vault (the mock would see a second request).
+        let e = s
+            .resolve_field("argocd", "argo", "token", None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "missing");
+        assert!(!format!("{e} {e:?}").contains("from-vault"));
     }
 
     #[tokio::test]

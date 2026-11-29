@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Credentials from standard paths through the Windows Credential Manager
+
+- Credential fields of integrations may stay empty: Scry then reads the standard entry of the
+  Windows Credential Manager under the rule shared by the Latinum apps
+  (`<mount>/<path>/<FIELD>`, e.g. `apps/server/proxmox/api-scry/TOKEN_SECRET`); the standard
+  paths are one table in `scry_config::standard` (Proxmox VE, PBS, Komodo, Kubernetes, Argo CD,
+  Home Assistant, OPNsense, UniFi, Synology, authentik, Gitea, GitHub). `token_id` and the
+  Synology `username` are optional the same way; their checks apply only to a value that is set.
+- `vault:` references are read from the entry named after them, which Castellan fills from Vault.
+  Only while it is missing and `[vault]` is configured does Scry read Vault itself (deprecated,
+  shown as a warning under Diagnostics). A missing entry is named with its Vault source (German
+  and English).
+- App list `%LOCALAPPDATA%\Latinum\credentials\scry.json` for Castellan (format 1, sorted
+  ordinally by `target`): the entries Scry reads plus the update token, written at start and
+  after each reload when its content changes, atomically.
+- Settings: new area *Credentials* at the top of the page of the same name (rows with purpose,
+  entry, Vault source, state Present/Missing, *Store value…* with user `latinum`, *Check
+  again*); empty credential fields show "Default: <entry>" as placeholder (schema extension
+  `x-standard`). Scry writes entries outside `scry/` only for names of its own current app list.
+
 ### Automatic updates
 
 - New crate `scry-update`, after Tessera's updater: Scry looks for a new release on GitHub every

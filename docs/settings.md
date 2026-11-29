@@ -91,7 +91,7 @@ trust it (pinning its fingerprint).
 | Local sources | What each source found right now (Everything running or where Scry would start it, vaults with their number of notes and the ones that cannot be reached, number of applications), refreshed every few seconds. Web search engines (a list: add, edit, remove, move up and down), files (Everything path, excluded folders, text preview), applications (extra folders, hidden names), Obsidian (vault detection, more vaults, full text, excluded folders). Folders and Everything.exe can be chosen with "Browse …" in Windows' own dialog; in path lists only Enter ends an entry, so a comma can be part of a path |
 | Integrations | Homelab systems, one card per instance (this phase: web applications with health check) |
 | AI | Claude Code and Codex: for each, whether it was found, where and in which version (the saved settings are checked when the page opens, after saving and with "Check again"; Scry runs only `--version`), its path ("Browse …"), model and whether it is offered; default program, time limit, working folder, keeping sessions. In the Codex section: "Codex may read files" (off by default), with the warning that Codex can then read any file your account can read, including keys and other programs' credential files, and sends what it reads to the provider. A note says that Scry uses your own login of the official programs and never reads their credentials, and that every question uses your subscription. See [AI tools](ai.md) |
-| Credentials | Scry's entries in the Windows Credential Manager (`scry/…`): create, replace, delete; values are never shown. Other programs' entries are neither shown nor changeable |
+| Credentials | At the top the area **Credentials**, the same in every Latinum app: "Scry needs these entries in the Windows Credential Manager. Castellan creates them from Vault when its automatic sync is on. Without Castellan you can store a value here by hand." One row per entry of Scry's app list: purpose, entry name (monospace), source in Vault `<mount>/<path>#<field>` (dimmed), state **Present** (accent) or **Missing** (warning colour) and **Store value…** (masked input; writes the generic credential with user `latinum`, UTF-16LE; only names of Scry's current app list, the backend refuses others). **Check again** reads the states again; so do opening the page and storing. Below, Scry's own entries (`scry/…`, referenced as `credman:scry/…`): create, replace, delete. Values are never shown; other programs' entries are neither shown nor changeable |
 | Vault | Optional HashiCorp Vault for `vault:` references, with a connection check of the saved configuration (save edits first) |
 | Updates | Quick choice of what is offered (Off, Releases, Prereleases); a status card with the installed version, the version found (highlighted) or "up to date (checked …)", what the updater is doing (with a progress bar while downloading), the last error with a link to the release page, the access line (whether a token from `latinum/github/releases` is used, never the token; without one, the `cmdkey` command), "Check now", "Install x.y.z …" and "Release page"; the check interval. "Install …", the tray entry and the notification open a confirmation with the installed and the new version and the release notes; a copy not installed with the MSI (or running elevated) gets the release page instead. See [installation](installation.md#automatic-updates) |
 | Diagnostics | Problems in `scry.toml` with line and key |
@@ -101,13 +101,18 @@ trust it (pinning its fingerprint).
 ## Credentials in forms
 
 A field that needs a credential holds a reference, never the value: choose where the value is
-kept and its name there.
+kept and its name there. Left empty, a field with a standard reads the standard entry of the
+Windows Credential Manager and shows it as placeholder: "Default: apps/server/proxmox/api-scry/TOKEN_SECRET"
+(German "Standard: …"; `{name}` is replaced by the entry's name, see
+[standard paths](integrations.md#standard-paths-of-the-credentials)). The text fields `token_id`
+(Proxmox VE, Backup Server) and `username` (Synology) show their standard the same way. Once a
+source is chosen, the field shows an example name for it instead.
 
 | Source | Name | Where the value comes from |
 |---|---|---|
 | Windows Credential Manager (default) | e.g. `scry/proxmox` | The generic credential of that name in Windows' own credential store. **Store value…** creates it; it appears only for names that start with `scry/`, because Scry writes no other entries. The page "Credentials" lists, replaces and deletes them. |
 | Environment variable | e.g. `SCRY_PROXMOX_TOKEN` (letters, digits, `_`) | A Windows environment variable of the Scry process, read at start; restart Scry after changing it. |
-| HashiCorp Vault | e.g. `kv/scry/proxmox#token` | A field of a KV secret; needs the connection on the page "Vault". The Vault connection's own token and secret ID cannot come from Vault, so the field offers only the other two sources. |
+| HashiCorp Vault | e.g. `apps/server/proxmox/api-scry#TOKEN` | A field of a KV secret. Scry reads the Credential Manager entry named after it (`apps/server/proxmox/api-scry/TOKEN`), which Castellan fills; the entry is listed in the area "Credentials". Only while it is missing and the page "Vault" is set up does Scry read Vault itself (deprecated). The Vault connection's own token and secret ID cannot come from Vault, so the field offers only the other two sources. |
 
 A name that does not fit the source is shown as a problem at the field at once; choosing another
 source does not carry over a name that does not fit it. When saving is refused, the status line

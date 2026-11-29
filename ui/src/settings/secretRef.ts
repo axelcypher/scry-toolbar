@@ -13,6 +13,24 @@ export function secretSchemes(type: string): SecretScheme[] {
   return type === 'Vault' ? ['credman', 'env'] : [...SCHEMES];
 }
 
+/**
+ * The Credential Manager entry an empty credential field reads: its standard source in Vault
+ * (`apps/server/{name}/api-scry#TOKEN`) with the instance name, `#` becoming `/`
+ * (`apps/server/k3s/api-scry/TOKEN`), as `scry_config::standard`. `{name}` stays while the
+ * name is still empty; `null` for a name that cannot be part of a path (no standard then).
+ */
+export function standardTarget(standard: string, name: string): string | null {
+  let source = standard;
+  if (standard.includes('{name}')) {
+    const n = name.trim();
+    if (n !== '') {
+      if (n === '.' || n === '..' || !/^[A-Za-z0-9_.-]+$/.test(n)) return null;
+      source = standard.replace('{name}', n);
+    }
+  }
+  return source.replace('#', '/');
+}
+
 /** Splits a reference; a value without a known source gives `scheme: null`. */
 export function splitSecretRef(value: string): { scheme: SecretScheme | null; rest: string } {
   const i = value.indexOf(':');

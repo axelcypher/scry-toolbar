@@ -308,7 +308,10 @@ impl ArgoCd {
         &self,
         builder: RequestBuilder,
     ) -> Result<(RequestBuilder, SecretString), ProviderError> {
-        let token = self.ctx.secret(&self.cfg.token).await?;
+        let token = self
+            .ctx
+            .credential(&self.cfg, "token", self.cfg.token.as_ref())
+            .await?;
         // The bare token as well: an error message may echo it without the scheme.
         self.http.set_secret("argocd-token", token.expose());
         self.guard.check(&token, &self.ctx)?;

@@ -249,7 +249,10 @@ impl Unifi {
     /// The API key; `Err` with the remembered rejection while the console's last refusal of
     /// it is recent (see [`SignInGuard`]).
     async fn key(&self) -> Result<SecretString, ProviderError> {
-        let key = self.ctx.secret(&self.cfg.api_key).await?;
+        let key = self
+            .ctx
+            .credential(&self.cfg, "api_key", self.cfg.api_key.as_ref())
+            .await?;
         self.guard.check(&key, &self.ctx)?;
         Ok(key)
     }

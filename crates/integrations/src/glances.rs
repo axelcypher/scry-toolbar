@@ -245,7 +245,10 @@ impl Glances {
         let (Some(user), Some(password)) = (&self.cfg.username, &self.cfg.password) else {
             return Ok(None);
         };
-        let password = self.ctx.secret(password).await?;
+        let password = self
+            .ctx
+            .credential(&self.cfg, "password", Some(password))
+            .await?;
         // The bare password is removed from errors too, not only the encoded header.
         self.http.set_secret("glances-password", password.expose());
         Ok(Some(common::basic_auth(user, password.expose())))

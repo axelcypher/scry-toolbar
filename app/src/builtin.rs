@@ -266,6 +266,7 @@ mod tests {
             data_dir: "C:/data".into(),
             cache_dir: "C:/cache".into(),
             log_dir: "C:/logs".into(),
+            credentials_dir: "C:/cred".into(),
         }
     }
 

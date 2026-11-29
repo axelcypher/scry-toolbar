@@ -261,6 +261,8 @@ pub fn run() -> Result<(), StartError> {
             commands::secrets_list,
             commands::secrets_set,
             commands::secrets_delete,
+            commands::credentials_list,
+            commands::credentials_set,
             commands::vault_health,
             commands::integration_check,
             commands::twitch_state,
@@ -307,6 +309,7 @@ pub fn run() -> Result<(), StartError> {
                 Err(e) => tracing::error!(error = %e, "hotkeys unavailable"),
             }
             reload::register_providers(&handle, &state);
+            reload::publish_app_list(&state, &state.config());
             status::forward(&handle, &state);
             ipc::start(&handle, state.ipc_shutdown.clone());
             reload::register_hotkey(&state);

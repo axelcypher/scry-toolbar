@@ -40,7 +40,7 @@ scry.exe (resident, tray)                         scryctl.exe (CLI)
 | `scry-common` | – | Paths, logging (rolling files), redaction of URLs, headers and known secret values. |
 | `scry-config` | – | Configuration model, defaults, tolerant loading with diagnostics, validation, JSON schema, live reload. |
 | `scry-net` | common, config | HTTP client per system: timeouts, retries of idempotent requests, TLS trust (Windows store, CA file, pinning), response size limits, classified errors without secrets. |
-| `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2), environment. |
+| `scry-secrets` | common, config, net | `SecretRef` resolution: Windows Credential Manager, HashiCorp Vault (KV v2, transition), environment; standard entries of credential fields; the app list for Castellan. |
 | `scry-core` | common, config, net, secrets | Domain model, keyword routing, ranking with frecency, concurrent streaming search, action policy, confirmation, audit log, history. |
 | `scry-win` | config, core | Win32: shell, clipboard, global hotkey, focus, fullscreen detection, monitors, autostart, theme, notifications (toasts), starting a program with the user's normal rights through Explorer (`unelevated`). |
 | `scry-local` | config, core, win (Windows only) | Local providers: applications, files (Everything), Obsidian, calculator, web search, system commands, windows, recently copied. Platform-neutral logic behind small traits (`AppCatalog`, `FileIndex`, `SystemControl`, `WindowSource`), Windows backends in `*_win.rs`. |
@@ -127,6 +127,19 @@ Resolved values are `SecretString`s (wiped on drop, no `Display`, redacted `Debu
 buffers of the Credential Manager are wiped too (buffers inside the HTTP stack are not). `scry_net::Http` knows the
 secrets of its connection and removes them from every error, together with the URL (query
 parameters) of failed requests.
+
+Credential fields of integrations are optional and go through `Secrets::resolve_field` (called as
+`Ctx::credential` / `Ctx::credential_text`): empty reads the standard entry of the Credential
+Manager, `vault:` the entry named after the reference (`<mount>/<path>/<FIELD>`, the rule shared
+by the Latinum apps); `credman:`/`env:` resolve as before. Scry does not read Vault for these:
+Castellan fills the entries. Only while a `vault:` entry is missing and `[vault]` is configured
+does Scry read Vault itself (deprecated; `Secrets::legacy_reads` becomes a warning on the page
+"Diagnostics"). The standard paths are one table, `scry_config::standard` (also the schema's
+`x-standard`, kept equal by a test). `scry_secrets::app_list` writes the app list
+`%LOCALAPPDATA%\Latinum\credentials\scry.json` (`Paths::credentials_dir`) at start and after
+each applied reload (`reload::publish_app_list`), only when its content changes and atomically;
+it lists the rows of the settings area "Credentials" and stores a hand-typed value only under a
+name of the current list (user `latinum`).
 
 ## Status hub *(phase 4)*
 

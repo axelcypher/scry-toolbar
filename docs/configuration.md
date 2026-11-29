@@ -126,8 +126,12 @@ addresses (`http`, `https`); they cannot start programs or open local files.
 
 ## `[vault]`
 
-Optional. Enables `vault:` references. Without this section such references fail with a clear
-message, and everything else keeps working.
+Optional and **deprecated** (a transition). Scry reads `vault:` references from the Windows
+Credential Manager, from the entries Castellan fills from Vault (see [Secrets](#secrets)). Only
+while such an entry is missing does Scry read Vault itself through this section; each reference
+read that way is listed as a warning on the page "Diagnostics". Standard entries (empty fields)
+never go to Vault directly. Without this section a missing entry fails with a clear message, and
+everything else keeps working.
 
 | Key | Default | Description |
 |---|---|---|
@@ -306,8 +310,8 @@ A Proxmox VE cluster or single node. Keyword `px`.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address of the web interface, e.g. `https://pve.example.internal:8006`. |
-| `token_id` | required | API token id `user@realm!tokenname`. |
-| `token_secret` | required | Secret reference of the token. |
+| `token_id` | standard | API token id `user@realm!tokenname`; empty reads the standard entry. |
+| `token_secret` | standard | Secret reference of the token; empty reads the standard entry. |
 | `include_templates` | `false` | Also list VM and container templates. |
 
 ### `pbs`
@@ -317,8 +321,8 @@ A Proxmox Backup Server. Keyword `pbs`; polled every 60 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address, e.g. `https://pbs.example.internal:8007`. |
-| `token_id` | required | API token id `user@realm!tokenname`. |
-| `token_secret` | required | Secret reference of the token. |
+| `token_id` | standard | API token id `user@realm!tokenname`; empty reads the standard entry. |
+| `token_secret` | standard | Secret reference of the token; empty reads the standard entry. |
 | `datastores` | `[]` | Datastores to show; all when empty. |
 | `max_backup_age` | `"26h"` | 1h–30d. A backup group whose newest snapshot is older is overdue. |
 
@@ -329,8 +333,8 @@ A Komodo core. Keyword `ko`.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address, e.g. `https://komodo.example.internal`. |
-| `api_key` | required | Secret reference of the API key. |
-| `api_secret` | required | Secret reference of the API secret. |
+| `api_key` | standard | Secret reference of the API key; empty reads the standard entry. |
+| `api_secret` | standard | Secret reference of the API secret; empty reads the standard entry. |
 
 ### `docker`
 
@@ -362,7 +366,7 @@ cluster CA goes into `tls.ca_file`.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address of the API server, e.g. `https://k3s.example.internal:6443`. |
-| `token` | required | Secret reference of a service account's bearer token. |
+| `token` | standard | Secret reference of a service account's bearer token; empty reads the standard entry. |
 | `namespaces` | `[]` | Namespaces to show; all when empty. Empty names are ignored (warning). |
 
 ### `argocd`
@@ -372,7 +376,7 @@ An Argo CD instance. Keyword `argo`.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address, e.g. `https://argocd.example.internal`. |
-| `token` | required | Secret reference of an API token (account with the `apiKey` capability). |
+| `token` | standard | Secret reference of an API token (account with the `apiKey` capability); empty reads the standard entry. |
 
 ### `homeassistant`
 
@@ -381,7 +385,7 @@ A Home Assistant instance. Keyword `ha`.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address, e.g. `https://ha.example.internal:8123`. |
-| `token` | required | Secret reference of a long-lived access token. Area names need an administrator's token. |
+| `token` | standard | Secret reference of a long-lived access token. Area names need an administrator's token; empty reads the standard entry. |
 | `domains` | common ones | Entity domains to search (`light`, `switch`, `climate`, …); lower-case letters, digits, `_` and `-`. Empty: light, switch, fan, cover, climate, media_player, scene, script, automation, input_boolean, lock, vacuum. |
 | `status_entities` | `[]` | Entity IDs whose state is part of the status, e.g. `binary_sensor.nas_online`. |
 
@@ -392,8 +396,8 @@ An OPNsense firewall. Keyword `fw`; polled every 60 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address of the web interface, e.g. `https://fw.example.internal`. |
-| `api_key` | required | Secret reference of the API key. |
-| `api_secret` | required | Secret reference of the API secret. |
+| `api_key` | standard | Secret reference of the API key; empty reads the standard entry. |
+| `api_secret` | standard | Secret reference of the API secret; empty reads the standard entry. |
 
 ### `unifi`
 
@@ -402,7 +406,7 @@ A UniFi Network application on a UniFi OS console. Keyword `unifi`; polled every
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address of the console, e.g. `https://unifi.example.internal`. |
-| `api_key` | required | Secret reference of an Integration API key. |
+| `api_key` | standard | Secret reference of an Integration API key; empty reads the standard entry. |
 | `site` | `"default"` | Site whose devices and clients are shown: internal reference, name or ID. |
 
 ### `synology`
@@ -412,8 +416,8 @@ A Synology NAS through the DSM Web API. Keyword `nas`; polled every 60 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address of DSM, e.g. `https://nas.example.internal:5001`. |
-| `username` | required | A DSM account without two-factor sign-in; volumes and drives need an administrator. |
-| `password` | required | Secret reference of its password. |
+| `username` | standard | A DSM account without two-factor sign-in; volumes and drives need an administrator. Empty reads the standard entry. |
+| `password` | standard | Secret reference of its password; empty reads the standard entry. |
 
 ### `vault`
 
@@ -430,7 +434,7 @@ An authentik instance. Keyword `auth`; polled every 60 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address, e.g. `https://auth.example.internal`. |
-| `token` | required | Secret reference of an API token of a user who may view applications and outposts. |
+| `token` | standard | Secret reference of an API token of a user who may view applications and outposts; empty reads the standard entry. |
 
 ### `uptime_kuma`
 
@@ -460,7 +464,7 @@ A Gitea or Forgejo server. Keyword `git`; polled every 120 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Address, e.g. `https://git.example.internal`. |
-| `token` | required | Secret reference of an access token with the scope `repository: Read`. |
+| `token` | standard | Secret reference of an access token with the scope `repository: Read`; empty reads the standard entry. |
 | `owners` | `[]` | Users or organisations whose repositories are listed; all the token sees when empty. Empty names are ignored (warning). |
 
 ### `github`
@@ -471,7 +475,7 @@ every 300 s.
 | Key | Default | Description |
 |---|---|---|
 | `url` | github.com | API address of a GitHub Enterprise Server, e.g. `https://ghe.example.internal/api/v3`. |
-| `token` | required | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`). |
+| `token` | standard | Secret reference of a fine-grained token (Metadata and Actions: Read) or a classic one (`repo`); empty reads the standard entry. |
 | `owners` | `[]` | Users or organisations whose repositories are listed; all the token may access when empty. Empty names are ignored (warning). |
 
 ### `twitch`
@@ -493,13 +497,35 @@ store.
 
 ## Secrets
 
-Credentials never appear in `scry.toml`. A field that needs one holds a reference:
+Credentials never appear in `scry.toml`. A credential field of an integration is either left
+empty (the standard) or holds a reference:
 
-| Reference | Source |
+| Field | Source |
 |---|---|
-| `credman:<name>` | Windows Credential Manager, generic credential `<name>`. Store it in the settings window (page "Credentials"), with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. |
-| `vault:<mount>/<path>#<field>` | Field of a KV v2 secret in Vault. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. The mount is the first path segment; KV mounts with several segments (`team/kv`) are not supported yet. |
-| `env:<NAME>` | Environment variable of the Scry process. |
+| empty | **Standard:** the entry of the Windows Credential Manager named after the integration's standard path in Vault (table in [Homelab integrations](integrations.md#standard-paths-of-the-credentials)), e.g. `apps/server/proxmox/api-scry/TOKEN_SECRET`. Part of the app list. A type without a standard (Glances, Traefik) needs a reference. |
+| `vault:<mount>/<path>#<field>` | **Own path:** the Credential Manager entry `<mount>/<path>/<field>`, which Castellan fills from exactly this Vault path. Part of the app list. `vault:kv/scry/proxmox#secret` and `vault:kv/data/scry/proxmox#secret` mean the same. Mount, path and field may only contain letters, digits, `_`, `.` and `-`; the entry name has at most 256 characters. |
+| `credman:<name>` | Any generic credential `<name>`, kept by hand: in the settings window (page "Credentials", own entries `scry/…`), with `scryctl secrets set <name>` ([scryctl](scryctl.md)), or with `cmdkey /generic:<name> /user:scry /pass`. Not part of the app list. |
+| `env:<NAME>` | Environment variable of the Scry process. Not part of the app list. |
+
+**The shared rule (all Latinum apps).** Entry name = `<mount>/<path>/<FIELD>`, user name
+`latinum`, the value in the password field as UTF-16LE (read: UTF-16LE or UTF-8, a line break at
+the end is removed). Several apps that use the same Vault field read the same entry. The update
+token keeps its name `latinum/github/releases` (Vault `apps/extern/github/latinum-releases-read#TOKEN`).
+
+**App list.** Scry writes the entries it reads under this rule to
+`%LOCALAPPDATA%\Latinum\credentials\scry.json` (format 1: `app`, `displayName` and
+`credentials` with `target`, `mount`, `path`, `field` and `purpose`, sorted by `target` in
+ordinal order, at most 128 entries and 64 KB): every empty field with a standard and every
+`vault:` reference of the enabled integrations, and always the update token. It is written at
+start and after each reload of the configuration, only when its content changes, and atomically;
+a failure is only logged. Castellan reads every app list and fills the entries from Vault. Without
+Castellan, the settings page "Credentials" shows which entries are missing and stores a value by
+hand.
+
+A missing entry is named with its source: "The entry "apps/server/proxmox/api-scry/TOKEN_SECRET"
+is missing from the Windows Credential Manager. Castellan creates it from Vault
+(apps/server/proxmox/api-scry#TOKEN_SECRET); without Castellan, store it by hand under Settings ›
+Credentials." Scry itself reads Vault only as the transition described under [`[vault]`](#vault).
 
 Anything else is rejected, so a pasted token never ends up in the file by accident ("this looks
 like a secret written directly into the configuration"). Resolved secrets are held in memory only

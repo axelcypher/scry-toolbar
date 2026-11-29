@@ -23,6 +23,21 @@ pub enum SecretError {
         field: String,
         available: String,
     },
+    #[error(
+        "The entry \"{target}\" is missing from the Windows Credential Manager. Castellan creates \
+         it from Vault ({vault}); without Castellan, store it by hand under Settings › Credentials."
+    )]
+    Missing { target: String, vault: String },
+    #[error(
+        "{field} is empty and has no default here (the instance name cannot be part of a Vault \
+         path); enter a reference such as \"credman:<name>\""
+    )]
+    NoDefault { field: String },
+    #[error(
+        "{reference} cannot be named in the Windows Credential Manager (mount, path and field \
+         allow only letters, digits, '_', '.' and '-', the name at most 256 characters)"
+    )]
+    NoTarget { reference: String },
     #[error("{reference}: the value is empty")]
     Empty { reference: String },
     #[error("the stored value is neither UTF-8 nor UTF-16 text")]
@@ -46,6 +61,9 @@ impl SecretError {
             Self::VaultLogin(_) => "vault-login",
             Self::Vault(_) => "vault-unreachable",
             Self::MissingField { .. } => "missing-field",
+            Self::Missing { .. } => "missing",
+            Self::NoDefault { .. } => "no-default",
+            Self::NoTarget { .. } => "no-target",
             Self::Empty { .. } => "empty",
             Self::Encoding => "encoding",
             Self::TooLarge { .. } => "too-large",

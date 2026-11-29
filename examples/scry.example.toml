@@ -30,8 +30,10 @@ confirm = "dangerous"       # "dangerous", "changes" or "never"
 audit_log = true
 audit_retention = "90d"
 
-# Optional: secrets from HashiCorp Vault (KV v2). The AppRole secret id itself lives in the
-# Windows Credential Manager: scryctl secrets set scry/vault-secret-id
+# Deprecated transition: Scry reads credentials from the Windows Credential Manager (entries
+# Castellan fills from Vault). Only while the entry of a `vault:` reference is missing does it read
+# Vault itself through this section. The AppRole secret id itself lives in the Windows Credential
+# Manager: scryctl secrets set scry/vault-secret-id
 [vault]
 url = "https://vault.example.internal"
 auth = "approle"
@@ -107,3 +109,9 @@ url = "https://192.0.2.10:8006"
 description = "Proxmox VE web interface"
 # Self-signed certificate on an IP address: trust exactly this certificate.
 tls = { fingerprint_sha256 = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89" }
+
+# Credential fields left empty read the standard entries of the Windows Credential Manager
+# (here apps/server/proxmox/api-scry/TOKEN_ID and …/TOKEN_SECRET), see docs/integrations.md.
+# [[integrations.proxmox]]
+# name = "cluster"
+# url = "https://pve.example.internal:8006"

@@ -113,6 +113,16 @@ export interface CredentialInfo {
   comment: string | null;
 }
 
+/** An entry of Scry's app list for Castellan with its state; never a value. */
+export interface CredentialRow {
+  /** Name of the entry in the Windows Credential Manager. */
+  target: string;
+  /** Source in Vault: `<mount>/<path>#<field>`. */
+  source: string;
+  purpose: string;
+  present: boolean;
+}
+
 export interface CertificateInfo {
   fingerprint_sha256: string;
   chain_length: number;
@@ -187,6 +197,11 @@ export interface JsonSchema {
   'x-path'?: 'folder' | 'program' | 'relative';
   /** Scry's mark for durations: the range the loader accepts (`["100ms", "30s"]`). */
   'x-range'?: [string, string];
+  /**
+   * Scry's mark for credential fields: the standard source in Vault (`apps/server/{name}/api-scry#TOKEN`,
+   * `{name}` for the instance name); empty reads the Credential Manager entry named after it.
+   */
+  'x-standard'?: string;
 }
 
 /** What the local sources found (the "local sources" page). */
@@ -207,6 +222,10 @@ export const settingsApi = {
   listSecrets: (): Promise<CredentialInfo[]> => invoke('secrets_list'),
   setSecret: (target: string, value: string): Promise<void> => invoke('secrets_set', { target, value }),
   deleteSecret: (target: string): Promise<boolean> => invoke('secrets_delete', { target }),
+  /** The entries Scry needs under the shared rule (its app list for Castellan), with their state. */
+  listCredentials: (): Promise<CredentialRow[]> => invoke('credentials_list'),
+  /** Stores a value typed by hand under an entry of that list (anything else is refused). */
+  setCredential: (target: string, value: string): Promise<void> => invoke('credentials_set', { target, value }),
   vaultHealth: (): Promise<VaultHealth> => invoke('vault_health'),
   /** Asks the saved integration `name` of type `kind` once. */
   checkIntegration: (kind: string, name: string): Promise<ConnectionReport> => invoke('integration_check', { kind, name }),

@@ -108,6 +108,51 @@ impl SetupFailure {
     }
 }
 
+/// Warnings for the `vault:` references Scry read from Vault itself because their Credential
+/// Manager entry was missing (deprecated, see [`scry_secrets::Secrets::legacy_reads`]).
+pub fn legacy_vault_diagnostics(secrets: &scry_secrets::Secrets) -> Vec<Diagnostic> {
+    secrets
+        .legacy_reads()
+        .into_iter()
+        .map(|read| {
+            let mut args = BTreeMap::new();
+            args.insert("reference", read.reference.clone());
+            let (code, message) = match &read.target {
+                Some(target) => {
+                    args.insert("target", target.clone());
+                    (
+                        "vault-legacy-read",
+                        format!(
+                            "{} is read directly from Vault because the entry \"{target}\" is \
+                             missing from the Windows Credential Manager; this is deprecated: let \
+                             Castellan create the entry or store it under Settings › Credentials",
+                            read.reference
+                        ),
+                    )
+                }
+                None => (
+                    "vault-legacy-read-unnamed",
+                    format!(
+                        "{} is read directly from Vault (deprecated): the reference cannot be named \
+                         in the Windows Credential Manager; use a path of letters, digits, '_', \
+                         '.' and '-'",
+                        read.reference
+                    ),
+                ),
+            };
+            Diagnostic {
+                severity: Severity::Warning,
+                path: "vault".to_owned(),
+                line: None,
+                message,
+                code: Some(code),
+                effects: Vec::new(),
+                args,
+            }
+        })
+        .collect()
+}
+
 /// The providers and status sources of a configuration.
 #[derive(Default)]
 pub struct Built {
@@ -429,6 +474,39 @@ pub async fn check_connection(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn legacy_vault_reads_become_warnings() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(path("/v1/kv/data/scry/argo"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"data": {"token": "t"}}
+            })))
+            .mount(&server)
+            .await;
+        let text = format!("[vault]\nurl = \"{}\"\ntoken = \"env:VT\"\n", server.uri());
+        let vault = scry_config::load_str(&text).config.vault;
+        let env: scry_secrets::EnvLookup = Arc::new(|n| (n == "VT").then(|| "x".to_owned()));
+        let secrets = scry_secrets::Secrets::with_env(
+            Arc::new(scry_secrets::MemoryStore::default()),
+            vault.as_ref(),
+            env,
+        );
+        assert!(legacy_vault_diagnostics(&secrets).is_empty());
+        let r: scry_config::SecretRef = "vault:kv/scry/argo#token".parse().unwrap();
+        secrets
+            .resolve_field("argocd", "a", "token", Some(&r))
+            .await
+            .unwrap();
+        let d = legacy_vault_diagnostics(&secrets);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].code, Some("vault-legacy-read"));
+        assert_eq!(d[0].args["target"], "kv/scry/argo/token");
+        assert_eq!(d[0].severity, Severity::Warning);
+        assert!(!d[0].message.contains("\"t\""), "{}", d[0].message);
+    }
+
     use super::*;
     use scry_secrets::{MemoryStore, Secrets};
 

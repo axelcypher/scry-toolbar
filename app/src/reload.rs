@@ -98,6 +98,7 @@ pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
         &state.paths.data_dir,
     ));
     *state.secrets.write() = Secrets::new(state.store.clone(), config.vault.as_ref());
+    publish_app_list(state, &config);
     if let Some(updater) = state.updater.get() {
         updater.configure(config.update.clone());
     }
@@ -105,6 +106,14 @@ pub fn apply(app: &AppHandle, state: &Arc<AppState>, loaded: Loaded) {
     register_hotkey(state);
     sync_autostart(state, &config);
     refresh_appearance(app, state);
+}
+
+/// Writes the app list of the credentials (`scry.json`) for Castellan if its content changed
+/// (see `scry_secrets::app_list`). Runs at start and after every applied reload; a failure is
+/// only logged.
+pub fn publish_app_list(state: &AppState, config: &Config) {
+    let german = appearance::ui_state(state).language == "de";
+    scry_secrets::app_list::publish(Some(&state.paths.credentials_dir), config, german);
 }
 
 /// Brings the autostart entry in line with the configuration and remembers the result for the

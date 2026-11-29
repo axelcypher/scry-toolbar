@@ -115,6 +115,7 @@ impl AppState {
                 .iter()
                 .map(scry_integrations::SetupFailure::diagnostic),
         );
+        out.extend(scry_integrations::legacy_vault_diagnostics(&self.secrets()));
         out
     }
 }

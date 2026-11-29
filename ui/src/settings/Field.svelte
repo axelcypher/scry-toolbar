@@ -10,7 +10,7 @@
   import { formContext } from './context';
   import { durationMs, durationText, joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
   import { choicesOf, detectedOf } from './rules';
-  import { secretRefProblem, secretSchemes, splitSecretRef, type SecretScheme } from './secretRef';
+  import { secretRefProblem, secretSchemes, splitSecretRef, standardTarget, type SecretScheme } from './secretRef';
   import { tx } from './texts';
 
   let {
@@ -19,6 +19,7 @@
     value = $bindable(),
     root,
     found,
+    entryName = '',
   }: {
     info: FieldInfo;
     type: string;
@@ -26,6 +27,8 @@
     root: JsonSchema;
     /** A value the page found for this field (overrides what rules.ts knows). */
     found?: string | null | undefined;
+    /** Name of the entry the field belongs to (for the standard entry of a credential field). */
+    entryName?: string;
   } = $props();
 
   const lang = $derived(language());
@@ -42,16 +45,23 @@
   const label = $derived(fieldLabel(type, info.key, lang));
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
+  // A credential field left empty reads the standard entry of the Credential Manager.
+  const standard = $derived(info.standard === undefined ? undefined : standardTarget(info.standard, entryName));
+  const standardText = $derived(
+    standard === undefined ? null : standard === null ? tx('credential.no-default') : tx('credential.default', { name: standard }),
+  );
   // An empty field shows what applies: the default, or "off" where an empty text switches the
   // feature off and the field holds that empty text.
   const placeholder = $derived(
-    info.emptyDisables && value === ''
-      ? tx('empty.off')
-      : info.default !== undefined && typeof info.default !== 'object'
-        ? String(info.default)
-        : detected
-          ? tx('detected.short')
-          : tx('optional.unset'),
+    standardText !== null
+      ? standardText
+      : info.emptyDisables && value === ''
+        ? tx('empty.off')
+        : info.default !== undefined && typeof info.default !== 'object'
+          ? String(info.default)
+          : detected
+            ? tx('detected.short')
+            : tx('optional.unset'),
   );
 
   // Text-like fields edit a string; empty means "not set" (the file keeps the default), except
@@ -300,7 +310,13 @@
           aria-required={info.required}
           aria-invalid={secretProblem !== null}
           value={rest}
-          placeholder={scheme === 'vault' ? 'kv/scry/name#token' : scheme === 'env' ? 'SCRY_NAME_TOKEN' : 'scry/name'}
+          placeholder={standardText !== null && chosenScheme === null
+            ? standardText
+            : scheme === 'vault'
+              ? 'kv/scry/name#token'
+              : scheme === 'env'
+                ? 'SCRY_NAME_TOKEN'
+                : 'scry/name'}
           onchange={(e) => setSecretRef(scheme, e.currentTarget.value)}
         />
         {#if storable}
@@ -477,7 +493,9 @@
       <p class="help">{tx('detected')}&nbsp;<code class="found">{detected}</code></p>
     {/if}
     {#if help}<p class="help">{help}</p>{/if}
-    {#if info.field.kind === 'secret'}<p class="help">{tx(`secret.about.${scheme}`)}</p>{/if}
+    {#if info.field.kind === 'secret'}
+      <p class="help">{tx(standardText !== null && rest === '' ? 'secret.about.standard' : `secret.about.${scheme}`)}</p>
+    {/if}
     {#if storing}
       <div class="store">
         <input type="password" autocomplete="off" bind:value={secretValue} placeholder={tx('secret.value')} aria-label={tx('secret.value')} />

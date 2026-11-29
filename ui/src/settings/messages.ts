@@ -77,6 +77,10 @@ export const diagnosticTexts: Record<string, string> = {
   'streamlink-path-not-exe': '{path} ist kein Programm (.exe); Streamlink wird im PATH gesucht',
   'service-icon-url': 'Das Symbol „{icon}“ ist keine https://-Bildadresse; angezeigt wird die Weltkugel',
   'integration-setup': '{system} „{name}“ lässt sich nicht einrichten: {detail}',
+  'vault-legacy-read':
+    '{reference} wird direkt aus Vault gelesen, weil der Eintrag „{target}“ im Windows-Tresor fehlt; das ist veraltet: Castellan den Eintrag anlegen lassen oder unter Einstellungen › Zugangsdaten speichern',
+  'vault-legacy-read-unnamed':
+    '{reference} wird direkt aus Vault gelesen (veraltet): Der Verweis lässt sich im Windows-Tresor nicht benennen; einen Pfad aus Buchstaben, Ziffern, „_“, „.“ und „-“ verwenden',
 };
 
 /** What Scry does about a problem, appended to the diagnostic. */
@@ -92,6 +96,7 @@ export const effectTexts: Record<string, string> = {
 /** Errors of the settings commands by code; `{detail}` is the backend's English text. */
 export const commandErrorTexts: Record<string, string> = {
   'foreign-credential': 'Hier lassen sich nur Einträge ändern, deren Name mit „scry/“ beginnt.',
+  'unlisted-credential': 'Speichern lässt sich hier nur ein Eintrag aus der Liste dieser Seite.',
   'https-only': 'Nur https://-Adressen haben ein Zertifikat.',
   'invalid-url': 'Keine gültige Adresse ({detail}).',
   'vault-not-configured': 'Vault ist nicht eingerichtet; geprüft wird die gespeicherte Konfiguration.',
@@ -107,6 +112,9 @@ export const commandErrorTexts: Record<string, string> = {
   'secret.vault-login': 'Die Anmeldung bei Vault ist fehlgeschlagen ({detail}).',
   'secret.vault-unreachable': 'Vault ist nicht erreichbar ({detail}).',
   'secret.missing-field': 'Das Feld fehlt im Geheimnis ({detail}).',
+  'secret.missing': 'Ein Eintrag fehlt im Windows-Tresor ({detail}).',
+  'secret.no-default': 'Das Feld ist leer und hat hier keinen Standard ({detail}).',
+  'secret.no-target': 'Der Vault-Verweis lässt sich im Windows-Tresor nicht benennen ({detail}).',
   'secret.empty': 'Der Wert ist leer ({detail}).',
   'secret.encoding': 'Der gespeicherte Wert ist weder UTF-8- noch UTF-16-Text.',
   'secret.too-large': 'Das Geheimnis ist zu lang ({detail}).',

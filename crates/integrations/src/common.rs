@@ -10,10 +10,10 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
-use scry_config::{CommonFields, HttpUrl, SecretRef};
+use scry_config::{CommonFields, HttpUrl, Integration, SecretRef};
 use scry_core::{Badge, Icon, Item, ProviderError, ProviderInfo, Tone};
 use scry_net::{ErrorKind, Http, HttpOptions, NetError, RetryPolicy};
-use scry_secrets::{SecretString, Secrets};
+use scry_secrets::{SecretError, SecretString, Secrets};
 use serde::{Deserialize, Deserializer};
 use tokio::time::Instant;
 
@@ -44,7 +44,65 @@ impl Ctx {
         self.secrets
             .resolve(reference)
             .await
-            .map_err(ProviderError::from)
+            .map_err(|e| self.secret_error(e))
+    }
+
+    /// Resolves the credential field `field` of an integration entry: empty reads the standard
+    /// entry of the Windows Credential Manager, a `vault:` reference the entry named after it
+    /// (see [`Secrets::resolve_field`]).
+    pub async fn credential<T: Integration>(
+        &self,
+        entry: &T,
+        field: &str,
+        reference: Option<&SecretRef>,
+    ) -> Result<SecretString, ProviderError> {
+        self.secrets
+            .resolve_field(T::KIND, entry.common().name, field, reference)
+            .await
+            .map_err(|e| self.secret_error(e))
+    }
+
+    /// A text field with a standard (`token_id`, `username`): its value, or the standard entry
+    /// of the Windows Credential Manager when it is empty.
+    pub async fn credential_text<T: Integration>(
+        &self,
+        entry: &T,
+        field: &str,
+        value: Option<&str>,
+    ) -> Result<String, ProviderError> {
+        match value {
+            Some(v) => Ok(v.to_owned()),
+            None => Ok(self
+                .credential(entry, field, None)
+                .await?
+                .expose()
+                .to_owned()),
+        }
+    }
+
+    /// A secret error for the user, in German where the code has a German text.
+    fn secret_error(&self, e: SecretError) -> ProviderError {
+        let german = match &e {
+            _ if !self.german => None,
+            SecretError::Missing { target, vault } => Some(format!(
+                "Eintrag „{target}“ fehlt im Windows-Tresor. Castellan legt ihn aus Vault an \
+                 ({vault}); ohne Castellan unter Einstellungen › Zugangsdaten von Hand speichern."
+            )),
+            SecretError::NoDefault { field } => Some(format!(
+                "{field} ist leer und hat hier keinen Standard (der Name der Instanz kann nicht \
+                 Teil eines Vault-Pfads sein); bitte einen Verweis wie „credman:<Name>“ eintragen."
+            )),
+            SecretError::NoTarget { reference } => Some(format!(
+                "{reference} lässt sich nicht im Windows-Tresor benennen (Mount, Pfad und Feld \
+                 nur aus Buchstaben, Ziffern, „_“, „.“ und „-“, der Name höchstens 256 Zeichen)."
+            )),
+            _ => None,
+        };
+        let mut out = ProviderError::from(e);
+        if let Some(message) = german {
+            out.message = message;
+        }
+        out
     }
 }
 

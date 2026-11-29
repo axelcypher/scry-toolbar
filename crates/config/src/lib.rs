@@ -16,6 +16,7 @@ pub mod load;
 pub mod local;
 pub mod model;
 pub mod secret_ref;
+pub mod standard;
 pub mod types;
 pub mod update;
 pub mod validate;
