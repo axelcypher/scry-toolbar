@@ -179,6 +179,10 @@ Its design rules:
   PBS `Audit`, Komodo Read, a Kubernetes `ClusterRole` with `get`/`list`, an Argo CD account
   with `applications, get`, an authentik user that may view applications and outposts, a Gitea
   token with `repository: Read`, a fine-grained GitHub token with Metadata and Actions: Read).
+  Exception (decision of the user, 29.11.2026): GitHub's standard is the Latinum token in Vault
+  that the updates of all Latinum applications read as well (`latinum-releases-read`, Contents:
+  Read). For the status of the runs it needs Actions: Read in addition; both are read rights on
+  the Latinum repositories only, so the token stays read-only for every application holding it.
   Uptime Kuma is read only through public status pages, without any credential; authentik,
   Uptime Kuma, Traefik, Gitea and GitHub offer no action that changes something. Rights for
   actions (Proxmox `VM.PowerMgmt`, Komodo Execute, Kubernetes `patch`/`delete`, Argo CD `sync`)

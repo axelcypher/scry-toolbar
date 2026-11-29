@@ -91,7 +91,7 @@ async fn standard_als_name_und_leeres_feld_sind_ein_eintrag() {
     let c = config(
         "[[integrations.github]]\nname = \"a\"\n\
          [[integrations.github]]\nname = \"b\"\n\
-         token = \"credman:apps/extern/github/scry-repos-read/TOKEN\"\n",
+         token = \"credman:apps/extern/github/latinum-releases-read/TOKEN\"\n",
     );
     let list = AppList::from_config(&c, true);
     let gh: Vec<_> = list
@@ -99,7 +99,7 @@ async fn standard_als_name_und_leeres_feld_sind_ein_eintrag() {
         .iter()
         .filter(|e| {
             e.target
-                .eq_ignore_ascii_case("apps/extern/github/scry-repos-read/TOKEN")
+                .eq_ignore_ascii_case("apps/extern/github/latinum-releases-read/TOKEN")
         })
         .collect();
     assert_eq!(gh.len(), 1);
@@ -108,7 +108,7 @@ async fn standard_als_name_und_leeres_feld_sind_ein_eintrag() {
     let l = load(
         "[[integrations.github]]\nname = \"a\"\n\
          [[integrations.github]]\nname = \"b\"\n\
-         token = \"credman:apps/extern/github/Scry-repos-read/TOKEN\"\n",
+         token = \"credman:apps/extern/github/Latinum-releases-read/TOKEN\"\n",
     );
     let errors: Vec<_> = l
         .diagnostics
@@ -119,12 +119,12 @@ async fn standard_als_name_und_leeres_feld_sind_ein_eintrag() {
     assert!(
         !listed(&l.config)
             .iter()
-            .any(|t| t.eq_ignore_ascii_case("apps/extern/github/scry-repos-read/TOKEN"))
+            .any(|t| t.eq_ignore_ascii_case("apps/extern/github/latinum-releases-read/TOKEN"))
     );
     let store = Arc::new(MemoryStore::new());
     store
         .write(
-            "apps/extern/github/scry-repos-read/TOKEN",
+            "apps/extern/github/latinum-releases-read/TOKEN",
             &SecretString::new("geheim"),
             None,
         )
@@ -134,7 +134,7 @@ async fn standard_als_name_und_leeres_feld_sind_ein_eintrag() {
         ("a", None),
         (
             "b",
-            Some(r("credman:apps/extern/github/Scry-repos-read/TOKEN")),
+            Some(r("credman:apps/extern/github/Latinum-releases-read/TOKEN")),
         ),
     ] {
         let e = s
