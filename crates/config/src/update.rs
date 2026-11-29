@@ -18,7 +18,8 @@ pub enum UpdateChannel {
     /// Releases only.
     #[default]
     Stable,
-    /// Releases and prereleases (release candidates, test builds).
+    /// Releases and prereleases (release candidates such as `0.2.0-rc.1`; test builds are never
+    /// offered).
     Prerelease,
 }
 
@@ -41,7 +42,7 @@ pub struct Update {
     /// on request also when this is off.
     pub enabled: bool,
     /// Which releases are offered: `stable` (releases only) or `prerelease` (also release
-    /// candidates and test builds).
+    /// candidates such as `0.2.0-rc.1`). Test builds are never offered.
     pub channel: UpdateChannel,
     /// Hours between checks (1–720).
     #[schemars(range(min = 1, max = 720))]

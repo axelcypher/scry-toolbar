@@ -245,7 +245,7 @@ const texts = {
   'updates.offer.releases': ['Releases', 'Releases'],
   'updates.offer.releases.text': ['Jede neue Version anbieten.', 'Offer every new release.'],
   'updates.offer.prereleases': ['Vorabversionen', 'Prereleases'],
-  'updates.offer.prereleases.text': ['Auch Release-Kandidaten und Testversionen.', 'Also release candidates and test builds.'],
+  'updates.offer.prereleases.text': ['Auch Release-Kandidaten (etwa 0.2.0-rc.1); Testbuilds nie.', 'Also release candidates (such as 0.2.0-rc.1); test builds never.'],
   'updates.unsaved': ['Die Auswahl gilt nach dem Speichern.', 'The choice applies once saved.'],
   'updates.status': ['Status', 'Status'],
   'updates.settings': ['Einstellungen', 'Settings'],
