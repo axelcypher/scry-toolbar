@@ -166,6 +166,8 @@ jobs:
           node-version: 22
       - name: Tests of the check
         run: node --test scripts/release-check.test.mjs
+      - name: Signing certificate, documentation and workflows agree
+        run: node --test scripts/signing.test.mjs
       - name: Release pull request into main
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         env:

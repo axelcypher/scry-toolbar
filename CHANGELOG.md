@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Signed with the Latinum certificate
+
+- `scry.exe`, `scryctl.exe` and the MSI of releases and test builds are signed with the
+  self-issued Latinum code signing certificate shared by all Latinum apps, with a timestamp
+  (secrets `LATINUM_SIGN_PFX_BASE64` and `LATINUM_SIGN_PASSWORD`; the former `SCRY_SIGN_*`
+  secrets are no longer read). `packaging/sign.ps1` accepts only this certificate and checks the
+  signature without `signtool verify /pa`, which fails for a certificate Windows does not trust;
+  a release is published only signed. How to check the signature and optionally trust the
+  certificate: [installation](docs/installation.md#signature).
+
 ### Credentials: GitHub standard, credman names under the rule, reading and app list agree
 
 - GitHub's standard is now `apps/extern/github/latinum-releases-read#TOKEN` (entry

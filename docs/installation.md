@@ -3,8 +3,9 @@
 ## With the installer
 
 1. Run `Scry-<version>-windows-x64.msi` (from a release, or built with
-   [`scripts/release.ps1`](releasing.md)). The installer is not signed yet: Windows SmartScreen
-   may ask once ("More info" → "Run anyway"). Compare the file with `SHA256SUMS.txt` first:
+   [`scripts/release.ps1`](releasing.md)). The installer and the programs are signed with the
+   self-issued Latinum certificate (see [Signature](#signature)); Windows SmartScreen may still
+   ask once ("More info" → "Run anyway"). Compare the file with `SHA256SUMS.txt` first:
    `Get-FileHash .\Scry-0.1.0-windows-x64.msi`.
 2. It installs per machine into `C:\Program Files\Scry` (`scry.exe`, `scryctl.exe`), adds a Start
    menu entry and a desktop shortcut and puts the folder on the system `PATH`, so `scryctl` works
@@ -16,6 +17,46 @@
 
 Scry needs the WebView2 runtime (part of Windows 11; the installer fetches it on Windows 10 if
 it is missing). Everything (for files) is optional and installed separately.
+
+## Signature
+
+`scry.exe`, `scryctl.exe` and the MSI of releases and test builds are signed with Authenticode,
+with the self-issued **Latinum** code signing certificate that all Latinum apps (Tessera,
+Castellan, Cavea, Scry, Fenestra) share, and with a timestamp. Windows does not know a
+self-issued certificate: SmartScreen still warns about the download, and the administrator prompt
+shows an unknown publisher, unless you trust the certificate (below). The signature still shows
+that the file is unchanged since it was signed with this certificate. Check it in PowerShell:
+
+```powershell
+$signature = Get-AuthenticodeSignature .\Scry-<version>-windows-x64.msi
+$signature.SignerCertificate.Thumbprint
+$signature.Status
+```
+
+The thumbprint must be `ACBC5CA496DA5A78048D7257EFC973874D5233E3` (subject `CN=Latinum`). The status
+is `UnknownError` as long as Windows does not trust the certificate, and `Valid` after you
+trusted it; `NotTrusted` means the certificate is blocked on this PC (in the *Untrusted
+Certificates* store), and `HashMismatch` or `NotSigned` mean the file is damaged or not the one
+that was signed.
+
+**Optional: trusting the certificate.** Only if you trust the source of the file. Windows then
+trusts **everything** signed with this certificate, i.e. all Latinum apps, and shows *Latinum*
+as the publisher. In a PowerShell window started as administrator, in the download folder:
+
+```powershell
+$signature = Get-AuthenticodeSignature .\Scry-<version>-windows-x64.msi
+if ($signature.SignerCertificate.Thumbprint -ne 'ACBC5CA496DA5A78048D7257EFC973874D5233E3') { throw 'Wrong certificate.' }
+Export-Certificate -Cert $signature.SignerCertificate -FilePath latinum-codesign.cer
+Import-Certificate -FilePath latinum-codesign.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath latinum-codesign.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+```
+
+The certificate then sits in *Trusted Root Certification Authorities* (a self-issued certificate
+is its own root) and in *Trusted Publishers*. If you trusted it once for another Latinum app,
+nothing needs to be done. To undo it, delete it from both stores (`certlm.msc`). The same public
+certificate is in the repository as [`packaging/latinum-codesign.cer`](../packaging/latinum-codesign.cer).
+
+Scry's updater checks the MSI against `SHA256SUMS.txt`, not its signature.
 
 ## Updating and removing
 
