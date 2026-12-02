@@ -141,22 +141,44 @@ The overlay exists only in the script, so a normal `cargo build` does not need `
 
 ## Code signing
 
+Test builds and releases are signed with the self-issued **Latinum** code signing certificate
+(subject `CN=Latinum`, thumbprint `ACBC5CA496DA5A78048D7257EFC973874D5233E3`, valid until 2036-11-29).
+All Latinum apps (Tessera, Castellan, Cavea, Scry, Fenestra) share it, so a user who trusts it
+once trusts all of them ([installation](installation.md#signature)). It was created on the
+owner's PC on 2026-12-02; the private key exists only there, in the owner's backup and in the
+repository secrets `LATINUM_SIGN_PFX_BASE64` (the `.pfx`, base64)
+and `LATINUM_SIGN_PASSWORD` (its password), which every Latinum repository has under these names.
+
 `packaging\sign.ps1` is called by the bundler once per file in the right order: `scryctl.exe`
 and `scry.exe` before they go into the MSI, then the two WiX extension DLLs the bundler uses
-(`WixUIExtension.dll`, `WixUtilExtension.dll`; signing them is harmless), the MSI last. It signs with `signtool` (SHA-256, an
-RFC 3161 timestamp) and verifies the result, when these variables are set:
+(`WixUIExtension.dll`, `WixUtilExtension.dll`; signing them is harmless), the MSI last. It signs
+with `signtool` (SHA-256, an RFC 3161 timestamp; a timestamp server that does not answer gets two
+more tries, then the build fails) when these variables are set:
 
 | Variable | Meaning |
 |---|---|
-| `SCRY_SIGN_PFX` | Path of a `.pfx` file with the code signing certificate |
+| `SCRY_SIGN_PFX` | Path of the `.pfx` file of the Latinum certificate |
 | `SCRY_SIGN_PASSWORD` | Its password |
 | `SCRY_SIGN_TIMESTAMP` | Timestamp server (default `http://timestamp.digicert.com`) |
 
-Without `SCRY_SIGN_PFX` it signs nothing and says so; the build goes on unsigned. A `.pfx`
-works for a certificate whose key can be exported (an internal CA). Publicly trusted code
-signing certificates live in a hardware module or a cloud signing service (Azure Artifact
-Signing, SignPath, a CA's cloud HSM); `sign.ps1` then needs a mode for that service, the order
-stays the same. Tessera's [releasing notes](https://github.com/axelcypher/tessera-wm/blob/main/docs/releasing.md#code-signing)
+It accepts only the Latinum certificate: its public part is checked in as
+`packaging\latinum-codesign.cer`, a file signed by another certificate fails the build, and so
+does an `installation.md` that does not name the thumbprint of that file. Windows does not trust the self-issued certificate on the
+runner, so `signtool verify /pa` would fail; the script checks each file with
+`Get-AuthenticodeSignature` instead (signed by exactly that certificate, status `Valid`,
+`UnknownError` or `NotTrusted`, with a timestamp). The password reaches `signtool` on its command
+line, where other processes of the runner could see it for the duration of the call.
+
+Without `SCRY_SIGN_PFX` it signs nothing and says so; a local build or a test build goes on
+unsigned (the test build with a warning). A release that would be published fails without the
+secrets. Renewing the certificate means: new secrets in every Latinum repository, the new
+`packaging\latinum-codesign.cer`, the new thumbprint here and in
+[installation](installation.md#signature), and a note in the changelog.
+
+A certificate Windows trusts out of the box (no SmartScreen warning, a known publisher) would need
+a hardware module or a cloud signing service (Azure Artifact Signing, SignPath, a CA's cloud
+HSM); `sign.ps1` then needs a mode for that service, the order stays the same. Tessera's
+[releasing notes](https://github.com/axelcypher/tessera-wm/blob/main/docs/releasing.md#code-signing)
 compare these services.
 
 ## A release on GitHub
@@ -177,9 +199,9 @@ runs `cargo check --workspace` so `Cargo.lock` follows, and turns the *Unrelease
    tag `vX.Y.Z` exists, the run ends with a notice. Otherwise the version must be greater than
    every tag, and the build number is counted as above (`HEAD^2` of the merge commit).
 2. *build* runs every check (`cargo fmt`, `clippy`, `test`, `npm run check`, `npm test`) and
-   `scripts\release.ps1` with that build number (signing when the secrets
-   `SCRY_SIGN_PFX_BASE64` and `SCRY_SIGN_PASSWORD` exist; only that step sees them, and the
-   certificate file is removed right after). The checkouts keep no token.
+   `scripts\release.ps1` with that build number, signed with the secrets
+   `LATINUM_SIGN_PFX_BASE64` and `LATINUM_SIGN_PASSWORD` (without them the run fails; only that
+   step sees them, and the certificate file is removed right after). The checkouts keep no token.
 3. *publish*, the only job allowed to write to the repository, checks that both files are there
    and that `SHA256SUMS.txt` names the MSI, sets the tag `vX.Y.Z` on the pushed commit and
    publishes the MSI (`Scry-<version>-windows-x64.msi`) and `SHA256SUMS.txt` as a GitHub

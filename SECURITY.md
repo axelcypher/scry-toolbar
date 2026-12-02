@@ -238,9 +238,11 @@ Its design rules:
 ## Installer and signing
 
 The MSI installs per machine into `C:\Program Files\Scry` and adds that folder to the system
-`PATH` (for `scryctl`). Releases are not signed yet: `packaging/sign.ps1` signs the programs and
-then the MSI when a certificate is provided (`SCRY_SIGN_PFX`), see
-[releasing](docs/releasing.md). `dist/SHA256SUMS.txt` lists the checksum of the MSI.
+`PATH` (for `scryctl`). `packaging/sign.ps1` signs the programs and then the MSI with the
+self-issued Latinum code signing certificate shared by all Latinum apps and accepts no other
+certificate; a release is published only signed (see [releasing](docs/releasing.md#code-signing),
+how users check the signature: [installation](docs/installation.md#signature)).
+`dist/SHA256SUMS.txt` lists the checksum of the MSI.
 
 ## Updates
 
