@@ -173,8 +173,13 @@ line, where other processes of the runner could see it for the duration of the c
 
 Without `SCRY_SIGN_PFX` it signs nothing and says so; a local build or a test build goes on
 unsigned (the test build with a warning). Only test builds of `dev` get the certificate; one
-started by hand from another branch stays unsigned. A release that would be published fails
-without the secrets. Renewing the certificate means: new secrets in every Latinum repository,
+started by hand from another branch stays unsigned. The release workflow passes it only on
+`main` and on version tags `v*` (a pushed tag must be on `main`); started by hand on another
+branch, it builds unsigned. A release that would be published fails without the secrets.
+GitHub offers environments with a branch rule, which would enforce this on the server, for
+private repositories only in paid plans; the guard in the workflows protects against such a run
+by mistake, not against a workflow changed on purpose, and `scripts/signing.test.mjs` makes sure
+the guard stays. Renewing the certificate means: new secrets in every Latinum repository,
 the new `packaging\latinum-codesign.cer`, the new thumbprint here and in
 [installation](installation.md#signature), and a note in the changelog.
 
@@ -214,7 +219,7 @@ runs `cargo check --workspace` so `Cargo.lock` follows, and turns the *Unrelease
 The old ways stay: a tag `vX.Y.Z` pushed by hand on a commit of `main` builds and publishes the
 same way (the tag must match the versions; use either this or the merge, not both for one
 version). Started by hand (*Actions → Release → Run workflow*), the workflow builds and keeps
-the files as an artifact without publishing anything.
+the files as an artifact without publishing anything; signed only on `main` or a version tag.
 
 ## What the updater expects
 

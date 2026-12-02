@@ -54,6 +54,24 @@ test('the workflows read the Latinum secrets, and a published release requires t
   assert.match(read('.github/workflows/release.yml'), /-and \$env:PUBLISH -eq 'true'\) \{\s*throw/);
 });
 
+test('only dev (test builds) and main or version tags (releases) get the signing secrets', () => {
+  const guards = {
+    'testbuild.yml': "github.ref == 'refs/heads/dev'",
+    'release.yml': "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))",
+  };
+  for (const [wf, guard] of Object.entries(guards)) {
+    const lines = read(`.github/workflows/${wf}`)
+      .split(/\r?\n/)
+      .filter((line) => line.includes('secrets.LATINUM_SIGN_'));
+    assert.equal(lines.length, 2, wf);
+    for (const line of lines) {
+      assert.match(line, /^ +[A-Z0-9_]+: \$\{\{ .* && secrets\.LATINUM_SIGN_(PFX_BASE64|PASSWORD) \|\| '' \}\}$/, wf);
+      assert.ok(line.includes(`\${{ ${guard} && secrets.`), `${wf}: ${line.trim()}`);
+    }
+  }
+  assert.ok(!read('.github/workflows/ci.yml').includes('secrets.LATINUM_SIGN_'), 'ci.yml');
+});
+
 test('no document still says that releases are not signed', () => {
   const stale = readdirSync(join(root, 'docs'))
     .filter((f) => f.endsWith('.md'))
