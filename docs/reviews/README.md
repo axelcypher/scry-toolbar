@@ -83,6 +83,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachtrag, Befunde des Code-Reviews des Updaters) | 6 | 8.8 | bestanden | [phase-7-attempt-6.md](phase-7-attempt-6.md) |
 | 7 – Status IPC, release (Nachtrag, Release-Ablauf dev → main, Testbuilds, Buildnummer) | 7 | 8.9 | bestanden | [phase-7-attempt-7.md](phase-7-attempt-7.md) |
 | 7 – Status IPC, release (Nachtrag, Signieren mit dem Latinum-Zertifikat) | 8 | 8.7 | bestanden | [phase-7-attempt-8.md](phase-7-attempt-8.md) |
+| 7 – Status IPC, release (Nachprüfung P7v8-N1 bis N5) | 9 | 9.0 | bestanden | [phase-7-attempt-9.md](phase-7-attempt-9.md) |
 
 ## Offene Punkte
 
@@ -1053,4 +1054,7 @@ Befunde P7v8-N1 bis N5 (alle niedrig) sind danach behoben:
   ist weg. Eine zweite Prüfung des MSI nach dem Bundler entfällt: `sign.ps1` prüft jede Datei
   direkt nach dem Signieren, und der Bundler ändert das MSI danach nicht mehr.
 
-Die Nachbesserung wird in Versuch 9 nachgeprüft.
+Versuch 9 (9.0, bestanden) hat die Nachbesserung nachgeprüft. Offen (Niedrig): P7v9-N1 (ein Start
+von *Release* von Hand auf einem beliebigen Branch bekommt die Secrets und signiert; die Bindung an
+`dev` gilt nur im Testbuild, wirksam schließt das erst eine Umgebung mit Branch-Regel, eine
+Einstellung des Repositorys).
