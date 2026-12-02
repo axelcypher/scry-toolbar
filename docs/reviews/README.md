@@ -85,6 +85,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachtrag, Signieren mit dem Latinum-Zertifikat) | 8 | 8.7 | bestanden | [phase-7-attempt-8.md](phase-7-attempt-8.md) |
 | 7 – Status IPC, release (Nachprüfung P7v8-N1 bis N5) | 9 | 9.0 | bestanden | [phase-7-attempt-9.md](phase-7-attempt-9.md) |
 | 7 – Status IPC, release (Nachtrag, Signier-Secrets nur auf main und Versions-Tags, PR #25) | 10 | 8.8 | bestanden | [phase-7-attempt-10.md](phase-7-attempt-10.md) |
+| 7 – Status IPC, release (Nachprüfung P7v10-M1, -N1, -N2, PR #25) | 11 | 9.2 | bestanden | [phase-7-attempt-11.md](phase-7-attempt-11.md) |
 
 ## Offene Punkte
 
@@ -1070,3 +1071,13 @@ angelegter Workflow mit den Secrets bleibt grün; Gegenprobe in `review-tests/ph
 P7v10-N1 (Niedrig: ein Start von Hand auf einem Versions-Tag, das nicht auf `main` liegt, bekommt
 die Secrets, weil `planRelease` die Lage nur beim Push prüft) und P7v10-N2 (Niedrig: die Warnung
 im Schritt „Installer“ sagt auf einem fremden Branch „No signing certificate configured“).
+
+**Phase 7 (Stand nach Versuch 11, Nachprüfung P7v10-M1, -N1, -N2, Note 9.2):** bestanden. Geprüft
+wurde `4db0dc1` (PR #25). Alle drei Befunde sind behoben: `release.yml` gibt die Secrets nur noch bei
+`(github.ref == 'refs/heads/main' || needs.plan.outputs.publish == 'true')` weiter, ein Start von
+Hand auf einem Tag oder einem anderen Branch baut also unsigniert (P7v10-N1); `scripts/signing.test.mjs`
+durchsucht alle Workflows (`.yml`, `.yaml`, ohne Groß-/Kleinschreibung, Index-Schreibweise und
+`toJSON(secrets)`) (P7v10-M1); die Warnung nennt den Lauf nicht auf `main` (P7v10-N2). Keine neuen
+Befunde. Hinweise: Eine weitere Lesestelle in `release.yml` oder `testbuild.yml` in Kleinschreibung
+oder als `toJSON(secrets)` fällt dem Test nicht auf (außerhalb des Bedrohungsmodells; Gegenprobe in
+`review-tests/phase-7-attempt-11.sh`); `releasing.md:178` ist nicht neu umgebrochen.
