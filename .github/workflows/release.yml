@@ -3,7 +3,7 @@ name: Release
 # Every push on main is a release: when the tag v<version> is missing, this run checks and builds
 # the installer, sets the tag on the pushed commit and publishes the GitHub release; when the tag
 # exists it ends with a notice. A tag v<version> pushed by hand on main does the same; started by
-# hand it builds and keeps the files as an artifact only (signed only on main or a version tag).
+# hand it builds and keeps the files as an artifact only (signed only on main).
 # See docs/releasing.md.
 #
 # A tag created with GITHUB_TOKEN starts no further workflow, so this run publishes itself.
@@ -90,13 +90,14 @@ jobs:
           cargo test --workspace --locked --no-fail-fast
 
       # Only this step sees the Latinum certificate and its password (docs/releasing.md, "Code
-      # signing"), and only on `main` and on version tags (a pushed tag must be on main); a run by
-      # hand on another branch builds unsigned. The file is removed again at once.
+      # signing"), and only on `main` or for a release the plan publishes (a pushed tag only once it
+      # is on main); a run by hand on another branch or on a tag builds unsigned. The file is removed
+      # again at once.
       - name: Installer
         shell: pwsh
         env:
-          PFX: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.LATINUM_SIGN_PFX_BASE64 || '' }}
-          SCRY_SIGN_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.LATINUM_SIGN_PASSWORD || '' }}
+          PFX: ${{ (github.ref == 'refs/heads/main' || needs.plan.outputs.publish == 'true') && secrets.LATINUM_SIGN_PFX_BASE64 || '' }}
+          SCRY_SIGN_PASSWORD: ${{ (github.ref == 'refs/heads/main' || needs.plan.outputs.publish == 'true') && secrets.LATINUM_SIGN_PASSWORD || '' }}
           # The fourth field of the MSI version and the "(build N)" the app shows.
           SCRY_BUILD_NUMBER: ${{ needs.plan.outputs.build_number }}
           PUBLISH: ${{ needs.plan.outputs.publish }}
@@ -109,7 +110,7 @@ jobs:
             $env:SCRY_SIGN_PFX = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
             [IO.File]::WriteAllBytes($env:SCRY_SIGN_PFX, [Convert]::FromBase64String($env:PFX))
           } else {
-            Write-Output '::warning::No signing certificate configured (LATINUM_SIGN_PFX_BASE64, LATINUM_SIGN_PASSWORD); this run is not signed.'
+            Write-Output '::warning::No signing certificate (LATINUM_SIGN_PFX_BASE64, LATINUM_SIGN_PASSWORD missing, or a run by hand not on main); this run is not signed.'
           }
           $env:PFX = $null
           try { ./scripts/release.ps1 -SkipUi }

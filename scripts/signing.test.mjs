@@ -54,10 +54,10 @@ test('the workflows read the Latinum secrets, and a published release requires t
   assert.match(read('.github/workflows/release.yml'), /-and \$env:PUBLISH -eq 'true'\) \{\s*throw/);
 });
 
-test('only dev (test builds) and main or version tags (releases) get the signing secrets', () => {
+test('only dev (test builds) and main or a published release get the signing secrets', () => {
   const guards = {
     'testbuild.yml': "github.ref == 'refs/heads/dev'",
-    'release.yml': "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))",
+    'release.yml': "(github.ref == 'refs/heads/main' || needs.plan.outputs.publish == 'true')",
   };
   for (const [wf, guard] of Object.entries(guards)) {
     const lines = read(`.github/workflows/${wf}`)
@@ -69,7 +69,12 @@ test('only dev (test builds) and main or version tags (releases) get the signing
       assert.ok(line.includes(`\${{ ${guard} && secrets.`), `${wf}: ${line.trim()}`);
     }
   }
-  assert.ok(!read('.github/workflows/ci.yml').includes('secrets.LATINUM_SIGN_'), 'ci.yml');
+  // No other workflow reads them; GitHub reads secret names without regard to case, and
+  // secrets['…'] and toJSON(secrets) read them too.
+  const readers = readdirSync(join(root, '.github/workflows'))
+    .filter((f) => /\.ya?ml$/.test(f) && !(f in guards))
+    .filter((f) => /secrets(\.|\[['"])LATINUM_SIGN_|toJSON\(secrets\)/i.test(read(`.github/workflows/${f}`)));
+  assert.deepEqual(readers, []);
 });
 
 test('no document still says that releases are not signed', () => {
