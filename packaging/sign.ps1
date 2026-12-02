@@ -55,22 +55,28 @@ if ($env:SCRY_SIGN_PASSWORD) { $arguments += @('/p', $env:SCRY_SIGN_PASSWORD) }
 $arguments += @('/tr', $timestamp, '/td', 'SHA256', '/q', $Path)
 # A timestamp server that does not answer gets two more tries; without a timestamp the build
 # fails (the signature would end with the certificate).
+# signtool reports failures on stderr; with 'Stop', Windows PowerShell 5.1 could turn the first
+# line into an exception before the exit code is read, and the retry would never happen.
 for ($attempt = 1; ; $attempt++) {
+    $ErrorActionPreference = 'Continue'
     & $signtool @arguments
-    if ($LASTEXITCODE -eq 0) { break }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -eq 0) { break }
     if ($attempt -ge 3) { throw "sign.ps1: signing failed: $Path" }
     Write-Host "sign.ps1: signing failed (attempt $attempt of 3), trying again: $Path"
     Start-Sleep -Seconds (5 * $attempt)
 }
 
 # Valid where the certificate is trusted (imported into the machine's root and trusted publisher
-# stores), UnknownError or NotTrusted where it is not; HashMismatch, NotSigned and the rest fail.
+# stores), UnknownError (untrusted root) where it is not. NotTrusted (the certificate is explicitly
+# distrusted, e.g. in the Disallowed store), HashMismatch, NotSigned and the rest fail.
 $signature = Get-AuthenticodeSignature -LiteralPath $Path
 $problem = if (-not $signature.SignerCertificate) { 'is not signed' }
 elseif ($signature.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
     "is signed by $($signature.SignerCertificate.Thumbprint), not by the Latinum certificate $expectedThumbprint (wrong SCRY_SIGN_PFX?)"
 }
-elseif (@('Valid', 'UnknownError', 'NotTrusted') -notcontains "$($signature.Status)") { "has no intact signature (status $($signature.Status))" }
+elseif (@('Valid', 'UnknownError') -notcontains "$($signature.Status)") { "has no intact signature (status $($signature.Status))" }
 elseif (-not $signature.TimeStamperCertificate) { 'is signed without a timestamp' }
 if ($problem) { throw "sign.ps1: $Path $problem" }
 Write-Host "sign.ps1: signed $Path (Latinum $expectedThumbprint, timestamped, status $($signature.Status))"

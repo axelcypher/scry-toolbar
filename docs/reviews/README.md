@@ -82,6 +82,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachtrag, Auto-Update, Behebung P7v4) | 5 | 9.0 | bestanden | [phase-7-attempt-5.md](phase-7-attempt-5.md) |
 | 7 – Status IPC, release (Nachtrag, Befunde des Code-Reviews des Updaters) | 6 | 8.8 | bestanden | [phase-7-attempt-6.md](phase-7-attempt-6.md) |
 | 7 – Status IPC, release (Nachtrag, Release-Ablauf dev → main, Testbuilds, Buildnummer) | 7 | 8.9 | bestanden | [phase-7-attempt-7.md](phase-7-attempt-7.md) |
+| 7 – Status IPC, release (Nachtrag, Signieren mit dem Latinum-Zertifikat) | 8 | 8.7 | bestanden | [phase-7-attempt-8.md](phase-7-attempt-8.md) |
 
 ## Offene Punkte
 
@@ -1034,3 +1035,22 @@ Versionsstellen nutzt `URL.pathname`, scheitert mit Leerzeichen im Pfad und unte
 (eine Concurrency-Gruppe für Release und Probelauf, Testbuild von Hand im flachen Buildordner,
 Wire-Format von `Pong.build` ungetestet, Skripttest fehlt in `CLAUDE.md`); P7v2-N2 gilt jetzt auch
 für `testbuild.yml`. Die Reviewer-Tests liegen noch nicht in den regulären Suites.
+
+**Phase 7 (Stand nach Versuch 8, Nachtrag Signieren mit dem Latinum-Zertifikat, Note 8.7):**
+bestanden. Geprüft wurde `caa16c0` (PR #24). Keine Befunde der Stufen Hoch oder Mittel. Die
+Befunde P7v8-N1 bis N5 (alle niedrig) sind danach behoben:
+
+- N1: `docs/testing.md` sagt nicht mehr, Releases seien unsigniert.
+- N2: `sign.ps1` nimmt nur noch `Valid` und `UnknownError` an; `NotTrusted` (Zertifikat
+  ausdrücklich gesperrt) scheitert, und die Doku nennt es nicht mehr als Normalfall.
+- N3: Der Aufruf von `signtool` läuft mit `$ErrorActionPreference = 'Continue'`, damit eine
+  Fehlerzeile unter Windows PowerShell 5.1 die Wiederholung nicht verhindert.
+- N4: `scripts/signing.test.mjs` (aus dem Reviewer-Test, ohne fest eingetragenen Fingerabdruck)
+  läuft im Job „Release check“ jedes PRs: Zertifikat, beide Doku-Dateien, `sign.ps1` und die
+  Secrets der Workflows.
+- N5: Ein Release von Hand ohne Secrets warnt; der Testbuild schreibt die PFX nur, wenn beide
+  Secrets da sind, und signiert nur auf `dev`; der verwaiste Zeilenumbruch in `installation.md`
+  ist weg. Eine zweite Prüfung des MSI nach dem Bundler entfällt: `sign.ps1` prüft jede Datei
+  direkt nach dem Signieren, und der Bundler ändert das MSI danach nicht mehr.
+
+Die Nachbesserung wird in Versuch 9 nachgeprüft.

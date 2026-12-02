@@ -64,13 +64,16 @@ jobs:
       - name: Installer
         shell: pwsh
         env:
-          PFX: ${{ secrets.LATINUM_SIGN_PFX_BASE64 }}
-          SCRY_SIGN_PASSWORD: ${{ secrets.LATINUM_SIGN_PASSWORD }}
+          # Only test builds of dev are signed; one started by hand from another branch is not.
+          PFX: ${{ github.ref == 'refs/heads/dev' && secrets.LATINUM_SIGN_PFX_BASE64 || '' }}
+          SCRY_SIGN_PASSWORD: ${{ github.ref == 'refs/heads/dev' && secrets.LATINUM_SIGN_PASSWORD || '' }}
           SCRY_BUILD_NUMBER: ${{ steps.number.outputs.build_number }}
         run: |
-          if ($env:PFX) {
+          if ($env:PFX -and $env:SCRY_SIGN_PASSWORD) {
             $env:SCRY_SIGN_PFX = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
             [IO.File]::WriteAllBytes($env:SCRY_SIGN_PFX, [Convert]::FromBase64String($env:PFX))
+          } elseif ($env:GITHUB_REF -ne 'refs/heads/dev') {
+            Write-Output "::notice::Only test builds of dev are signed; this one ($env:GITHUB_REF_NAME) is not."
           } else {
             Write-Output '::warning::No signing certificate configured (LATINUM_SIGN_PFX_BASE64, LATINUM_SIGN_PASSWORD); the test build is not signed.'
           }

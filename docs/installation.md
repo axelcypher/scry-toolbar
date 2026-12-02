@@ -34,10 +34,10 @@ $signature.Status
 ```
 
 The thumbprint must be `ACBC5CA496DA5A78048D7257EFC973874D5233E3` (subject `CN=Latinum`). The status
-is
-`UnknownError` or `NotTrusted` as long as Windows does not trust the certificate, and `Valid`
-after you trusted it; `HashMismatch` or `NotSigned` mean the file is damaged or not the one that
-was signed.
+is `UnknownError` as long as Windows does not trust the certificate, and `Valid` after you
+trusted it; `NotTrusted` means the certificate is blocked on this PC (in the *Untrusted
+Certificates* store), and `HashMismatch` or `NotSigned` mean the file is damaged or not the one
+that was signed.
 
 **Optional: trusting the certificate.** Only if you trust the source of the file. Windows then
 trusts **everything** signed with this certificate, i.e. all Latinum apps, and shows *Latinum*

@@ -163,16 +163,19 @@ more tries, then the build fails) when these variables are set:
 
 It accepts only the Latinum certificate: its public part is checked in as
 `packaging\latinum-codesign.cer`, a file signed by another certificate fails the build, and so
-does an `installation.md` that does not name the thumbprint of that file. Windows does not trust the self-issued certificate on the
-runner, so `signtool verify /pa` would fail; the script checks each file with
-`Get-AuthenticodeSignature` instead (signed by exactly that certificate, status `Valid`,
-`UnknownError` or `NotTrusted`, with a timestamp). The password reaches `signtool` on its command
+does an `installation.md` that does not name the thumbprint of that file (the CI checks the
+certificate, both documents and the workflows on every pull request:
+`scripts/signing.test.mjs`). Windows does not trust the self-issued certificate on the runner,
+so `signtool verify /pa` would fail; the script checks each file with `Get-AuthenticodeSignature`
+instead (signed by exactly that certificate, status `Valid` or `UnknownError` for an untrusted
+root, with a timestamp). The password reaches `signtool` on its command
 line, where other processes of the runner could see it for the duration of the call.
 
 Without `SCRY_SIGN_PFX` it signs nothing and says so; a local build or a test build goes on
-unsigned (the test build with a warning). A release that would be published fails without the
-secrets. Renewing the certificate means: new secrets in every Latinum repository, the new
-`packaging\latinum-codesign.cer`, the new thumbprint here and in
+unsigned (the test build with a warning). Only test builds of `dev` get the certificate; one
+started by hand from another branch stays unsigned. A release that would be published fails
+without the secrets. Renewing the certificate means: new secrets in every Latinum repository,
+the new `packaging\latinum-codesign.cer`, the new thumbprint here and in
 [installation](installation.md#signature), and a note in the changelog.
 
 A certificate Windows trusts out of the box (no SmartScreen warning, a known publisher) would need

@@ -103,9 +103,11 @@ jobs:
           if ((-not $env:PFX -or -not $env:SCRY_SIGN_PASSWORD) -and $env:PUBLISH -eq 'true') {
             throw 'A release is only built signed, but LATINUM_SIGN_PFX_BASE64 or LATINUM_SIGN_PASSWORD is missing.'
           }
-          if ($env:PFX) {
+          if ($env:PFX -and $env:SCRY_SIGN_PASSWORD) {
             $env:SCRY_SIGN_PFX = Join-Path $env:RUNNER_TEMP 'scry-sign.pfx'
             [IO.File]::WriteAllBytes($env:SCRY_SIGN_PFX, [Convert]::FromBase64String($env:PFX))
+          } else {
+            Write-Output '::warning::No signing certificate configured (LATINUM_SIGN_PFX_BASE64, LATINUM_SIGN_PASSWORD); this run is not signed.'
           }
           $env:PFX = $null
           try { ./scripts/release.ps1 -SkipUi }
