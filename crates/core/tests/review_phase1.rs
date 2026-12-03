@@ -264,7 +264,7 @@ fn config_out_of_range_integration_values_are_reset() {
 /// Fehlermeldung wiederholt ("unknown secret source ...").
 #[test]
 fn config_secret_ref_error_does_not_echo_token_prefix() {
-    let token = "ghp_16C7e42F292c6912E7710c838347Ae178B4a";
+    let token = "ghp_ExampleNotARealToken0000000000Abcdef";
     let e = format!("{token}:x").parse::<SecretRef>().unwrap_err();
     // Die Meldung wiederholt den Teil vor dem Doppelpunkt in Kleinbuchstaben.
     let lower = token.to_ascii_lowercase();

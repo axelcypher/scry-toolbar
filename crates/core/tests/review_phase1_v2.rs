@@ -445,8 +445,8 @@ async fn engine_confirmation_token_is_bound_to_the_item() {
 fn config_secret_fields_are_never_echoed() {
     let cases = [
         (
-            "ghp_16C7e42F292c6912E7710c838347Ae178B4a",
-            "ghp_16C7e42F292c6912E7710c838347Ae178B4a",
+            "ghp_ExampleNotARealToken0000000000Abcdef",
+            "ghp_ExampleNotARealToken0000000000Abcdef",
         ),
         ("1979-05-27T07:32:00Z", "1979-05-27"),
         ("[\"hvs.ArraySecret\"]", "hvs.ArraySecret"),
