@@ -27,7 +27,7 @@ env:
 jobs:
   build:
     name: Build the test installer
-    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'helen' && '["self-hosted","windows","helen"]' || '"windows-latest"') }}
+    runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +91,7 @@ jobs:
           retention-days: 14
 
       - name: Copy into the build folder (helen)
-        if: vars.CI_RUNNER == 'helen'
+        if: runner.environment == 'self-hosted'
         shell: pwsh
         env:
           TESTBUILD_DIR: ${{ vars.TESTBUILD_DIR }}
