@@ -27,7 +27,7 @@ env:
 jobs:
   format:
     name: Format
-    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -39,7 +39,7 @@ jobs:
 
   ui:
     name: User interface (check, test, build)
-    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -59,7 +59,7 @@ jobs:
 
   windows:
     name: Windows (clippy, test)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'helen' && '["self-hosted","windows","helen"]' || '"windows-latest"') }}
+    runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -87,7 +87,7 @@ jobs:
 
   linux:
     name: Linux (platform-independent crates)
-    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -104,7 +104,7 @@ jobs:
 
   msrv:
     name: MSRV (1.90, build only)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'helen' && '["self-hosted","windows","helen"]' || '"windows-latest"') }}
+    runs-on: windows-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -124,7 +124,7 @@ jobs:
 
   deny:
     name: Dependencies (cargo deny)
-    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       # Pinned release of cargo-deny; the archive is checked against its published SHA-256.
@@ -153,7 +153,7 @@ jobs:
     # A pull request into main is a release: it comes from dev, raises the version above every tag
     # and has its changelog section. Other runs only test the check itself.
     name: Release check
-    runs-on: ${{ vars.CI_RUNNER == 'helen' && 'helen-linux' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
