@@ -111,7 +111,9 @@ impl Env {
     fn calls(&self) -> Vec<Vec<String>> {
         std::fs::read_to_string(self.dir.path().join("calls.jsonl"))
             .unwrap_or_default()
-            .lines()
+            // Only complete lines: the stand-in may be writing the next one right now.
+            .split_inclusive('\n')
+            .filter(|l| l.ends_with('\n'))
             .map(|l| {
                 let v: Value = serde_json::from_str(l).unwrap();
                 v["args"]
