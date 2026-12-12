@@ -31,8 +31,10 @@ body.settings {
   flex: none;
   align-items: center;
   gap: 10px;
-  margin: 6px 10px 14px;
-  min-height: 26px;
+  /* Reaches the top and side edges of the sidebar, so its whole top strip moves the window. */
+  margin: -8px -8px 6px;
+  padding: 14px 18px 8px;
+  min-height: 48px;
   font-size: calc(14px * var(--font-scale));
   font-weight: 600;
   color: var(--text);
@@ -136,6 +138,10 @@ button.window-button:hover {
 button.window-button.close:hover {
   background: #c42b1c;
   color: #fff;
+}
+
+button.window-button:focus-visible {
+  outline-offset: -2px;
 }
 
 button.window-button > svg {
