@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Changed
+
+- **Settings window laid out like Castellan:** no Windows caption any more; the sidebar starts
+  with Scry's mark and name (its head moves the window), the page column with a strip that moves
+  the window and holds the window buttons (close turns red under the pointer). Closing still asks
+  first with unsaved changes. Snap layouts on the maximize button are not offered.
+- **App icon:** white line symbol on a transparent background, without the dark tile (window,
+  taskbar, tray, installer).
+- **Release notes:** the GitHub release text is the section of this changelog.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
