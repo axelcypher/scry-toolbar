@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Ranked, SearchUpdate } from '../lib/types';
 import {
+  actionKeys,
   applyUpdate,
   eventShortcut,
+  gestureAction,
   highlight,
   keepSelection,
   keyToCommand,
   nextSelection,
   normaliseShortcut,
   repeatsWhileHeld,
+  runTarget,
   type KeyInput,
 } from './logic';
 
@@ -147,5 +150,48 @@ describe('highlight', () => {
     expect(highlight('abc', '')).toEqual([{ text: 'abc', hit: false }]);
     // A word that does not match completely marks nothing.
     expect(highlight('new result', 'web')).toEqual([{ text: 'new result', hit: false }]);
+  });
+});
+
+describe('ways of opening', () => {
+  const act = (id: string, shortcut?: string): Action => ({
+    id,
+    title: id,
+    risk: 'safe',
+    kind: { type: 'invoke', command: id, args: null },
+    ...(shortcut ? { shortcut } : {}),
+  });
+  const actions = [act('watch'), act('browser'), act('cavea'), act('chat'), act('copy-url', 'Ctrl+C')];
+
+  it('runs the defaults when the result names nothing', () => {
+    const item = { actions };
+    expect(gestureAction(item, 'click')?.id).toBe('watch');
+    expect(gestureAction(item, 'ctrl_enter')?.id).toBe('browser');
+    expect(gestureAction(item, 'shift_enter')?.id).toBe('cavea');
+    expect(gestureAction(item, 'middle_click')).toBeUndefined();
+    expect(runTarget(item, 0)?.id).toBe('watch');
+    expect(runTarget(item, 1)?.id).toBe('browser');
+    expect(runTarget(item, 2)?.id).toBe('cavea');
+    expect(runTarget({ actions: actions.slice(0, 1) }, 1)).toBeUndefined();
+    expect(gestureAction({ actions: [] }, 'click')).toBeUndefined();
+  });
+
+  it('runs what the result names, and the default for an action it does not have', () => {
+    const item = { actions, gestures: { click: 'cavea', middle_click: 'browser', ctrl_enter: 'chat', shift_enter: 'gone' } };
+    expect(gestureAction(item, 'click')?.id).toBe('cavea');
+    expect(gestureAction(item, 'middle_click')?.id).toBe('browser');
+    expect(runTarget(item, 1)?.id).toBe('chat');
+    expect(runTarget(item, 2)?.id).toBe('cavea');
+    expect(gestureAction({ actions, gestures: { middle_click: 'gone' } }, 'middle_click')).toBeUndefined();
+    // Enter stays the first action.
+    expect(runTarget(item, 0)?.id).toBe('watch');
+  });
+
+  it('shows the keys next to the actions they run', () => {
+    expect(actionKeys(actions)).toEqual(['↵', 'Ctrl+↵', 'Shift+↵', '', 'Ctrl+C']);
+    expect(actionKeys(actions, { ctrl_enter: 'chat', shift_enter: 'chat' })).toEqual(['↵', '', '', 'Ctrl+↵ Shift+↵', 'Ctrl+C']);
+    // An action's own shortcut wins; Enter on the first never moves.
+    expect(actionKeys(actions, { ctrl_enter: 'copy-url', shift_enter: 'watch' })).toEqual(['↵ Shift+↵', '', '', '', 'Ctrl+C']);
+    expect(actionKeys([])).toEqual([]);
   });
 });

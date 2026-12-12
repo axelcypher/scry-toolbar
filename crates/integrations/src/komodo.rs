@@ -518,8 +518,14 @@ impl Komodo {
     /// Key and secret. `Err` with the remembered rejection while Komodo's last refusal of them
     /// is recent.
     async fn keys(&self) -> Result<Keys, ProviderError> {
-        let key = self.ctx.secret(&self.cfg.api_key).await?;
-        let secret = self.ctx.secret(&self.cfg.api_secret).await?;
+        let key = self
+            .ctx
+            .credential(&self.cfg, "api_key", self.cfg.api_key.as_ref())
+            .await?;
+        let secret = self
+            .ctx
+            .credential(&self.cfg, "api_secret", self.cfg.api_secret.as_ref())
+            .await?;
         let both = SecretString::new(format!(
             "{}
 {}",

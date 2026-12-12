@@ -6,6 +6,7 @@
 //! | data (history, audit log) | `%LOCALAPPDATA%\Scry` | `SCRY_DATA_DIR` |
 //! | cache (icons, indexes) | `%LOCALAPPDATA%\Scry\cache` | `SCRY_CACHE_DIR` |
 //! | logs | `%LOCALAPPDATA%\Scry\logs` | `SCRY_LOG_DIR` |
+//! | app lists of the credentials (shared by the Latinum apps) | `%LOCALAPPDATA%\Latinum\credentials` | `SCRY_CREDENTIALS_DIR` |
 //!
 //! On other platforms (development only) the XDG variables or `~/.config` and `~/.local/share`
 //! are used.
@@ -30,6 +31,9 @@ pub struct Paths {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub log_dir: PathBuf,
+    /// Folder of the app lists Castellan reads (`scry.json`), one per user like the Credential
+    /// Manager.
+    pub credentials_dir: PathBuf,
 }
 
 impl Paths {
@@ -64,11 +68,17 @@ impl Paths {
         };
         let cache_dir = lookup("SCRY_CACHE_DIR").unwrap_or_else(|| data_dir.join("cache"));
         let log_dir = lookup("SCRY_LOG_DIR").unwrap_or_else(|| data_dir.join("logs"));
+        let credentials_dir = lookup("SCRY_CREDENTIALS_DIR")
+            .or_else(|| {
+                platform_data_base(&lookup).map(|base| base.join("Latinum").join("credentials"))
+            })
+            .unwrap_or_else(|| data_dir.join("credentials"));
         Ok(Self {
             config_dir,
             data_dir,
             cache_dir,
             log_dir,
+            credentials_dir,
         })
     }
 
@@ -79,6 +89,7 @@ impl Paths {
             data_dir: root.join("data"),
             cache_dir: root.join("data").join("cache"),
             log_dir: root.join("data").join("logs"),
+            credentials_dir: root.join("data").join("credentials"),
         }
     }
 
@@ -147,6 +158,18 @@ mod tests {
         assert_eq!(paths.data_dir, PathBuf::from("/d"));
         assert_eq!(paths.cache_dir, PathBuf::from("/k"));
         assert_eq!(paths.log_dir, PathBuf::from("/l"));
+        // No platform base: the app lists go next to the data.
+        assert_eq!(
+            paths.credentials_dir,
+            PathBuf::from("/d").join("credentials")
+        );
+        let own = Paths::resolve(lookup(&[
+            ("SCRY_CONFIG_DIR", "/c"),
+            ("SCRY_DATA_DIR", "/d"),
+            ("SCRY_CREDENTIALS_DIR", "/cred"),
+        ]))
+        .unwrap();
+        assert_eq!(own.credentials_dir, PathBuf::from("/cred"));
         assert_eq!(paths.config_file(), PathBuf::from("/c").join("scry.toml"));
     }
 
@@ -176,6 +199,10 @@ mod tests {
         assert_eq!(
             paths.data_dir,
             PathBuf::from(r"C:\Users\u\AppData\Local\Scry")
+        );
+        assert_eq!(
+            paths.credentials_dir,
+            PathBuf::from(r"C:\Users\u\AppData\Local\Latinum\credentials")
         );
     }
 

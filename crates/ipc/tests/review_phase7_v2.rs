@@ -45,6 +45,7 @@ impl Handler for Counting {
             _ => Response::Pong {
                 version: "review".into(),
                 protocol: scry_ipc::PROTOCOL_VERSION,
+                build: None,
             },
         }
     }

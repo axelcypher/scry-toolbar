@@ -52,7 +52,7 @@ describe('Quellen der Zugangsdaten', () => {
     // Ein Name ohne „#“ passt nicht zu Vault und wird nicht übernommen.
     await fireEvent.change(source, { target: { value: 'vault' } });
     expect(source.value).toBe('vault');
-    expect((screen.getByPlaceholderText('kv/scry/name#token') as HTMLInputElement).value).toBe('');
+    expect((screen.getByPlaceholderText('apps/server/name/api-scry#TOKEN') as HTMLInputElement).value).toBe('');
   });
 
   it('der gemeldete Fall Ende zu Ende: Quelle „Umgebungsvariable“, Name eintragen, speichern', async () => {

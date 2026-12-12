@@ -13,6 +13,7 @@ import Launcher from '../launcher/Launcher.svelte';
 
 const ui: UiState = {
   version: '0.1.0',
+  version_label: '0.1.0',
   language: 'en',
   theme: 'dark',
   accent: '#7c5cff',

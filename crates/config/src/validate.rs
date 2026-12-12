@@ -11,6 +11,7 @@ use crate::integrations::CommonFieldsMut;
 use crate::load::{Effect, LoadContext, Seg, Severity, Text};
 use crate::model::{Config, ConfirmPolicy, VaultAuthMethod};
 use crate::secret_ref::SecretRef;
+use crate::standard;
 use crate::types::Tls;
 
 /// Validates a configuration built in code (e.g. by the settings window) and returns the
@@ -35,6 +36,7 @@ pub(crate) fn validate(config: &mut Config, ctx: &mut LoadContext<'_>, integrati
         config.integrations.validate(ctx);
     }
     keywords(config, ctx);
+    credential_entries(config, ctx);
 }
 
 fn general(config: &mut Config, ctx: &mut LoadContext<'_>) {
@@ -555,6 +557,51 @@ fn keywords(config: &Config, ctx: &mut LoadContext<'_>) {
             ctx.push(Severity::Warning, &path, text.arg("keyword", &keyword));
         } else {
             seen.insert(keyword, owner);
+        }
+    }
+}
+
+/// Reports each field of a [`standard::Conflict`] at the field: its Credential Manager entry
+/// differs from another field's only in case but has another Vault source, or it is the entry of
+/// the update token. None of these fields is read (an error, so the settings window does not save
+/// a new one).
+fn credential_entries(config: &Config, ctx: &mut LoadContext<'_>) {
+    for conflict in standard::conflicts(config) {
+        let sources = conflict.sources().join(", ");
+        for u in &conflict.uses {
+            let at = ctx
+                .positions
+                .file_index(&format!("integrations.{}", u.kind), u.index);
+            let path = [
+                Seg::Key("integrations"),
+                Seg::Key(u.kind),
+                Seg::Index(at),
+                Seg::Key(u.field),
+            ];
+            let text = if conflict.is_update_token() {
+                Text::coded(
+                    "credential-entry-reserved",
+                    format!(
+                        "the entry \"{}\" of the Windows Credential Manager is reserved for the \
+                         update token; this field ({}) is not read: use another Vault path",
+                        conflict.target,
+                        u.source.display()
+                    ),
+                )
+                .arg("source", u.source.display())
+            } else {
+                Text::coded(
+                    "credential-entry-conflict",
+                    format!(
+                        "the entry \"{}\" of the Windows Credential Manager is named with \
+                         different Vault sources ({sources}); entry names ignore case, so none of \
+                         these fields is read: write the same Vault field the same way",
+                        conflict.target
+                    ),
+                )
+                .arg("sources", &sources)
+            };
+            ctx.push(Severity::Error, &path, text.arg("target", &conflict.target));
         }
     }
 }

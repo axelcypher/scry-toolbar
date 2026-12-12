@@ -1,6 +1,6 @@
 // Pure launcher logic: update ordering, selection, keyboard commands, highlighting.
 
-import type { Action, Ranked, SearchUpdate } from '../lib/types';
+import type { Action, Gestures, Item, Ranked, SearchUpdate } from '../lib/types';
 
 /** Keeps the newest generation; an older update arriving late is ignored. */
 export function applyUpdate(current: SearchUpdate | null, incoming: SearchUpdate): SearchUpdate | null {
@@ -42,6 +42,58 @@ export const CONFIRM_DELAY_MS = 300;
  */
 export function canConfirm(c: { armedAt: number; needsRelease: boolean }, now: number, executing: boolean): boolean {
   return !executing && !c.needsRelease && now - c.armedAt >= CONFIRM_DELAY_MS;
+}
+
+/** A way of opening a result besides plain Enter. */
+export type Gesture = keyof Gestures;
+
+/** The action a way runs when the result names none: its position in the list (none for a middle click). */
+const DEFAULT_POSITION: Record<Gesture, number | undefined> = {
+  click: 0,
+  ctrl_enter: 1,
+  shift_enter: 2,
+  middle_click: undefined,
+};
+
+/**
+ * The action a way of opening runs. A result may name one for it (the Twitch entry sets what each
+ * way opens); otherwise a click runs the first action like Enter, Ctrl/Shift+Enter the
+ * second/third, and a middle click nothing. A named action the result does not have keeps the
+ * default, as the engine does when it drops actions (`Item::retain_actions`).
+ */
+export function gestureAction(item: Pick<Item, 'actions' | 'gestures'>, gesture: Gesture): Action | undefined {
+  const id = item.gestures?.[gesture];
+  const named = id === undefined || id === null ? undefined : item.actions.find((a) => a.id === id);
+  if (named) return named;
+  const at = DEFAULT_POSITION[gesture];
+  return at === undefined ? undefined : item.actions[at];
+}
+
+/** The action of the `run` command: 0 Enter, 1 Ctrl+Enter, 2 Shift+Enter. */
+export function runTarget(item: Pick<Item, 'actions' | 'gestures'>, action: number): Action | undefined {
+  if (action === 1) return gestureAction(item, 'ctrl_enter');
+  if (action === 2) return gestureAction(item, 'shift_enter');
+  return item.actions[action];
+}
+
+/**
+ * The key shown next to each action of the action panel: its own shortcut, else Enter on the
+ * first and Ctrl/Shift+Enter on the actions they run (by position, since ids may repeat in
+ * hand-made data). An action two keys run shows both.
+ */
+export function actionKeys(actions: Action[], gestures?: Gestures): string[] {
+  const keys: string[][] = actions.map((a) => (a.shortcut ? [a.shortcut] : []));
+  const position = (action: Action | undefined): number => (action === undefined ? -1 : actions.indexOf(action));
+  const item = { actions, gestures };
+  const runs: [number, string][] = [
+    [actions.length > 0 ? 0 : -1, '↵'],
+    [position(runTarget(item, 1)), 'Ctrl+↵'],
+    [position(runTarget(item, 2)), 'Shift+↵'],
+  ];
+  for (const [at, key] of runs) {
+    if (at >= 0 && !actions[at]!.shortcut) keys[at]!.push(key);
+  }
+  return keys.map((k) => k.join(' '));
 }
 
 /** The keys of a keyboard event that matter here. */

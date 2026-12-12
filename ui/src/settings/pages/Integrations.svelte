@@ -67,8 +67,8 @@
   let certs = $state<Record<string, CertificateInfo | string>>({});
   // Connection checks by type and name; a renamed entry shows no result of another one.
   let checks = $state<Record<string, ConnectionReport | string | 'checking'>>({});
-  /** Streamlink and Chatterino as found, by Twitch entry name (shown under the empty fields). */
-  let programs = $state<Record<string, { streamlink: string | null; chatterino: string | null }>>({});
+  /** Streamlink, Cavea and Chatterino as found, by Twitch entry name (shown under the empty fields). */
+  let programs = $state<Record<string, { streamlink: string | null; cavea: string | null; chatterino: string | null }>>({});
   // A save changes what a check asks: results from before it no longer apply, also those of a
   // check that is still running (it asked the old configuration).
   let generation = 0;

@@ -39,6 +39,8 @@
   // listed apart, so a leftover in scry.toml can be removed (see rules.ts).
   const groups = $derived(arrange(type, fields, value ?? {}, facts));
   const lang = $derived(language());
+  // Credential fields name their standard entry after the instance (`{name}`).
+  const entryName = $derived(typeof value?.name === 'string' ? value.name : '');
 
   function remove(key: string): void {
     const next = { ...value };
@@ -49,14 +51,14 @@
 
 <div class="form">
   {#each groups.main as info (info.key)}
-    <Field {info} {type} {root} found={detected[info.key]} bind:value={() => value[info.key], (v) => (value = { ...value, [info.key]: v })} />
+    <Field {info} {type} {root} {entryName} found={detected[info.key]} bind:value={() => value[info.key], (v) => (value = { ...value, [info.key]: v })} />
   {/each}
   {#if groups.advanced.length > 0}
     <details class="advanced">
       <summary><ChevronRight size={14} class="chevron" /> {tx('form.advanced')}</summary>
       <div class="form">
         {#each groups.advanced as info (info.key)}
-          <Field {info} {type} {root} found={detected[info.key]} bind:value={() => value[info.key], (v) => (value = { ...value, [info.key]: v })} />
+          <Field {info} {type} {root} {entryName} found={detected[info.key]} bind:value={() => value[info.key], (v) => (value = { ...value, [info.key]: v })} />
         {/each}
       </div>
     </details>

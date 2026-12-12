@@ -101,26 +101,38 @@
 
 <style>
   .status {
-    margin: 0 0 8px;
-    font-size: 0.9em;
+    margin: 0;
+    font-size: calc(12px * var(--font-scale));
     overflow-wrap: anywhere;
   }
   .ok {
-    color: var(--ok, inherit);
+    color: var(--ok);
   }
   .warn {
-    color: var(--warn, var(--warning, inherit));
+    color: var(--warning);
   }
   .muted {
-    opacity: 0.75;
+    color: var(--text-dim);
   }
+  /* What allowing Codex to read files means: a hint, a warning once allowed. */
   .files {
-    margin: 4px 0 0;
-    font-size: 0.9em;
+    margin: 0;
+    font-size: calc(12px * var(--font-scale));
+  }
+  .files.warn {
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    border: 1px solid var(--warning-border);
+    background: var(--warning-bg);
+    font-size: calc(13px * var(--font-scale));
+    color: var(--text);
   }
   .row {
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+  .row .muted {
+    font-size: calc(12px * var(--font-scale));
   }
 </style>

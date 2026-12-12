@@ -65,6 +65,69 @@ describe('Credentials page', () => {
     expect(cmds('secrets_set')[0]!.args).toEqual({ target: 'scry/new', value: 's3cret' });
   });
 
+  it('shows the entries Scry needs with their state and stores a value by hand', async () => {
+    let present = false;
+    handlers.secrets_list = () => [];
+    handlers.credentials_list = () => [
+      {
+        target: 'apps/server/proxmox/api-scry/TOKEN_SECRET',
+        source: 'apps/server/proxmox/api-scry#TOKEN_SECRET',
+        purpose: 'Proxmox VE "cluster": token secret',
+        present,
+      },
+      {
+        target: 'latinum/github/releases',
+        source: 'apps/extern/github/latinum-releases-read#TOKEN',
+        purpose: 'Update token (GitHub releases)',
+        present: true,
+      },
+    ];
+    handlers.credentials_set = () => {
+      present = true;
+      return null;
+    };
+    render(Secrets);
+    expect(await screen.findByText('apps/server/proxmox/api-scry/TOKEN_SECRET')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Credentials' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Scry needs these entries in the Windows Credential Manager. Castellan creates them from Vault when its automatic sync is on. Without Castellan you can store a value here by hand.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('apps/server/proxmox/api-scry#TOKEN_SECRET')).toBeTruthy();
+    expect(screen.getByText('Proxmox VE "cluster": token secret')).toBeTruthy();
+    expect(screen.getByText('Missing').classList.contains('missing')).toBe(true);
+    expect(screen.getByText('Present').classList.contains('present')).toBe(true);
+    expect(cmds('credentials_list').length).toBe(1);
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Store value…' })[0]!);
+    const input = screen.getByLabelText('Secret value: apps/server/proxmox/api-scry/TOKEN_SECRET') as HTMLInputElement;
+    expect(input.type).toBe('password');
+    await fireEvent.input(input, { target: { value: 'v4lue' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(cmds('credentials_set').length).toBe(1));
+    expect(cmds('credentials_set')[0]!.args).toEqual({ target: 'apps/server/proxmox/api-scry/TOKEN_SECRET', value: 'v4lue' });
+    // Read again after storing: both present now, and the value is shown nowhere.
+    await waitFor(() => expect(screen.getAllByText('Present').length).toBe(2));
+    expect(document.body.textContent).not.toContain('v4lue');
+    await fireEvent.click(screen.getByRole('button', { name: /Check again/ }));
+    await waitFor(() => expect(cmds('credentials_list').length).toBe(3));
+  });
+
+  it('words the area in German', async () => {
+    setLanguage('de');
+    handlers.secrets_list = () => [];
+    handlers.credentials_list = () => [
+      { target: 'latinum/github/releases', source: 'apps/extern/github/latinum-releases-read#TOKEN', purpose: 'Update-Token', present: false },
+    ];
+    render(Secrets);
+    expect(await screen.findByText('Fehlt')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Zugangsdaten' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Wert speichern…' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Neu prüfen/ })).toBeTruthy();
+    expect(screen.getByText(/^Diese Einträge im Windows-Tresor braucht Scry\./)).toBeTruthy();
+  });
+
   it('shows errors', async () => {
     handlers.secrets_list = () => {
       throw 'Credential Manager unavailable';
@@ -143,7 +206,7 @@ describe('Integrations page', () => {
   it('Twitch: signs in with a code confirmed on Twitch, shows the account and the found Streamlink', async () => {
     let login: string | null = null;
     let confirm: () => void = () => {};
-    handlers.twitch_state = () => ({ login, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe`, chatterino: null });
+    handlers.twitch_state = () => ({ login, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe`, cavea: null, chatterino: null });
     handlers.twitch_sign_in = () => ({ user_code: 'ABCD-EFGH', verification_uri: 'https://www.twitch.tv/activate', expires_in: 1800 });
     handlers.twitch_sign_in_wait = () =>
       new Promise((done) => {
@@ -179,7 +242,7 @@ describe('Integrations page', () => {
 
   it('Twitch: cancelling a sign-in is no error; a Streamlink given but missing is named', async () => {
     let finish: (e: unknown) => void = () => {};
-    handlers.twitch_state = () => ({ login: null, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe`, chatterino: null });
+    handlers.twitch_state = () => ({ login: null, streamlink: String.raw`C:\Streamlink\bin\streamlink.exe`, cavea: null, chatterino: null });
     handlers.twitch_sign_in = () => ({ user_code: 'WXYZ', verification_uri: 'https://www.twitch.tv/activate', expires_in: 1800 });
     handlers.twitch_sign_in_wait = () =>
       new Promise((_, fail) => {
@@ -200,12 +263,30 @@ describe('Integrations page', () => {
   });
 
   it('Twitch: Enter and the chat are chosen; Chatterino is found and asked for only when chosen', async () => {
-    handlers.twitch_state = () => ({ login: 'viewer', streamlink: null, chatterino: String.raw`C:\Users\me\AppData\Local\Programs\Chatterino\chatterino.exe` });
+    handlers.twitch_state = () => ({
+      login: 'viewer',
+      streamlink: null,
+      cavea: String.raw`C:\Program Files\Cavea\Cavea.exe`,
+      chatterino: String.raw`C:\Users\me\AppData\Local\Programs\Chatterino\chatterino.exe`,
+    });
     const saved = { twitch: [{ name: 'me', client_id: 'abc123' }] };
     render(Integrations, { props: { schema, value: structuredClone(saved), saved } });
     await fireEvent.click(screen.getByRole('button', { name: /^\s*me/ }));
     const enter = screen.getByLabelText('Enter opens') as HTMLSelectElement;
-    expect([...enter.options].map((o) => o.textContent?.trim())).toEqual(['Browser', 'Streamlink']);
+    expect([...enter.options].map((o) => o.textContent?.trim())).toEqual(['Browser', 'Streamlink', 'Cavea']);
+    // Every other way to open has its own choice; unset says what applies.
+    const ways: [string, string][] = [
+      ['Ctrl+Enter opens', 'Second action of the list'],
+      ['Shift+Enter opens', 'Third action of the list'],
+      ['A click opens', 'Same as Enter'],
+      ['A middle click opens', 'Nothing'],
+    ];
+    for (const [label, unset] of ways) {
+      const way = screen.getByLabelText(label) as HTMLSelectElement;
+      expect([...way.options].map((o) => o.textContent?.trim()), label).toEqual([unset, 'Browser', 'Streamlink', 'Cavea']);
+    }
+    // Cavea is found by itself.
+    expect((await screen.findAllByText(/Cavea.Cavea\.exe/)).length).toBeGreaterThan(0);
     const chat = screen.getByLabelText('Open the chat too') as HTMLSelectElement;
     expect([...chat.options].map((o) => o.textContent?.trim())).toEqual(['None', "Twitch's chat in the browser", 'Chatterino']);
     // No chat in Chatterino: no field for its program.
@@ -217,7 +298,7 @@ describe('Integrations page', () => {
   });
 
   it('Twitch: an unsaved entry asks to save before signing in', async () => {
-    handlers.twitch_state = () => ({ login: null, streamlink: null });
+    handlers.twitch_state = () => ({ login: null, streamlink: null, cavea: null, chatterino: null });
     render(Integrations, { props: { schema, value: {}, saved: {} } });
     await addSystem('Twitch');
     expect(screen.queryByLabelText('Address')).toBeNull();
@@ -474,6 +555,12 @@ describe('About page', () => {
     expect(screen.getByText(/Change under "General"/)).toBeTruthy();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(await screen.findByText('0.1.0')).toBeTruthy();
+  });
+
+  it('shows the version with the build number of a test build', async () => {
+    handlers.ui_state_get = () => ({ version: '0.1.0', version_label: '0.1.0 (build 27)' });
+    render(About, { props: { snapshot: snapshot('on') } });
+    expect(await screen.findByText('0.1.0 (build 27)')).toBeTruthy();
   });
 
   it('reports the result of clearing the history', async () => {

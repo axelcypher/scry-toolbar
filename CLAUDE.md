@@ -22,6 +22,18 @@ Tippfehler-Korrekturen brauchen keine Abnahme.
 - **Unabhängigkeit:** Der Reviewer ändert keinen Produktcode. Seine Tests legt er unter
   `review-tests/` ab; wer die Befunde behebt, übernimmt sie in die regulären Test-Suites.
 
+## Branches und Releases
+
+- **`main`** ist Standard-Branch und Release-Kanal: Jeder Stand ist ein Release mit Tag `vX.Y.Z`.
+  Änderungen kommen nur per PR von `dev` (Merge-Commit, nie Squash oder Rebase).
+- **`dev`** ist der Entwicklungs-Branch: Feature-, Fix- und Dependabot-PRs gehen dorthin. Keine
+  direkten Pushes auf `main` oder `dev`; gemergt wird nach Review mit Note und grüner CI.
+- Jeder Push auf `dev` baut einen **Testbuild** (Version unverändert, sichtbar als
+  `X.Y.Z (build N)`, N = `git rev-list --count HEAD`), jeder Push auf `main` veröffentlicht `vX.Y.Z`.
+- **Wann ein Release fällig ist, welche Version es bekommt und der Ablauf** (Versions-PR nach
+  `dev`, Release-PR `dev` → `main`) stehen in [docs/releasing.md](docs/releasing.md); Claude
+  entscheidet nach dieser Regel.
+
 ## Vorgaben des Auftraggebers
 
 - Anspruch: Enterprise-Qualität, alle Komfortfunktionen, durchdacht und strukturiert; modernes
@@ -50,3 +62,28 @@ Tippfehler-Korrekturen brauchen keine Abnahme.
   - `cargo test --workspace`
   - Oberfläche: `npm run check` und `npm test` in `ui/`
 - **Generierte Dateien** erzeugt man mit `SCRY_BLESS=1` neu (Schema: `cargo test -p scry-config`).
+
+## CI: lokal prüfen, einmal pushen, nur grün mergen (verbindlich seit 11.12.2026)
+
+Agenten pushen mit dem Konto des Auftraggebers; jeder rote **oder abgebrochene** CI-Lauf geht
+als Mail an ihn. Branch-Schutz mit Pflicht-Checks gibt es nicht, die Regel hängt an jedem
+Agenten.
+
+- **Vor jedem Push lokal prüfen**, mit den Prüfungen oben. Was im Container nicht läuft (etwa
+  Windows-Teile), vor dem Push nennen und im CI-Lauf abwarten.
+- **Commits sammeln und einmal pushen.** Ein weiterer Push kann den laufenden Lauf abbrechen
+  (`cancel-in-progress`), auch das gibt eine Mail.
+- **Nie Commit und Merge direkt nacheinander.** Gemergt wird erst, wenn alle Checks des letzten
+  Commits grün sind.
+- Werkzeugversionen in der CI pinnen (Actions, Toolchains, SDKs).
+
+## helen (PC des Auftraggebers)
+
+- Repositories liegen auf helen **nur unter `F:\Repositories\GitHub\<repo>`**. Direkt unter
+  `F:\Repositories` sind Repositories verboten, auch temporäre Klone, Test-Klone und Worktrees.
+  Vor jedem `git clone`, `gh repo clone` oder `git worktree add` den Zielpfad ausschreiben, auch
+  in Anweisungen an andere Sitzungen; Pfade nie raten.
+- helen hat kein Wake-on-LAN. Eingeschaltet wird sie über Home Assistant (Homelab-Doku im
+  Obsidian-Vault), danach meldet sich der Auftraggeber selbst an.
+- Bei Fragen zum Homelab zuerst die Doku im Vault (`homelab-docs/`) lesen, Logs zuerst über den
+  zentralen Logserver, erst danach auf den Systemen selbst nachsehen.

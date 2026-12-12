@@ -49,18 +49,22 @@ type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
 let status: UpdateStatus;
 let failInstall: unknown;
+let uiState: { version: string; version_label: string } | null;
 
 beforeEach(() => {
   setLanguage('de');
   calls = [];
   status = base();
   failInstall = null;
+  uiState = null;
   mockIPC(
     (cmd, args) => {
       calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
       switch (cmd) {
         case 'update_status':
           return status;
+        case 'ui_state_get':
+          return uiState;
         case 'update_install':
           if (failInstall) throw failInstall;
           return null;
@@ -123,6 +127,18 @@ describe('Updates page', () => {
     render(Updates, { props: { schema, value: value() } });
     await fireEvent.click(await screen.findByRole('button', { name: /Jetzt prüfen/ }));
     await waitFor(() => expect(cmds('update_check').length).toBe(1));
+  });
+
+  it('shows the build number of a test build next to the installed version', async () => {
+    uiState = { version: '0.1.0', version_label: '0.1.0 (build 27)' };
+    status = { ...base(), available: release() };
+    render(Updates, { props: { schema, value: value() } });
+    expect(await screen.findByText('Scry 0.1.0 (build 27)')).toBeTruthy();
+    // The updater compares the SemVer version only: 0.2.0 is offered to build 27 of 0.1.0.
+    expect(screen.getByText('Scry 0.2.0 ist verfügbar.')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /0\.2\.0 installieren/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Scry 0.2.0 installieren?' });
+    expect(within(dialog).getByText('Installiert ist Scry 0.1.0 (build 27).')).toBeTruthy();
   });
 
   it('shows the download with a progress bar', async () => {

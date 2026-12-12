@@ -9,14 +9,18 @@ use crate::state::AppState;
 /// Appearance and status of the application, sent to the user interface.
 #[derive(Debug, Clone, Serialize)]
 pub struct UiState {
+    /// The SemVer version (`0.2.0`, `0.2.0-rc.1`); the updater compares this one.
     pub version: &'static str,
+    /// What people see: `0.2.0 (build 27)`, or `0.2.0` for a local build.
+    pub version_label: String,
     /// `de` or `en`.
     pub language: &'static str,
     /// `dark` or `light`.
     pub theme: &'static str,
-    /// `#rrggbb`: the colour in use (the configured one, else the one of Windows).
+    /// `#rrggbb`: the colour in use (the configured one, else the default of the theme).
     pub accent: String,
-    /// `#rrggbb`: the accent colour of Windows, what an unset `appearance.accent` falls back to.
+    /// `#rrggbb`: what an unset `appearance.accent` falls back to: white (dark theme) or
+    /// near-black (light theme). The name stays for compatibility; Windows' colour is not used.
     pub system_accent: String,
     pub backdrop: Backdrop,
     pub width: u32,
@@ -75,8 +79,11 @@ pub fn after_styling(refused: Option<Backdrop>, tried: Backdrop, ok: bool) -> Op
     }
 }
 
-/// The fallback accent when Windows reports none.
-const DEFAULT_ACCENT: &str = "#7c5cff";
+/// Accent of the dark theme when none is configured: white, the only accent of the shared
+/// Latinum look. A colour of one's own stays possible (`appearance.accent`).
+const DEFAULT_ACCENT_DARK: &str = "#f2f2f2";
+/// The same for the light theme: near-black, so the accent keeps its contrast.
+const DEFAULT_ACCENT_LIGHT: &str = "#1f1f1f";
 
 pub fn ui_state(state: &AppState) -> UiState {
     let config = state.config();
@@ -113,16 +120,20 @@ pub fn resolve(
         Language::En => "en",
         Language::System => system.language,
     };
-    let system_accent = system
-        .accent
-        .clone()
-        .unwrap_or_else(|| DEFAULT_ACCENT.to_owned());
+    // Monochrome by default; Windows' accent colour no longer applies on its own.
+    let system_accent = if theme == "light" {
+        DEFAULT_ACCENT_LIGHT
+    } else {
+        DEFAULT_ACCENT_DARK
+    }
+    .to_owned();
     let accent = a
         .accent
         .map(|c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
         .unwrap_or_else(|| system_accent.clone());
     UiState {
-        version: env!("CARGO_PKG_VERSION"),
+        version: scry_common::version::VERSION,
+        version_label: scry_common::version::label(),
         language,
         theme,
         accent,
@@ -159,9 +170,26 @@ mod tests {
         let ui = resolve(&Config::default(), &system(false), None, Vec::new());
         assert_eq!(ui.theme, "dark");
         assert_eq!(ui.language, "de");
-        assert_eq!(ui.accent, "#0078d4");
+        // Windows' accent colour does not apply: white is the default accent.
+        assert_eq!(ui.accent, "#f2f2f2");
         let ui = resolve(&Config::default(), &system(true), None, Vec::new());
         assert_eq!(ui.theme, "light");
+        assert_eq!(ui.accent, "#1f1f1f");
+    }
+
+    #[test]
+    fn the_version_is_semver_and_the_label_adds_the_build_number() {
+        let ui = resolve(&Config::default(), &system(false), None, Vec::new());
+        assert_eq!(ui.version, env!("CARGO_PKG_VERSION"));
+        let expected = match scry_common::version::build() {
+            Some(n) => format!("{} (build {n})", ui.version),
+            None => ui.version.to_owned(),
+        };
+        assert_eq!(ui.version_label, expected);
+        // The user interface reads both fields under these names.
+        let json = serde_json::to_value(&ui).unwrap();
+        assert_eq!(json["version"], ui.version);
+        assert_eq!(json["version_label"], expected.as_str());
     }
 
     #[test]
@@ -183,8 +211,8 @@ mod tests {
             (ui.theme, ui.language, ui.accent.as_str()),
             ("dark", "en", "#ff0000")
         );
-        // The settings window shows the Windows colour apart from the configured one.
-        assert_eq!(ui.system_accent, "#0078d4");
+        // The settings window shows the default colour apart from the configured one.
+        assert_eq!(ui.system_accent, "#f2f2f2");
         assert!(
             !ui.animations,
             "the system setting can switch animations off"

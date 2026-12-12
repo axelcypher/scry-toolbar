@@ -10,7 +10,7 @@ use serde::Serialize;
 /// Why a command failed: a stable code and the English text (for logs, and wherever the window
 /// does not know the code).
 ///
-/// Codes: `foreign-credential`, `https-only`, `invalid-url`, `vault-not-configured`, `read`,
+/// Codes: `foreign-credential`, `unlisted-credential`, `https-only`, `invalid-url`, `vault-not-configured`, `read`,
 /// `unknown-location`, `integration-unknown`, `failed`, and `secret.<code>` (see
 /// `SecretError::code`), `net.<kind>` (see `scry_net::ErrorKind`), `platform.<kind>` (see
 /// `PlatformErrorKind`), `integration.<kind>` (see `ProviderErrorKind`, for provider errors

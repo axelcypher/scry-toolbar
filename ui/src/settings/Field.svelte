@@ -3,14 +3,14 @@
   import { settingsApi, type JsonSchema } from '../lib/ipc';
   import { recordHotkey } from './hotkey';
   import { commandErrorText } from './messages';
-  import { fieldHelp, fieldLabel, optionLabel } from './labels';
+  import { fieldHelp, fieldLabel, fieldUnset, optionLabel } from './labels';
   import ObjectList from './ObjectList.svelte';
   import SchemaForm from './SchemaForm.svelte';
   import type { FieldInfo } from './schema';
   import { formContext } from './context';
   import { durationMs, durationText, joinDuration, splitDuration, UNIT_LABEL, UNITS, type Unit } from './duration';
   import { choicesOf, detectedOf } from './rules';
-  import { secretRefProblem, secretSchemes, splitSecretRef, type SecretScheme } from './secretRef';
+  import { credmanRuleSource, secretRefProblem, secretSchemes, splitSecretRef, standardSource, type SecretScheme } from './secretRef';
   import { tx } from './texts';
 
   let {
@@ -19,6 +19,7 @@
     value = $bindable(),
     root,
     found,
+    entryName = '',
   }: {
     info: FieldInfo;
     type: string;
@@ -26,6 +27,8 @@
     root: JsonSchema;
     /** A value the page found for this field (overrides what rules.ts knows). */
     found?: string | null | undefined;
+    /** Name of the entry the field belongs to (for the standard entry of a credential field). */
+    entryName?: string;
   } = $props();
 
   const lang = $derived(language());
@@ -42,16 +45,24 @@
   const label = $derived(fieldLabel(type, info.key, lang));
   const help = $derived(fieldHelp(type, info.key, lang, info.description));
   const id = $derived(`f-${type}-${info.key}`);
+  // A credential field left empty reads the standard entry of the Credential Manager; the field
+  // shows its Vault source (`apps/<path>#<FIELD>`).
+  const standard = $derived(info.standard === undefined ? undefined : standardSource(info.standard, entryName));
+  const standardText = $derived(
+    standard === undefined ? null : standard === null ? tx('credential.no-default') : tx('credential.default', { name: standard }),
+  );
   // An empty field shows what applies: the default, or "off" where an empty text switches the
   // feature off and the field holds that empty text.
   const placeholder = $derived(
-    info.emptyDisables && value === ''
-      ? tx('empty.off')
-      : info.default !== undefined && typeof info.default !== 'object'
-        ? String(info.default)
-        : detected
-          ? tx('detected.short')
-          : tx('optional.unset'),
+    standardText !== null
+      ? standardText
+      : info.emptyDisables && value === ''
+        ? tx('empty.off')
+        : info.default !== undefined && typeof info.default !== 'object'
+          ? String(info.default)
+          : detected
+            ? tx('detected.short')
+            : tx('optional.unset'),
   );
 
   // Text-like fields edit a string; empty means "not set" (the file keeps the default), except
@@ -88,10 +99,14 @@
   }
 
   // Secret references: source + name, and storing a value in the Credential Manager. The chosen
-  // source is kept while the name is still empty (the field then holds no reference).
+  // source is kept while the name is still empty (the field then holds no reference). An empty
+  // field with a standard shows its Vault source, so its source is "Vault": the shown default
+  // typed in is that default (`vault:apps/<path>#<FIELD>`), not a name nobody fills.
   const schemes = $derived(secretSchemes(type));
   let chosenScheme = $state<SecretScheme | null>(null);
-  const scheme = $derived(splitSecretRef(text(value)).scheme ?? chosenScheme ?? 'credman');
+  const scheme = $derived(
+    splitSecretRef(text(value)).scheme ?? chosenScheme ?? (standardText !== null && schemes.includes('vault') ? 'vault' : 'credman'),
+  );
   const rest = $derived(splitSecretRef(text(value)).rest);
   const secretProblem = $derived(info.field.kind === 'secret' && rest !== '' ? secretRefProblem(scheme, rest) : null);
   let storing = $state(false);
@@ -99,6 +114,8 @@
   let secretMessage = $state<{ text: string; tone: 'ok' | 'error' } | null>(null);
   // Scry stores values only under its own prefix (the backend refuses anything else).
   const storable = $derived(scheme === 'credman' && rest.startsWith('scry/') && rest.length > 'scry/'.length);
+  // A name under the rule (`apps/<path>/<FIELD>`) is an entry Castellan fills from Vault.
+  const ruleSource = $derived(scheme === 'credman' ? credmanRuleSource(rest) : null);
 
   function setSecretRef(s: SecretScheme, r: string): void {
     value = r.trim() === '' ? null : `${s}:${r.trim()}`;
@@ -242,7 +259,7 @@
       {:else if info.field.kind === 'enum'}
         {@const enumType = info.field.type ?? type}
         <select {id} value={text(value ?? info.default)} onchange={(e) => (value = e.currentTarget.value || null)}>
-          {#if info.optional && info.default === undefined}<option value="">{tx('optional.unset')}</option>{/if}
+          {#if info.optional && info.default === undefined}<option value="">{fieldUnset(type, info.key, lang) ?? tx('optional.unset')}</option>{/if}
           {#each info.field.options as o (o.value)}
             <option value={o.value} title={o.description}>{optionLabel(enumType, o.value, lang)}</option>
           {/each}
@@ -286,10 +303,10 @@
           <input {id} class="short" value={text(value)} onchange={(e) => setText(e.currentTarget.value)} />
           <button type="button" class="ghost" onclick={() => (value = null)}>{tx('accent.system')}</button>
         {:else}
-          <!-- Unset: Windows' accent colour applies; it is shown, not typed. -->
+          <!-- Unset: the default colour (white, black in the light theme) applies; it is shown, not typed. -->
           <span class="swatch" style:background={system ?? 'transparent'} aria-hidden="true"></span>
           <span {id} class="detected">{tx('accent.system')}{#if system}&nbsp;<code>{system}</code>{/if}</span>
-          <button type="button" class="ghost" onclick={() => (value = system ?? '#7c5cff')}>{tx('accent.own')}</button>
+          <button type="button" class="ghost" onclick={() => (value = system ?? '#f2f2f2')}>{tx('accent.own')}</button>
         {/if}
       {:else if info.field.kind === 'secret'}
         <select class="secret-source" value={scheme} onchange={(e) => setSecretScheme(e.currentTarget.value as SecretScheme)} aria-label="{label}: {tx('secret.source')}">
@@ -300,12 +317,20 @@
           aria-required={info.required}
           aria-invalid={secretProblem !== null}
           value={rest}
-          placeholder={scheme === 'vault' ? 'kv/scry/name#token' : scheme === 'env' ? 'SCRY_NAME_TOKEN' : 'scry/name'}
+          placeholder={standardText !== null && chosenScheme === null
+            ? standardText
+            : scheme === 'vault'
+              ? 'apps/server/name/api-scry#TOKEN'
+              : scheme === 'env'
+                ? 'SCRY_NAME_TOKEN'
+                : 'scry/name'}
           onchange={(e) => setSecretRef(scheme, e.currentTarget.value)}
         />
         {#if storable}
           <button type="button" class="ghost" onclick={() => (storing = !storing)}>{tx('secret.store')}</button>
-        {:else if scheme === 'credman' && rest}
+        {:else if scheme === 'credman' && rest && ruleSource !== null}
+          <span class="muted">{tx('secret.rule', { source: ruleSource })}</span>
+        {:else if scheme === 'credman' && rest && secretProblem === null}
           <span class="muted">{tx('secret.prefix')}</span>
         {/if}
       {:else if info.field.kind === 'list' && choices}
@@ -477,7 +502,9 @@
       <p class="help">{tx('detected')}&nbsp;<code class="found">{detected}</code></p>
     {/if}
     {#if help}<p class="help">{help}</p>{/if}
-    {#if info.field.kind === 'secret'}<p class="help">{tx(`secret.about.${scheme}`)}</p>{/if}
+    {#if info.field.kind === 'secret'}
+      <p class="help">{tx(standardText !== null && rest === '' ? 'secret.about.standard' : `secret.about.${scheme}`)}</p>
+    {/if}
     {#if storing}
       <div class="store">
         <input type="password" autocomplete="off" bind:value={secretValue} placeholder={tx('secret.value')} aria-label={tx('secret.value')} />

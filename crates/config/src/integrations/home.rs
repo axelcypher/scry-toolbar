@@ -34,8 +34,10 @@ integration! {
     pub struct HomeAssistantConfig: "homeassistant" {
         /// Address, e.g. "https://ha.example.internal:8123".
         pub url: HttpUrl,
-        /// Long-lived access token (profile → Security → Long-lived access tokens).
-        pub token: SecretRef,
+        /// Long-lived access token (profile → Security → Long-lived access tokens); empty reads
+        /// the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token: Option<SecretRef>,
         /// Entity domains to search ("light", "switch", "climate", …); the common ones when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub domains: Vec<String>,
@@ -67,10 +69,12 @@ integration! {
     pub struct OpnsenseConfig: "opnsense" {
         /// Address of the web interface, e.g. "https://fw.example.internal".
         pub url: HttpUrl,
-        /// API key (System → Access → Users → API keys).
-        pub api_key: SecretRef,
-        /// API secret belonging to the key.
-        pub api_secret: SecretRef,
+        /// API key (System → Access → Users → API keys); empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub api_key: Option<SecretRef>,
+        /// API secret belonging to the key; empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub api_secret: Option<SecretRef>,
     }
 }
 
@@ -85,8 +89,10 @@ integration! {
     pub struct UnifiConfig: "unifi" {
         /// Address of the console, e.g. "https://unifi.example.internal".
         pub url: HttpUrl,
-        /// API key (Network → Settings → Control Plane → Integrations).
-        pub api_key: SecretRef,
+        /// API key (Network → Settings → Control Plane → Integrations); empty reads the standard
+        /// entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub api_key: Option<SecretRef>,
         /// Site whose devices are shown.
         #[serde(default = "default_site")]
         pub site: String,
@@ -109,16 +115,23 @@ integration! {
     pub struct SynologyConfig: "synology" {
         /// Address of DSM, e.g. "https://nas.example.internal:5001".
         pub url: HttpUrl,
-        /// A DSM account without two-factor sign-in (best a dedicated one with read access).
-        pub username: String,
-        /// Its password.
-        pub password: SecretRef,
+        /// A DSM account without two-factor sign-in (best a dedicated one with read access);
+        /// empty reads the standard entry (path with the instance name).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub username: Option<String>,
+        /// Its password; empty reads the standard entry (path with the instance name).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub password: Option<SecretRef>,
     }
 }
 
 impl Validate for SynologyConfig {
     fn validate(&self, check: &mut EntryCheck<'_, '_>) {
-        if self.username.trim().is_empty() {
+        if self
+            .username
+            .as_deref()
+            .is_some_and(|u| u.trim().is_empty())
+        {
             check.error("username", "username must not be empty");
         }
     }
@@ -140,8 +153,9 @@ integration! {
         /// Address, e.g. "https://auth.example.internal".
         pub url: HttpUrl,
         /// API token (Directory → Tokens and App passwords, intent "API") of a user who may
-        /// view applications and outposts.
-        pub token: SecretRef,
+        /// view applications and outposts; empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token: Option<SecretRef>,
     }
 }
 
@@ -200,8 +214,10 @@ integration! {
     pub struct GiteaConfig: "gitea" {
         /// Address, e.g. "https://git.example.internal".
         pub url: HttpUrl,
-        /// Access token with read access to repositories (and to Actions for workflow runs).
-        pub token: SecretRef,
+        /// Access token with read access to repositories (and to Actions for workflow runs);
+        /// empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token: Option<SecretRef>,
         /// Users or organisations whose repositories are listed; all the token sees when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub owners: Vec<String>,
@@ -223,8 +239,10 @@ integration! {
         /// github.com when unset.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub url: Option<HttpUrl>,
-        /// Fine-grained or classic token with read access to the repositories (and Actions).
-        pub token: SecretRef,
+        /// Fine-grained or classic token with read access to the repositories (and Actions);
+        /// empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token: Option<SecretRef>,
         /// Users or organisations whose repositories are listed; all the token may access
         /// (own, collaborations, organisations) when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -311,7 +329,7 @@ owners = ["example-org"]
         assert_eq!(i.homeassistant[0].domains, ["light", "climate"]);
         assert_eq!(i.opnsense.len(), 1);
         assert_eq!(i.unifi[0].site, "default");
-        assert_eq!(i.synology[0].username, "scry");
+        assert_eq!(i.synology[0].username.as_deref(), Some("scry"));
         assert_eq!(i.vault.len(), 1);
         assert_eq!(i.authentik.len(), 1);
         assert_eq!(i.uptime_kuma[0].status_pages, ["homelab"]);

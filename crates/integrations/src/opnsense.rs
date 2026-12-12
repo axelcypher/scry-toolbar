@@ -309,8 +309,14 @@ impl Opnsense {
     /// remembered rejection while OPNsense's last refusal of it is recent (see
     /// [`SignInGuard`]).
     async fn authorization(&self) -> Result<SecretString, ProviderError> {
-        let key = self.ctx.secret(&self.cfg.api_key).await?;
-        let secret = self.ctx.secret(&self.cfg.api_secret).await?;
+        let key = self
+            .ctx
+            .credential(&self.cfg, "api_key", self.cfg.api_key.as_ref())
+            .await?;
+        let secret = self
+            .ctx
+            .credential(&self.cfg, "api_secret", self.cfg.api_secret.as_ref())
+            .await?;
         // The bare values are removed from errors too, not only the encoded header.
         self.http.set_secret("opnsense-key", key.expose());
         self.http.set_secret("opnsense-secret", secret.expose());

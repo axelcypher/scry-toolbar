@@ -56,5 +56,6 @@ stand-in program; these points can only be checked with a real question:
 ## Known gaps
 
 The open review points are listed under "Offene Punkte" in
-[reviews/README.md](reviews/README.md). Releases are not signed yet (see
-[releasing](releasing.md#code-signing)).
+[reviews/README.md](reviews/README.md). Test builds and releases are signed with the Latinum
+certificate ([releasing](releasing.md#code-signing)); that a signed build passes the checks of
+`packaging/sign.ps1` only shows on the Windows runner, not in a test.

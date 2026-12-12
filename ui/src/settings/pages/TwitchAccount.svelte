@@ -2,7 +2,7 @@
   // The Twitch account of an entry: who is signed in, signing in with a code confirmed on
   // twitch.tv (the backend opens the page and keeps the token in the Credential Manager), and
   // signing out. Works on the saved entry, like the connection check; so does what it says
-  // about the programs (Streamlink, Chatterino) the backend found.
+  // about the programs (Streamlink, Cavea, Chatterino) the backend found.
   import { untrack } from 'svelte';
   import { LogIn, LogOut } from '@lucide/svelte';
   import { settingsApi } from '../../lib/ipc';
@@ -24,7 +24,7 @@
     /** The entry as saved (the backend found its programs from these paths). */
     saved?: Record<string, unknown> | null;
     /** The programs the backend found, by field of the entry. */
-    found?: { streamlink: string | null; chatterino: string | null } | undefined;
+    found?: { streamlink: string | null; cavea: string | null; chatterino: string | null } | undefined;
   } = $props();
 
   let login = $state<string | null>(null);
@@ -37,6 +37,7 @@
 
   const PROGRAMS = [
     ['streamlink', 'Streamlink'],
+    ['cavea', 'Cavea'],
     ['chatterino', 'Chatterino'],
   ] as const;
   // A saved path that does not exist: Scry looks on PATH instead, and says so.
@@ -54,12 +55,12 @@
     try {
       const s = await settingsApi.twitchState(name);
       login = s.login;
-      found = { streamlink: s.streamlink, chatterino: s.chatterino };
+      found = { streamlink: s.streamlink, cavea: s.cavea, chatterino: s.chatterino };
       known = true;
     } catch {
       // Not saved yet: nothing to show until it is.
       login = null;
-      found = { streamlink: null, chatterino: null };
+      found = { streamlink: null, cavea: null, chatterino: null };
       known = false;
     }
   }

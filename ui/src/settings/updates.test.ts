@@ -1,11 +1,21 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../lib/i18n';
 import { backendCodes } from './testing/backendCodes';
-import { offerOf, problemText, problemTexts, withOffer } from './updates';
+import { installedVersion, offerOf, problemText, problemTexts, withOffer } from './updates';
 
 beforeEach(() => setLanguage('de'));
 
 describe('updates', () => {
+  it('shows the build number of the running Scry next to its version', () => {
+    expect(installedVersion('0.2.0', { version: '0.2.0', version_label: '0.2.0 (build 27)' })).toBe('0.2.0 (build 27)');
+    // A local build has no number; without the state the updater's version stands alone.
+    expect(installedVersion('0.2.0', { version: '0.2.0', version_label: '0.2.0' })).toBe('0.2.0');
+    expect(installedVersion('0.2.0', null)).toBe('0.2.0');
+    // The label belongs to the running version only.
+    expect(installedVersion('0.3.0', { version: '0.2.0', version_label: '0.2.0 (build 27)' })).toBe('0.3.0');
+  });
+
+
   it('words the token problems as agreed', () => {
     expect(problemText({ code: 'repo-private', message: 'x', args: { target: 'latinum/github/releases' } })).toBe(
       'Das Repository ist privat: Token in der Anmeldeinformationsverwaltung unter latinum/github/releases hinterlegen.',

@@ -46,8 +46,18 @@ export interface Item {
   badges?: Badge[];
   keywords?: string[];
   actions: Action[];
+  /** The actions other ways of opening run (ids of `actions`); unset: the defaults. */
+  gestures?: Gestures;
   preview?: Preview;
   relevance?: number;
+}
+
+/** Ways of opening a result besides Enter, each naming the id of the action it runs. */
+export interface Gestures {
+  click?: string;
+  middle_click?: string;
+  ctrl_enter?: string;
+  shift_enter?: string;
 }
 
 export interface Ranked {
@@ -136,12 +146,15 @@ export interface Diagnostic {
 }
 
 export interface UiState {
+  /** The SemVer version (`0.2.0`, `0.2.0-rc.1`); the updater compares this one. */
   version: string;
+  /** What people see: `0.2.0 (build 27)`, or `0.2.0` for a local build. */
+  version_label: string;
   language: 'de' | 'en';
   theme: 'dark' | 'light';
-  /** The colour in use: the configured one, else the one of Windows. */
+  /** The colour in use: the configured one, else the default of the theme (white, near-black when light). */
   accent: string;
-  /** The accent colour of Windows (what an unset `appearance.accent` falls back to). */
+  /** What an unset `appearance.accent` falls back to: white (dark) or near-black (light), not Windows' colour. */
   system_accent: string;
   backdrop: 'none' | 'mica' | 'acrylic' | 'blur';
   width: number;

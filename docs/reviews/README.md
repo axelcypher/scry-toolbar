@@ -25,6 +25,11 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 |-------|---------|------|----------|---------|
 | 1 – Foundation | 1 | 8.2 | nicht bestanden | [phase-1-attempt-1.md](phase-1-attempt-1.md) |
 | 1 – Foundation | 2 | 8.7 | bestanden | [phase-1-attempt-2.md](phase-1-attempt-2.md) |
+| 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden) | 3 | 8.8 | bestanden | [phase-1-attempt-3.md](phase-1-attempt-3.md) |
+| 1 – Foundation (Nachtrag, Zugangsdaten aus Standardpfaden, Behebung) | 4 | 9.0 | bestanden | [phase-1-attempt-4.md](phase-1-attempt-4.md) |
+| 1 – Foundation (Nachtrag, GitHub-Standard, credman:-Namen nach der Regel, Abgleichstest) | 5 | 8.9 | bestanden | [phase-1-attempt-5.md](phase-1-attempt-5.md) |
+| 1 – Foundation (Nachtrag, abgetippter Platzhalter, credman:-Namen unter apps/) | 6 | 9.1 | bestanden | [phase-1-attempt-6.md](phase-1-attempt-6.md) |
+| 1 – Foundation (Nachtrag, GitHub-Standard ist das Latinum-Token in Vault) | 7 | 9.1 | bestanden | [phase-1-attempt-7.md](phase-1-attempt-7.md) |
 | 2 – Launcher shell | 1 | 7.6 | nicht bestanden | [phase-2-attempt-1.md](phase-2-attempt-1.md) |
 | 2 – Launcher shell | 2 | 8.6 | bestanden | [phase-2-attempt-2.md](phase-2-attempt-2.md) |
 | 2 – Launcher shell (Nachtrag) | 3 | 8.8 | bestanden | [phase-2-attempt-3.md](phase-2-attempt-3.md) |
@@ -43,6 +48,8 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet aus, Vorschauhöhe) | 16 | 8.7 | bestanden | [phase-2-attempt-16.md](phase-2-attempt-16.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm) | 17 | 8.5 | bestanden | [phase-2-attempt-17.md](phase-2-attempt-17.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm, KI-Antwort) | 18 | 8.9 | bestanden | [phase-2-attempt-18.md](phase-2-attempt-18.md) |
+| 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 19 | 8.4 | nicht bestanden | [phase-2-attempt-19.md](phase-2-attempt-19.md) |
+| 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 20 | 8.9 | bestanden | [phase-2-attempt-20.md](phase-2-attempt-20.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -65,6 +72,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 5 – Network, home and services (Nachtrag, Twitch-Chat) | 7 | 8.7 | bestanden | [phase-5-attempt-7.md](phase-5-attempt-7.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 8 | 8.9 | bestanden | [phase-5-attempt-8.md](phase-5-attempt-8.md) |
 | 5 – Network, home and services (Nachtrag, Twitch aus Zuletzt verwendet) | 9 | 8.9 | bestanden | [phase-5-attempt-9.md](phase-5-attempt-9.md) |
+| 5 – Network, home and services (Nachtrag, Twitch: Cavea, Öffnungswege, Client-ID aus Vault) | 10 | 8.6 | bestanden | [phase-5-attempt-10.md](phase-5-attempt-10.md) |
 | 6 – AI | 1 | 8.1 | nicht bestanden | [phase-6-attempt-1.md](phase-6-attempt-1.md) |
 | 6 – AI | 2 | 8.6 | bestanden | [phase-6-attempt-2.md](phase-6-attempt-2.md) |
 | 6 – AI (Nachtrag) | 3 | 8.7 | bestanden | [phase-6-attempt-3.md](phase-6-attempt-3.md) |
@@ -75,6 +83,9 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachtrag, Auto-Update) | 4 | 8.8 | bestanden | [phase-7-attempt-4.md](phase-7-attempt-4.md) |
 | 7 – Status IPC, release (Nachtrag, Auto-Update, Behebung P7v4) | 5 | 9.0 | bestanden | [phase-7-attempt-5.md](phase-7-attempt-5.md) |
 | 7 – Status IPC, release (Nachtrag, Befunde des Code-Reviews des Updaters) | 6 | 8.8 | bestanden | [phase-7-attempt-6.md](phase-7-attempt-6.md) |
+| 7 – Status IPC, release (Nachtrag, Release-Ablauf dev → main, Testbuilds, Buildnummer) | 7 | 8.9 | bestanden | [phase-7-attempt-7.md](phase-7-attempt-7.md) |
+| 7 – Status IPC, release (Nachtrag, Signieren mit dem Latinum-Zertifikat) | 8 | 8.7 | bestanden | [phase-7-attempt-8.md](phase-7-attempt-8.md) |
+| 7 – Status IPC, release (Nachprüfung P7v8-N1 bis N5) | 9 | 9.0 | bestanden | [phase-7-attempt-9.md](phase-7-attempt-9.md) |
 
 ## Offene Punkte
 
@@ -83,6 +94,70 @@ wurden nach dem Review behoben (`64e90b4..4e984b9`) und im Review von Phase 2 (V
 nachgeprüft: alle wirksam, die Reviewer-Tests laufen als `crates/core/tests/review_phase1_v2.rs`.
 Damit sind auch die Reste von P1-N1 und P1-N8 erledigt (über P1v2-N6 und P1v2-N7). Offen bleibt
 nichts.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 3, Note 8.8):** bestanden. Geprüft wurde `6af93f1`
+(Zugangsdaten aus Standardpfaden über den Windows-Tresor, App-Liste für Castellan). Die Befunde
+P1v3-N1 bis P1v3-N6 (alle niedrig) sind danach behoben und in Versuch 4 (9.0) nachgeprüft:
+
+- N1: Scheitert Vault im Übergang, nennt die Meldung zuerst den fehlenden Tresor-Eintrag und
+  Castellan, dahinter den Grund von Vault (`SecretError::VaultFallback`, Code `missing`); als
+  veralteter Lesevorgang zählt nur ein erfolgreicher.
+- N2: Die App-Liste wird mit eigenem temporärem Namen je Aufruf geschrieben, das Umbenennen
+  einmal wiederholt, beim Start unter `reload_lock`. Über den Grenzen bleibt das Update-Token;
+  weggelassen werden die letzten anderen Einträge in ordinaler Reihenfolge, in beiden Sprachen
+  dieselben, mit Warnung unter „Diagnose“ (`app-list-truncated`).
+- N3: Namen, die sich nur in Groß-/Kleinschreibung unterscheiden, mit verschiedenen Quellen (oder
+  der Name des Update-Tokens) sind ein Konflikt: Fehler an jedem Feld, keines wird gelesen oder
+  gelistet.
+- N4: Glances und Traefik listen das Passwort nur mit `username`.
+- N5: `x-standard` entsteht beim Erzeugen des Schemas aus `DEFAULTS`; `is_needed` und
+  `Ctx::secret` sind entfernt.
+- N6: SECURITY.md begründet, warum die von Hand schreibbaren Namen der Konfiguration folgen dürfen.
+
+Neu aus Versuch 4: P1v4-N1 (Platzhalter der Quelle „Vault“ zeigte noch `kv/scry/name#token`) ist
+gleich danach behoben. Offen bleibt P1v4-N2 (niedrig: Felder eines Konflikts stehen in der
+Reihenfolge der Typen, nicht der Datei; nur Reihenfolge der Diagnosen) und die angekündigte
+Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
+
+Die Reviewer-Tests liegen angepasst in `crates/secrets/tests/review_phase1_v3.rs`. Offen bleibt
+die angekündigte Anpassung des Bereichs „Zugangsdaten“ an das Design von Tessera.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 5, Note 8.9):** bestanden. Geprüft wurde `c038503`
+(GitHub-Standard `apps/extern/github/scry-repos-read#TOKEN`, `credman:`-Namen nach der Regel,
+Platzhalter mit Vault-Quelle, Abgleichstest). Danach behoben, Nachtrags-Review steht aus:
+
+- P1v5-N1 (mittel): Der abgetippte Platzhalter `apps/<pfad>#<FELD>` wurde bei der Quelle
+  „Windows-Tresor“ still zu einem Namen außerhalb der App-Liste. Jetzt hat ein leeres Feld mit
+  Standard die Quelle „HashiCorp Vault“, und ein `credman:`-Name unter `apps/`, der der Regel
+  nicht folgt, ist ein Fehler (`secret-credman-apps`) in Backend und Oberfläche, mit beiden
+  richtigen Schreibweisen (einheitlich mit Tessera und Cavea).
+- P1v5-N2 (niedrig): Ein Name nach der Regel zeigt „Castellan legt diesen Eintrag aus Vault an
+  (apps/…#FELD)“ statt „nur unter scry/“.
+- P1v5-N3 (niedrig): docs/settings.md (Platzhalter, Tabelle), SECURITY.md nachgezogen.
+- P1v4-N2 (niedrig): Doc-Kommentare nennen jetzt die tatsächliche Reihenfolge (nach Typ, darin
+  nach Datei).
+
+Die Reviewer-Tests liegen unter `review-tests/phase-1-attempt-5.rs` und `.test.ts`; übernommen
+als `crates/secrets/tests/review_phase1_v5.rs` (P1v5-N1 prüft jetzt die Behebung) und als
+UI-Tests in `ui/src/settings/secretRef.test.ts`.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 6, Note 9.1):** bestanden. Geprüft wurde `eb19028`
+(Behebung der Befunde aus Versuch 5). P1v5-N1 bis N3 und P1v4-N2 sind behoben. Der neue
+Befund P1v6-N1 (niedrig: die Prüfung von `aria-invalid` nach der Eingabe konnte nicht
+fehlschlagen) ist danach behoben: Der Test zeichnet das Formular mit dem ausgegebenen Wert neu
+und prüft, dass keine Meldung erscheint. Die Reviewer-Tests liegen unter
+`review-tests/phase-1-attempt-6.rs` und `.test.ts`; übernommen als
+`crates/secrets/tests/review_phase1_v6.rs` und als UI-Tests in
+`ui/src/settings/secretRef.test.ts`. Offen bleibt nichts.
+
+**Phase 1 (Nachtrag, Stand nach Versuch 7, Note 9.1):** bestanden. Geprüft wurde `8908e2e`:
+GitHubs Standard ist auf Wunsch des Auftraggebers das vorhandene Latinum-Token
+`apps/extern/github/latinum-releases-read#TOKEN` (dasselbe Feld wie das Update-Token, zwei
+Tresor-Einträge, kein Konflikt). Danach behoben: P1v7-N1 (niedrig: SECURITY.md begründet die
+Ausnahme vom eigenen Token, configuration.md und der Abschnitt „Token“ in integrations.md nennen
+den Standard, seine Reichweite ohne `owners` und Actions: Read) und P1v7-N2 (niedrig: die
+Reviewer-Tests aus `review-tests/phase-1-attempt-7.rs` laufen als
+`crates/secrets/tests/review_phase1_v7.rs`). Offen bleibt nichts.
 
 **Phase 2 (Stand nach Versuch 8, Nachtrag, Note 8.8):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Behebungen `c0ac206` und `c17f14d`:
@@ -441,6 +516,24 @@ Offen:
   - `review-tests/phase-2-attempt-18-layout.{sh,ts}` (mit `-16-layout.html`, nach
     `ui/preview/launcher-layout.*`): Messung mit Antwortansicht, Rückweg und erneutem Anzeigen.
 
+**Phase 2, Nachtrag Latinum Glas und App-Symbol (Stand nach Versuch 20, Note 8.9):** bestanden.
+Geprüft wurde `ffdcc72` auf `9ffc7b0` (Versuch 19: 8.4, nicht bestanden).
+
+Behoben: P2v19-M1 (alle Schriftgrößen folgen wieder `appearance.font_scale`, Wächter-Test in
+`ui/src/review/phase-2-attempt-19.test.ts`), N1 (`MIN_HEIGHT` 50), N2 (`--text-faint` hell),
+N3 weitgehend (Ersatz-Akzent, `contrastText`, `scry` → `ScryMark` getestet, Testtitel).
+
+Offen:
+
+- Niedrig:
+  - Schriftgrößen stehen als `calc(Npx * var(--font-scale))` statt als Größen-Tokens; der
+    Wächter erfasst die `font:`-Kurzform nicht (P2v20-N2).
+  - Die Windows-Akzentfarbe wird weiter gelesen und löst Neuladen aus, obwohl sie nicht mehr
+    gilt; die Markdown-Stile stehen doppelt in `Preview.svelte` und `AnswerView.svelte`
+    (Rest von P2v19-N4).
+- Reviewer-Tests: übernommen als `ui/src/review/phase-2-attempt-19.test.ts`; aus Versuch 20
+  keine.
+
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:
 
@@ -786,6 +879,44 @@ Offen (Niedrig):
 Reviewer-Tests: `review-tests/phase-5-attempt-9.rs` (nach
 `crates/integrations/tests/review_phase5_v9.rs`): 4 Gegenproben, 1 Messung (N1).
 
+**Phase 5, Nachtrag Twitch: Cavea, Öffnungswege, Client-ID aus Vault (Stand nach Versuch 10,
+Note 8.6):** bestanden. Geprüft wurde `571bee8` auf Branch `claude/project-thread-cvy8ts`
+(PR #21 nach `dev`).
+
+Behoben im selben PR:
+
+- P5v10-M1: Nur `Twitch::new` sucht Cavea; die Test-Konstruktoren übergeben `cavea: None`. Die
+  Tests bestehen auch mit einem `Cavea.exe` im PATH (gemessen).
+- P5v10-N1: `SECURITY.md` nennt Cavea (`--kanal <channel>`, nur Kanäle der Liste), das
+  Roadmap-Inventar nennt Streamlink oder Cavea, die Suchreihenfolge (konfiguriert, PATH,
+  Installationsordner) steht in `integrations.md`, `configuration.md`, der Hilfe und im
+  CHANGELOG richtig.
+- P5v10-N2: Die Meldung zu einem ungültigen Wert im Standardeintrag nennt den Eintrag (ohne den
+  Wert). `client_id = ""` oder nur Leerzeichen gilt wie nicht gesetzt: Der Eintrag bleibt, die
+  App-Liste nennt den Standardeintrag.
+- P5v10-N3 weitgehend: Die Reviewer-Tests laufen als
+  `crates/integrations/tests/review_phase5_v10.rs` (Messung umgedreht, Herkunft in der Meldung
+  ergänzt) und `ui/src/review/phase-5-attempt-10.test.ts`. Eigene Tests für den leeren Text,
+  die Herkunft in der Meldung und „keine Anfrage, Anmeldung bleibt“ bei einem ungültigen Eintrag.
+- P5v6-N1 weitgehend: Die Anmeldung merkt sich ihre Client-ID. Ist die aktuelle eine andere,
+  sendet die Erneuerung nichts, und die Anmeldung bleibt (Meldung „neu anmelden oder die
+  frühere Client-ID wieder eintragen“). Anmeldungen von vor dieser Änderung kennen ihre
+  Client-ID nicht; für sie gilt der alte Weg bis zur ersten Erneuerung.
+
+Offen (Niedrig):
+
+- P5v6-N4 und P5v7-N2 gelten auch für Cavea: Nach einer Installation hilft erst ein Neuladen;
+  steht ein Weg auf Cavea und fehlt Cavea, öffnet still der Browser.
+- Das Stand-in für Cavea in den Tests des Autors ist das Testprogramm selbst; die Argumente prüft
+  dort nur `cavea_command` (die Reviewer-Gegenproben messen sie auf Unix).
+- P5v9-N1, N2, P5v7-N1, N3 bis N5, P5v6-N3 und alles aus Versuch 4 und 3 unverändert. Die
+  Reviewer-Tests aus Versuch 6 und 7 sind weiter nicht übernommen.
+
+Reviewer-Tests: `review-tests/phase-5-attempt-10.rs` (nach
+`crates/integrations/tests/review_phase5_v10.rs`): 8 Gegenproben, 1 Messung (N2, jetzt
+umgedreht); `review-tests/phase-5-attempt-10.test.ts` (nach
+`ui/src/review/phase-5-attempt-10.test.ts`): 4 Gegenproben.
+
 **Phase 6 (Stand nach Versuch 3, Nachtrag, Note 8.7):** bestanden. Geprüft wurde `c17f14d`,
 Gegenstand die Sicherung aus `d3ad31e`. Die Befunde aus Versuch 1 sind mit `7188215` und
 `4448dc4` behoben. P6v2-M1 ist mit `d3ad31e` weitgehend behoben:
@@ -915,3 +1046,35 @@ P7v6-N2 die Reihenfolge `publish()` vor `notify`; die Reviewer-Tests laufen in
 `crates/update/src/updater/tests.rs`. Offen (Niedrig): P7v5-N1, P7v5-N2, Rest von P7v5-N3; aus
 P7v6-N2 die Meldung mit der restlichen Frist beim zweiten Download-Schritt und die Startzeit über
 die Systemuhr (auf Windows mit Schnellstart und Ruhezustand mitzumessen).
+
+**Phase 7 (Stand nach Versuch 7, Nachtrag Release-Ablauf dev → main, Note 8.9):** bestanden.
+Geprüft wurde `fd7e36a` (Testbuild bei Push auf `dev`, Release bei Push auf `main` mit `HEAD^2`,
+Release-Prüfung für PRs nach `main`, Anzeige „X.Y.Z (build N)“, Dependabot nach `dev`). Keine Befunde
+der Stufen Hoch oder Mittel. Offen (Niedrig): P7v7-N1 (`release-check.mjs` endet still mit Code 0,
+wenn es über einen Pfad mit symbolischer Verknüpfung gestartet wird), P7v7-N2 (der Test der
+Versionsstellen nutzt `URL.pathname`, scheitert mit Leerzeichen im Pfad und unter Windows), P7v7-N3
+(eine Concurrency-Gruppe für Release und Probelauf, Testbuild von Hand im flachen Buildordner,
+Wire-Format von `Pong.build` ungetestet, Skripttest fehlt in `CLAUDE.md`); P7v2-N2 gilt jetzt auch
+für `testbuild.yml`. Die Reviewer-Tests liegen noch nicht in den regulären Suites.
+
+**Phase 7 (Stand nach Versuch 8, Nachtrag Signieren mit dem Latinum-Zertifikat, Note 8.7):**
+bestanden. Geprüft wurde `caa16c0` (PR #24). Keine Befunde der Stufen Hoch oder Mittel. Die
+Befunde P7v8-N1 bis N5 (alle niedrig) sind danach behoben:
+
+- N1: `docs/testing.md` sagt nicht mehr, Releases seien unsigniert.
+- N2: `sign.ps1` nimmt nur noch `Valid` und `UnknownError` an; `NotTrusted` (Zertifikat
+  ausdrücklich gesperrt) scheitert, und die Doku nennt es nicht mehr als Normalfall.
+- N3: Der Aufruf von `signtool` läuft mit `$ErrorActionPreference = 'Continue'`, damit eine
+  Fehlerzeile unter Windows PowerShell 5.1 die Wiederholung nicht verhindert.
+- N4: `scripts/signing.test.mjs` (aus dem Reviewer-Test, ohne fest eingetragenen Fingerabdruck)
+  läuft im Job „Release check“ jedes PRs: Zertifikat, beide Doku-Dateien, `sign.ps1` und die
+  Secrets der Workflows.
+- N5: Ein Release von Hand ohne Secrets warnt; der Testbuild schreibt die PFX nur, wenn beide
+  Secrets da sind, und signiert nur auf `dev`; der verwaiste Zeilenumbruch in `installation.md`
+  ist weg. Eine zweite Prüfung des MSI nach dem Bundler entfällt: `sign.ps1` prüft jede Datei
+  direkt nach dem Signieren, und der Bundler ändert das MSI danach nicht mehr.
+
+Versuch 9 (9.0, bestanden) hat die Nachbesserung nachgeprüft. Offen (Niedrig): P7v9-N1 (ein Start
+von *Release* von Hand auf einem beliebigen Branch bekommt die Secrets und signiert; die Bindung an
+`dev` gilt nur im Testbuild, wirksam schließt das erst eine Umgebung mit Branch-Regel, eine
+Einstellung des Repositorys).

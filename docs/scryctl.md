@@ -12,7 +12,7 @@
 | `scryctl status` | The health of the homelab as the launcher's status line shows it, with the worst problems. |
 | `scryctl status --json` | The same as JSON (counts, worst health, problems), for scripts. |
 | `scryctl status --bar` | One short line for a status bar: `OK`, `2 Störungen`, `1 unbekannt`, … in Scry's language. See [Tessera bar](tessera.md). |
-| `scryctl ping` | Whether Scry runs, and its version. |
+| `scryctl ping` | Whether Scry runs, and its version (`Scry 0.1.0 (build 177) is running …`; without a build number for a local build). |
 | `scryctl secrets list` | Scry's entries in the Windows Credential Manager (names only). |
 | `scryctl secrets set NAME` | Stores a value under `NAME` (starting with `scry/`). Typed without echo in a Windows console, or piped (the first line counts): `Get-Content token.txt \| scryctl secrets set scry/proxmox`. In Windows PowerShell 5.1 set `$OutputEncoding = [Text.UTF8Encoding]::new()` first, otherwise characters beyond ASCII are lost in the pipe. A running Scry forgets values it read from Vault with the old credential. Refer to it in `scry.toml` as `credman:scry/proxmox`. |
 | `scryctl secrets delete NAME` | Deletes one of Scry's entries. |
@@ -57,6 +57,6 @@ session, so two users on one PC (or one user in two sessions) each reach their o
 
 Requests (`{"type": …}`): `ping`, `status`, `show` (`query`), `settings` (`section`), `reload`,
 `secrets-changed`.
-Answers: `pong` (`version`, `protocol`), `status` (the report `scryctl status --json` prints),
+Answers: `pong` (`version`: the SemVer version, `protocol`, and `build`: the build number, absent for a local build), `status` (the report `scryctl status --json` prints),
 `ok` (`message`), `error` (`code`, `message`). The protocol version is 1; the types live in
 `crates/ipc` (`scry-ipc`).

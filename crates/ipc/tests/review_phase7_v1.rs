@@ -40,6 +40,7 @@ impl Handler for Pong {
         Response::Pong {
             version: "review".into(),
             protocol: scry_ipc::PROTOCOL_VERSION,
+            build: None,
         }
     }
 }

@@ -40,7 +40,9 @@ fn main() {
         .append(true)
         .open(&calls)
     {
-        let _ = writeln!(f, "{record}");
+        // One write for the whole line: tests read the file while the run goes on and must
+        // never see half a record.
+        let _ = f.write_all(format!("{record}\n").as_bytes());
     }
 
     let config: Value = std::fs::read_to_string(cwd.join("fake.json"))

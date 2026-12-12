@@ -5,7 +5,8 @@
 import type { Lang } from '../lib/i18n';
 
 type Text = { de: string; en: string };
-type Entry = { label: Text; help?: Text };
+/** `unset`: what an optional choice left empty does, instead of "not set". */
+type Entry = { label: Text; help?: Text; unset?: Text };
 
 const L = (de: string, en: string): Text => ({ de, en });
 
@@ -19,7 +20,7 @@ export const fields: Record<string, Entry> = {
   'General.log_level': { label: L('Protokollstufe', 'Log level'), help: L('z. B. „info“ oder „scry_core=debug,info“; die Umgebungsvariable SCRY_LOG hat Vorrang.', 'e.g. "info" or "scry_core=debug,info"; the SCRY_LOG environment variable takes precedence.') },
 
   'Appearance.theme': { label: L('Farbschema', 'Theme'), help: L('„System“ folgt der Einstellung von Windows, auch wenn sie sich ändert.', '"System" follows the Windows setting, also when it changes.') },
-  'Appearance.accent': { label: L('Akzentfarbe', 'Accent colour'), help: L('Ohne eigene Farbe gilt die Akzentfarbe von Windows.', 'Without a colour of its own, the Windows accent colour applies.') },
+  'Appearance.accent': { label: L('Akzentfarbe', 'Accent colour'), help: L('Ohne eigene Farbe gilt Weiß (im hellen Design Schwarz).', 'Without a colour of its own, white applies (black in the light theme).') },
   'Appearance.backdrop': { label: L('Hintergrund', 'Backdrop'), help: L('Mica (Windows 11) und Acryl lassen den Desktop durchscheinen; ohne Unterstützung ist der Hintergrund deckend.', 'Mica (Windows 11) and acrylic let the desktop shine through; without support the background is opaque.') },
   'Appearance.width': { label: L('Breite', 'Width'), help: L('Breite des Launchers; ab 900 erscheint die Vorschau neben den Ergebnissen.', 'Width of the launcher; from 900 the preview appears next to the results.') },
   'Appearance.visible_results': { label: L('Sichtbare Ergebnisse', 'Visible results'), help: L('Zeilen ohne Scrollen; so hoch wird auch die Vorschau daneben. Reicht der Bildschirm nicht, werden es weniger.', 'Rows without scrolling; the preview next to the list is as tall. Fewer when the screen is too small.') },
@@ -126,7 +127,7 @@ export const fields: Record<string, Entry> = {
 
   'ProxmoxConfig.url': { label: L('Adresse', 'Address'), help: L('Weboberfläche, z. B. https://pve.example.internal:8006.', 'Web interface, e.g. https://pve.example.internal:8006.') },
   'ProxmoxConfig.token_id': { label: L('Token-ID', 'Token ID'), help: L('„benutzer@realm!token“, angelegt unter Rechenzentrum → Berechtigungen → API-Token.', '"user@realm!token", created under Datacenter → Permissions → API Tokens.') },
-  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens, z. B. in der Windows-Anmeldeinformationsverwaltung unter scry/proxmox.', 'The token\'s secret, e.g. in the Credential Manager as scry/proxmox.') },
+  'ProxmoxConfig.token_secret': { label: L('Token-Secret', 'Token secret'), help: L('Das Secret des Tokens. Leer liest Scry den Standard-Eintrag der Windows-Anmeldeinformationsverwaltung, den Castellan aus Vault anlegt.', 'The token\'s secret. Left empty, Scry reads the standard entry of the Credential Manager, which Castellan creates from Vault.') },
   'ProxmoxConfig.include_templates': { label: L('Vorlagen zeigen', 'Show templates'), help: L('Auch VM- und Container-Vorlagen auflisten.', 'Also list VM and container templates.') },
 
   'PbsConfig.url': { label: L('Adresse', 'Address'), help: L('z. B. https://pbs.example.internal:8007.', 'e.g. https://pbs.example.internal:8007.') },
@@ -193,9 +194,14 @@ export const fields: Record<string, Entry> = {
   'GithubConfig.url': { label: L('API-Adresse', 'API address'), help: L('Nur für GitHub Enterprise Server, z. B. https://ghe.example.internal/api/v3; leer: github.com.', 'GitHub Enterprise Server only, e.g. https://ghe.example.internal/api/v3; empty: github.com.') },
   'GithubConfig.token': { label: L('Token', 'Token'), help: L('Fine-grained-Token mit Leserecht auf Metadaten und Actions (oder ein klassisches mit „repo“).', 'Fine-grained token with read access to metadata and Actions (or a classic one with "repo").') },
   'GithubConfig.owners': { label: L('Besitzer', 'Owners'), help: L('Benutzer oder Organisationen; leer: alle, auf die das Token zugreifen darf.', 'Users or organisations; empty: all the token may access.') },
-  'TwitchConfig.client_id': { label: L('Client-ID', 'Client ID'), help: L('Von einer eigenen Anwendung auf dev.twitch.tv (Client-Typ „Öffentlich“). Kein Geheimnis; die Anmeldung folgt unten.', 'From an application of your own on dev.twitch.tv (client type "Public"). Not a secret; signing in follows below.') },
-  'TwitchConfig.open_with': { label: L('Enter öffnet', 'Enter opens'), help: L('Was Enter mit einem Kanal tut; die übrigen Wege bleiben im Aktionsmenü (Tab).', 'What Enter does with a channel; the other ways stay in the action menu (Tab).') },
-  'TwitchConfig.chat': { label: L('Chat mitöffnen', 'Open the chat too'), help: L('Der Chat, der mit dem Kanal aufgeht. Läuft Chatterino schon, holt Scry es nach vorn und legt den Kanalnamen in die Zwischenablage (Chatterino nimmt von außen keinen Kanal an).', 'The chat opened with the channel. When Chatterino runs already, Scry brings it to the front and puts the channel name on the clipboard (Chatterino takes no channel from outside).') },
+  'TwitchConfig.client_id': { label: L('Client-ID', 'Client ID'), help: L('Von einer eigenen Anwendung auf dev.twitch.tv (Client-Typ „Öffentlich“), kein Geheimnis. Leer: aus dem Standardeintrag, den Castellan aus Vault anlegt. Die Anmeldung folgt unten.', 'From an application of your own on dev.twitch.tv (client type "Public"), not a secret. Empty: from the standard entry Castellan fills from Vault. Signing in follows below.') },
+  'TwitchConfig.open_with': { label: L('Enter öffnet', 'Enter opens'), help: L('Womit Enter (und Alt+1–9) einen Kanal öffnet. Fehlt das Programm, öffnet sich die Seite im Browser. Alle Wege stehen auch im Aktionsmenü (Tab).', 'What Enter (and Alt+1–9) opens a channel with. When the program is missing, the page opens in the browser. Every way is also in the action menu (Tab).') },
+  'TwitchConfig.ctrl_enter': { label: L('Strg+Enter öffnet', 'Ctrl+Enter opens'), help: L('Dasselbe Programm wie bei Enter öffnet wie Enter, also samt Chat; ein anderes öffnet nur den Kanal.', 'The same program as Enter opens like Enter, chat included; another one opens only the channel.'), unset: L('Zweite Aktion der Liste', 'Second action of the list') },
+  'TwitchConfig.shift_enter': { label: L('Umschalt+Enter öffnet', 'Shift+Enter opens'), help: L('Wie bei Strg+Enter.', 'As with Ctrl+Enter.'), unset: L('Dritte Aktion der Liste', 'Third action of the list') },
+  'TwitchConfig.click': { label: L('Klick öffnet', 'A click opens'), help: L('Der Klick auf einen Kanal in der Ergebnisliste; wie bei Strg+Enter.', 'A click on a channel in the result list; as with Ctrl+Enter.'), unset: L('Wie Enter', 'Same as Enter') },
+  'TwitchConfig.middle_click': { label: L('Mittelklick öffnet', 'A middle click opens'), help: L('Der Klick mit dem Mausrad; wie bei Strg+Enter.', 'A click with the mouse wheel; as with Ctrl+Enter.'), unset: L('Nichts', 'Nothing') },
+  'TwitchConfig.chat': { label: L('Chat mitöffnen', 'Open the chat too'), help: L('Der Chat, der mit dem Kanal aufgeht; nicht bei Cavea, das ihn selbst zeigt. Läuft Chatterino schon, holt Scry es nach vorn und legt den Kanalnamen in die Zwischenablage (Chatterino nimmt von außen keinen Kanal an).', 'The chat opened with the channel; not with Cavea, which shows it itself. When Chatterino runs already, Scry brings it to the front and puts the channel name on the clipboard (Chatterino takes no channel from outside).') },
+  'TwitchConfig.cavea': { label: L('Cavea', 'Cavea'), help: L('Cavea.exe für „In Cavea öffnen“; leer: im PATH oder im Installationsordner gesucht. Scry übergibt den Kanal, ein laufendes Cavea übernimmt ihn.', 'Cavea.exe for "Open in Cavea"; empty: looked for on PATH or in its install folder. Scry hands over the channel; a running Cavea takes it over.') },
   'TwitchConfig.chatterino': { label: L('Chatterino', 'Chatterino'), help: L('chatterino.exe; leer: im PATH oder im Installationsordner gesucht.', 'chatterino.exe; empty: looked for on PATH or in its install folder.') },
   'TwitchConfig.streamlink': { label: L('Streamlink', 'Streamlink'), help: L('streamlink.exe für „In Streamlink öffnen“; leer: im PATH oder im Installationsordner gesucht.', 'streamlink.exe for "Open in Streamlink"; empty: looked for on PATH or in its install folder.') },
 
@@ -208,7 +214,7 @@ export const fields: Record<string, Entry> = {
   'HealthCheck.expect_status': { label: L('Erwartete Statuscodes', 'Expected status codes'), help: L('Leer: jeder Code 2xx oder 3xx.', 'Empty: any 2xx or 3xx code.') },
 
   'Update.enabled': { label: L('Automatisch nach Updates suchen', 'Look for updates automatically'), help: L('Ein Prüfintervall nach der letzten Prüfung, auch über Neustarts hinweg, frühestens eine Minute nach dem Start; „Jetzt prüfen“ geht immer.', 'One check interval after the last check, also across restarts, and not before a minute after the start; "Check now" always works.') },
-  'Update.channel': { label: L('Kanal', 'Channel'), help: L('Nur Releases oder auch Vorabversionen (Release-Kandidaten, Testversionen).', 'Releases only, or also prereleases (release candidates, test builds).') },
+  'Update.channel': { label: L('Kanal', 'Channel'), help: L('Nur Releases oder auch Vorabversionen (Release-Kandidaten); Testbuilds werden nie angeboten.', 'Releases only, or also prereleases (release candidates); test builds are never offered.') },
   'Update.interval_hours': { label: L('Prüfintervall (Stunden)', 'Check interval (hours)'), help: L('Stunden zwischen zwei Prüfungen (1 bis 720).', 'Hours between two checks (1 to 720).') },
   'Ai.enabled': { label: L('KI-Werkzeuge anbieten', 'Offer the AI tools'), help: L('Fragen an Claude Code und Codex im Launcher (Keywords ai, cc, cx).', 'Questions to Claude Code and Codex in the launcher (keywords ai, cc, cx).') },
   'Ai.default_tool': { label: L('Standardprogramm', 'Default program'), help: L('Wen das Keyword „ai“ fragt.', 'Who the keyword "ai" asks.') },
@@ -248,6 +254,7 @@ const options: Record<string, Text> = {
   'VaultAuthMethod.approle': L('AppRole', 'AppRole'),
   'TwitchPlayer.browser': L('Browser', 'Browser'),
   'TwitchPlayer.streamlink': L('Streamlink', 'Streamlink'),
+  'TwitchPlayer.cavea': L('Cavea', 'Cavea'),
   'TwitchChat.none': L('Keinen', 'None'),
   'TwitchChat.browser': L('Twitch-Chat im Browser', "Twitch's chat in the browser"),
   'TwitchChat.chatterino': L('Chatterino', 'Chatterino'),
@@ -273,6 +280,11 @@ export function fieldHelp(type: string, key: string, lang: Lang, fallback?: stri
   if (own) return own;
   // Schema descriptions are English: never mixed into the German interface.
   return lang === 'en' ? fallback : undefined;
+}
+
+/** What an optional choice left empty does, where the field says so; else `undefined`. */
+export function fieldUnset(type: string, key: string, lang: Lang): string | undefined {
+  return entry(type, key)?.unset?.[lang];
 }
 
 export function optionLabel(type: string, value: string, lang: Lang): string {

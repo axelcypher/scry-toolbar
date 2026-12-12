@@ -3,6 +3,7 @@
 
 import { language } from '../lib/i18n';
 import type { UpdateProblem, UpdateStatus } from '../lib/ipc';
+import type { UiState } from '../lib/types';
 import { tx } from './texts';
 
 /** German texts of the updater's problem codes; `{name}` are the problem's values. */
@@ -77,6 +78,14 @@ export function formatTime(unix: number): string {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
+}
+
+/**
+ * The installed version as people see it: `0.2.0 (build 27)` when the running Scry has a build
+ * number, else the updater's SemVer version alone. The updater itself never sees the build number.
+ */
+export function installedVersion(current: string, ui: Pick<UiState, 'version' | 'version_label'> | null | undefined): string {
+  return ui?.version === current && ui.version_label ? ui.version_label : current;
 }
 
 /** The line of the found version: offered, up to date or not checked yet. */

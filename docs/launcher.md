@@ -19,7 +19,7 @@ right after it appeared, when Windows may briefly hand the focus elsewhere.
 | `↑` `↓`, `Ctrl+N` `Ctrl+P`, `Ctrl+J` `Ctrl+K` | Select the next / previous result |
 | `PageDown` `PageUp` | Move a page |
 | `Enter` | Run the default action of the selected result (held down, it runs once) |
-| `Ctrl+Enter`, `Shift+Enter` | Run its second / third action; nothing happens if it has none |
+| `Ctrl+Enter`, `Shift+Enter` | Run its second / third action, or the one its source sets for the key (Twitch); nothing happens if it has none |
 | `Alt+1` … `Alt+9` | Run the default action of result 1–9 (the numbers appear while `Alt` is held) |
 | `Tab` | Open the action panel of the selected result (type to filter, `Enter` to run) |
 | Shortcut of an action (e.g. `Ctrl+C`) | Run that action directly (`Ctrl+C` copies selected text when there is a selection) |
@@ -33,7 +33,9 @@ Holding a key down repeats only moving the selection (arrows, `PageDown`/`PageUp
 else happens once per press: a held `Alt+1` or action shortcut runs the action once, a held `Tab`
 opens the panel once, a held `Shift+Delete` forgets one result.
 
-The mouse works too: moving it over a row selects it, a click runs the default action.
+The mouse works too: moving it over a row selects it, a click runs the default action and a
+middle click nothing, unless the result's source sets other actions for them (Twitch: one setting
+per way to open).
 
 **The selection while results arrive.** Sources answer one after another, and a result that
 ranks higher pushes the others down. A new input starts at the top, and the top stays selected

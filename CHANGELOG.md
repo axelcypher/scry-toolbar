@@ -2,6 +2,122 @@
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-12
+
+### Signing works when started from PowerShell 7
+
+- `packaging/sign.ps1` loads Windows PowerShell's own `Microsoft.PowerShell.Security`. Started by
+  the bundler from `release.ps1` in PowerShell 7 (the workflows' shell), it inherited PowerShell
+  7's module path, could not load `Get-AuthenticodeSignature` and failed every signed build since
+  the Latinum certificate (test builds on `dev` since 02.12.).
+
+### New look: Latinum Glas
+
+- Launcher and settings follow the shared design of all Latinum apps: monochrome on a dark veil
+  over the blurred desktop, white steps for surfaces, white as the only accent (primary button,
+  switches, focus), muted status colours, line icons. Sizes are the shared compact ones: buttons
+  and fields 26, corners 4/6/8, launcher rows 44, settings rows 40, menu entries 28.
+- The accent colour defaults to white (near-black in the light theme) instead of Windows' accent
+  colour; a colour of one's own can still be set under Appearance.
+- New app symbol (crystal ball) for the installer, the tray and Scry's own entries.
+
+### Signed with the Latinum certificate
+
+- `scry.exe`, `scryctl.exe` and the MSI of releases and test builds are signed with the
+  self-issued Latinum code signing certificate shared by all Latinum apps, with a timestamp
+  (secrets `LATINUM_SIGN_PFX_BASE64` and `LATINUM_SIGN_PASSWORD`; the former `SCRY_SIGN_*`
+  secrets are no longer read). `packaging/sign.ps1` accepts only this certificate and checks the
+  signature without `signtool verify /pa`, which fails for a certificate Windows does not trust;
+  a release is published only signed. How to check the signature and optionally trust the
+  certificate: [installation](docs/installation.md#signature).
+
+### Credentials: GitHub standard, credman names under the rule, reading and app list agree
+
+- GitHub's standard is now `apps/extern/github/latinum-releases-read#TOKEN` (entry
+  `apps/extern/github/latinum-releases-read/TOKEN`), the Latinum token in Vault the updates read
+  as well: GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN` in
+  Homelab's Vault schema. The former `apps/windows/scry/app#GITHUB_TOKEN` does not exist in Vault,
+  so Castellan never filled it. For the status of the runs the token needs Actions: Read.
+- A `credman:` name that follows the rule (`credman:apps/<path>/<FIELD>`) counts as
+  `vault:apps/<path>#<FIELD>`: it is in the app list and Castellan fills it. Before, typing the
+  shown entry name into a field took it out of `scry.json`. Any other `credman:` name under
+  `apps/` (another case, or the shown default `apps/<path>#<FIELD>`) is refused with both forms
+  that work, and an empty field with a standard now has the source "HashiCorp Vault", so the
+  shown default typed in is that default. A name under the rule says that Castellan creates it
+  instead of "only under scry/".
+- Empty credential fields show the Vault source as placeholder ("Default:
+  apps/server/proxmox/api-scry#TOKEN_SECRET"), as in all Latinum apps; the entry name with `/`
+  stays on the page *Credentials*.
+- New test: every field an integration reads under the rule (empty, `vault:`, `credman:` under
+  the rule) and the update token are in the app list with the same entry and Vault source; the
+  integrations read exactly the fields of the standard table.
+
+### Twitch: Cavea, a setting for each way to open, Client ID from Vault
+
+- New player **Cavea** next to the browser and Streamlink: *Open in Cavea* starts
+  `Cavea.exe --kanal <channel>` (a running Cavea takes the channel over), and Enter can open
+  Cavea. With Cavea no second chat is opened; Cavea shows it itself. `Cavea.exe` is found on PATH
+  or in its install folder, or set in `cavea`.
+- Each way to open a channel has its own setting: `ctrl_enter`, `shift_enter`, `click` and
+  `middle_click` (browser, Streamlink or Cavea). The launcher runs what a result names for a
+  click, a middle click and Ctrl/Shift+Enter (`Item.gestures`); without it the defaults stay
+  (click like Enter, Ctrl/Shift+Enter the second/third action, middle click nothing).
+- `client_id` may stay empty (or blank): Scry then reads the standard entry
+  `apps/windows/scry/oauth/CLIENT_ID`, which Castellan fills from Vault
+  (`apps/windows/scry/oauth#CLIENT_ID`), for every request. A value there that is no Client ID
+  is never sent; the error names the entry.
+- A sign-in remembers its Client ID. With another one, Scry does not renew it (which would use up
+  the sign-in) and asks to sign in again or to restore the earlier Client ID.
+
+### Credentials from standard paths through the Windows Credential Manager
+
+- Credential fields of integrations may stay empty: Scry then reads the standard entry of the
+  Windows Credential Manager under the rule shared by the Latinum apps
+  (`<mount>/<path>/<FIELD>`, e.g. `apps/server/proxmox/api-scry/TOKEN_SECRET`); the standard
+  paths are one table in `scry_config::standard` (Proxmox VE, PBS, Komodo, Kubernetes, Argo CD,
+  Home Assistant, OPNsense, UniFi, Synology, authentik, Gitea, GitHub). `token_id` and the
+  Synology `username` are optional the same way; their checks apply only to a value that is set.
+- `vault:` references are read from the entry named after them, which Castellan fills from Vault.
+  Only while it is missing and `[vault]` is configured does Scry read Vault itself (deprecated,
+  shown as a warning under Diagnostics). A missing entry is named with its Vault source (German
+  and English), also when reading Vault itself fails as well (Vault's reason follows).
+- Entry names ignore case: fields whose entries differ only in case but name different Vault
+  sources, or that name the update token's entry, are a conflict. None of them is read or
+  listed, and the configuration reports an error at each field.
+- App list `%LOCALAPPDATA%\Latinum\credentials\scry.json` for Castellan (format 1, sorted
+  ordinally by `target`): the entries Scry reads plus the update token (Glances and Traefik
+  passwords only with a user name), written at start and after each reload (under one lock) when
+  its content changes, atomically, with one more attempt if the file is held. Over 128 entries or
+  64 KB the update token stays and the last other entries are left out, named under
+  Diagnostics.
+- Settings: new area *Credentials* at the top of the page of the same name (rows with purpose,
+  entry, Vault source, state Present/Missing, *Store value…* with user `latinum`, *Check
+  again*); empty credential fields show "Default: <Vault source>" as placeholder (schema extension
+  `x-standard`). Scry writes entries outside `scry/` only for names of its own current app list.
+
+### Branches, test builds and releases
+
+- Development on `dev`, releases through a pull request `dev` → `main` (merge commit); the rule
+  for when a release is due and which version it gets is in `docs/releasing.md`.
+- Every push on `dev` builds a test build (`.github/workflows/testbuild.yml`):
+  `Scry-X.Y.Z.N-windows-x64.msi` with the build number N = `git rev-list --count HEAD`, kept as an
+  artifact for 14 days and copied into the build folder on helen (`vars.TESTBUILD_DIR`).
+- Every push on `main` releases `vX.Y.Z` when the tag is missing: checks, builds, sets the tag and
+  publishes the assets the updater expects; the build number of a merge commit is that of the
+  `dev` commit (`HEAD^2`). A tag pushed by hand and the run by hand still work.
+- CI runs on pushes on `main` and `dev`, on every pull request and by hand; pull requests into
+  `main` get a release check (source `dev`, equal versions greater than every tag, tag missing,
+  changelog section), in `scripts/release-check.mjs` with its tests. Dependabot targets `dev`.
+- Scry shows its version as `X.Y.Z (build N)` (settings *About* and *Updates*, `scryctl --version`,
+  `scryctl ping`, the log line at the start); a local build shows `X.Y.Z`. The build number is
+  embedded at build time (`SCRY_BUILD_NUMBER`, `scry_common::version`), the IPC answer to `ping`
+  carries it as the optional field `build`, and the user interface gets it as `version_label`.
+  The updater still compares the SemVer version only.
+- `scripts/release.ps1` takes the build number from `SCRY_BUILD_NUMBER` or
+  `git rev-list --count HEAD` instead of its own counter `dist\build-number.txt`, and passes it to
+  the builds of `scry.exe` and `scryctl.exe`.
+- The prerelease channel no longer promises test builds (settings text, configuration schema).
+
 ### Automatic updates
 
 - New crate `scry-update`, after Tessera's updater: Scry looks for a new release on GitHub every

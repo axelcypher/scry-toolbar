@@ -17,7 +17,8 @@ const KEEP_QUERY_FOR: Duration = Duration::from_secs(60);
 pub const SETTLE_TIME: Duration = Duration::from_millis(400);
 /// Bounds of the window height the user interface may ask for (logical pixels). The upper one
 /// applies only when the monitor is unknown; otherwise its work area is the limit.
-const MIN_HEIGHT: f64 = 56.0;
+/// The lower one is the search bar alone (48) plus the 1 px border above and below.
+const MIN_HEIGHT: f64 = 50.0;
 const MAX_HEIGHT: f64 = 900.0;
 
 /// Why the launcher is shown.

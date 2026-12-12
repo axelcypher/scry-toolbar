@@ -23,7 +23,9 @@ Its design rules:
   without a console window, with two arguments only, `https://www.twitch.tv/<channel>` and
   `best`, for a channel of the current list whose name consists of `a-z`, `0-9` and `_`.
   The same holds for Chatterino (`chat = "chatterino"`): the configured or found
-  `chatterino.exe`, with `--activate t:<channel>` only. For a combined Enter the provider asks
+  `chatterino.exe`, with `--activate t:<channel>` only; and for Cavea ("Open in Cavea", or
+  any way to open set to Cavea): the configured or found `Cavea.exe`, with `--kanal <channel>`
+  only. For a combined Enter the provider asks
   the app to open the channel's https page and its chat page, and to copy the channel name.
   The sources `powershell` and `cmd` run what the user typed after their keyword, in a new tab
   of Warp (through a tab config file Scry writes into Warp's own folder and removes half a
@@ -41,8 +43,20 @@ Its design rules:
   open in terminal its own conversations). The settings window may in addition edit the
   configuration and Scry's own credentials: only Credential Manager entries starting with
   `scry/` can be listed, written or deleted, other programs' entries stay out of reach, and the
-  backend checks the prefix itself. Certificates can only be inspected for `https://`
-  addresses. Only the settings window may look for the AI programs (`ai_check`).
+  backend checks the prefix itself. The one addition is the area "Credentials": it shows the
+  state (present or missing, never a value) of the entries in Scry's own app list for Castellan
+  and writes a value typed by hand only under a name of that current list (user `latinum`); the
+  backend derives the list from the saved configuration itself and refuses any other name. It
+  never deletes these entries. That list follows the configuration, which the same window may
+  save: a `vault:` reference or a `credman:` name under the rule (only `apps/<path>/<FIELD>`)
+  makes its entry name (`<mount>/<path>/<field>` of letters, digits, `_`, `.` and `-`) writable
+  by hand, also a name another program uses. This is accepted: the
+  window, the configuration file and the Credential Manager belong to the same Windows user, who
+  can write any of their own entries with `cmdkey` anyway, so no boundary is crossed; the
+  launcher, which shows data of other systems, can neither save the configuration nor store a
+  value; only generic entries are written, always with user `latinum`, and the value is never
+  shown or returned; and the shared `apps/…` names are meant to be used by several Latinum apps.
+  Certificates can only be inspected for `https://` addresses. Only the settings window may look for the AI programs (`ai_check`).
 - **AI tools** are used only through their official command line programs with the user's own
   login; Scry never reads, copies or stores their credentials (see below).
 
@@ -165,6 +179,10 @@ Its design rules:
   PBS `Audit`, Komodo Read, a Kubernetes `ClusterRole` with `get`/`list`, an Argo CD account
   with `applications, get`, an authentik user that may view applications and outposts, a Gitea
   token with `repository: Read`, a fine-grained GitHub token with Metadata and Actions: Read).
+  Exception (decision of the user, 29.11.2026): GitHub's standard is the Latinum token in Vault
+  that the updates of all Latinum applications read as well (`latinum-releases-read`, Contents:
+  Read). For the status of the runs it needs Actions: Read in addition; both are read rights on
+  the Latinum repositories only, so the token stays read-only for every application holding it.
   Uptime Kuma is read only through public status pages, without any credential; authentik,
   Uptime Kuma, Traefik, Gitea and GitHub offer no action that changes something. Rights for
   actions (Proxmox `VM.PowerMgmt`, Komodo Execute, Kubernetes `patch`/`delete`, Argo CD `sync`)
@@ -220,9 +238,11 @@ Its design rules:
 ## Installer and signing
 
 The MSI installs per machine into `C:\Program Files\Scry` and adds that folder to the system
-`PATH` (for `scryctl`). Releases are not signed yet: `packaging/sign.ps1` signs the programs and
-then the MSI when a certificate is provided (`SCRY_SIGN_PFX`), see
-[releasing](docs/releasing.md). `dist/SHA256SUMS.txt` lists the checksum of the MSI.
+`PATH` (for `scryctl`). `packaging/sign.ps1` signs the programs and then the MSI with the
+self-issued Latinum code signing certificate shared by all Latinum apps and accepts no other
+certificate; a release is published only signed (see [releasing](docs/releasing.md#code-signing),
+how users check the signature: [installation](docs/installation.md#signature)).
+`dist/SHA256SUMS.txt` lists the checksum of the MSI.
 
 ## Updates
 
@@ -237,7 +257,8 @@ installs nothing without the user's confirmation and only from `axelcypher/scry-
   `System32`) has ended, so it cannot be swapped in between. Answers are size-limited (API 4 MiB,
   checksums 64 KiB, installer 512 MiB).
 - **GitHub token.** Optional, from the Credential Manager entry `latinum/github/releases`
-  (outside `scry/`, so the settings page "Credentials" neither shows nor changes it). It is held
+  (part of Scry's app list, so the area "Credentials" shows whether it exists and can store it by
+  hand, never showing it). It is held
   as `SecretString`, sent as `Authorization: Bearer` only to `api.github.com`, never logged and
   never written to `update.json`. Redirects are not followed automatically: a download
   redirect is accepted only to https on `objects.githubusercontent.com`,

@@ -208,12 +208,19 @@ impl Proxmox {
         &self,
         builder: RequestBuilder,
     ) -> Result<(RequestBuilder, SecretString), ProviderError> {
-        let secret = self.ctx.secret(&self.cfg.token_secret).await?;
+        let secret = self
+            .ctx
+            .credential(&self.cfg, "token_secret", self.cfg.token_secret.as_ref())
+            .await?;
         // The bare secret is removed from errors too, not only the whole header.
         self.http
             .set_secret("proxmox-token-secret", secret.expose());
         self.guard.check(&secret, &self.ctx)?;
-        let value = format!("PVEAPIToken={}={}", self.cfg.token_id, secret.expose());
+        let token_id = self
+            .ctx
+            .credential_text(&self.cfg, "token_id", self.cfg.token_id.as_deref())
+            .await?;
+        let value = format!("PVEAPIToken={token_id}={}", secret.expose());
         Ok((
             self.http.secret_header(builder, "Authorization", &value)?,
             secret,
@@ -672,6 +679,55 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_raw(RESOURCES, "application/json"))
             .mount(server)
             .await;
+    }
+
+    /// Without token id and secret in the configuration both come from the standard entries of
+    /// the Credential Manager; a missing entry is named with its Vault source.
+    #[tokio::test]
+    async fn empty_credentials_come_from_the_standard_entries() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        let toml = format!(
+            "[[integrations.proxmox]]\nname = \"cluster\"\nurl = \"{}\"\n",
+            server.uri()
+        );
+        let cfg = scry_config::load_str(&toml)
+            .config
+            .integrations
+            .proxmox
+            .remove(0);
+        let ctx = Ctx {
+            secrets: Secrets::new(store.clone(), None),
+            german: true,
+        };
+        let p = ProxmoxProvider(Proxmox::new(cfg, ctx).unwrap());
+        let e = p.search(&q("")).await.unwrap_err();
+        assert_eq!(e.code.as_deref(), Some("missing"));
+        assert_eq!(
+            e.message,
+            "Eintrag „apps/server/proxmox/api-scry/TOKEN_SECRET“ fehlt im Windows-Tresor. Castellan \
+             legt ihn aus Vault an (apps/server/proxmox/api-scry#TOKEN_SECRET); ohne Castellan \
+             unter Einstellungen › Zugangsdaten von Hand speichern."
+        );
+        store
+            .write_as(
+                "apps/server/proxmox/api-scry/TOKEN_SECRET",
+                &SecretString::new("abc-123"),
+                None,
+                "latinum",
+            )
+            .unwrap();
+        store
+            .write_as(
+                "apps/server/proxmox/api-scry/TOKEN_ID",
+                &SecretString::new("scry@pve!launcher\n"),
+                None,
+                "latinum",
+            )
+            .unwrap();
+        mock_resources(&server).await;
+        let items = p.search(&q("")).await.unwrap();
+        assert!(!items.is_empty());
     }
 
     #[tokio::test]

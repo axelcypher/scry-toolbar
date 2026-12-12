@@ -35,6 +35,52 @@ programs, no local files, no file icons), and actions that change something foll
 [`actions.confirm`](configuration.md#actions) (dangerous ones always ask) and are written to the
 audit log before they run.
 
+## Standard paths of the credentials
+
+A credential field left empty reads the Windows Credential Manager entry named after the type's
+standard path in Vault (mount `apps`): `<mount>/<path>/<FIELD>`, e.g.
+`apps/server/proxmox/api-scry/TOKEN_SECRET`. Castellan fills these entries from Vault using
+Scry's app list; without Castellan, store them on the settings page "Credentials". The empty
+field shows the Vault source as its placeholder ("Default: apps/server/proxmox/api-scry#TOKEN_SECRET");
+the entry name with `/` appears only on the page "Credentials". A reference in the field replaces
+the standard ([Secrets](configuration.md#secrets)). `{name}` is the name of the instance; a name
+that cannot be part of a path (spaces, `.`, `..`) has no standard.
+
+| Type | Path | Fields (configuration → Vault) |
+|---|---|---|
+| `proxmox` | `server/proxmox/api-scry` | `token_id` → `TOKEN_ID`, `token_secret` → `TOKEN_SECRET` |
+| `pbs` | `server/pbs/api-scry` | `token_id` → `TOKEN_ID`, `token_secret` → `TOKEN_SECRET` |
+| `komodo` | `server/komodo/api-scry` | `api_key` → `API_KEY`, `api_secret` → `API_SECRET` |
+| `kubernetes` | `server/{name}/api-scry` | `token` → `TOKEN` |
+| `argocd` | `server/argocd/api-scry` | `token` → `TOKEN` |
+| `homeassistant` | `server/home-assistant/api-scry` | `token` → `TOKEN` |
+| `opnsense` | `server/opnsense/api-scry` | `api_key` → `API_KEY`, `api_secret` → `API_SECRET` |
+| `unifi` | `server/unifi-network/api-scry` | `api_key` → `API_KEY` |
+| `synology` | `server/{name}/api-scry` | `username` → `USERNAME`, `password` → `PASSWORD` |
+| `authentik` | `server/authentik/api-scry` | `token` → `TOKEN` |
+| `gitea` | `server/gitea/api-scry` | `token` → `TOKEN` |
+| `github` | `extern/github/latinum-releases-read` | `token` → `TOKEN` |
+| `twitch` | `windows/scry/oauth` | `client_id` → `CLIENT_ID` (no secret; the sign-in stays local) |
+
+GitHub tokens always live under `extern/github/<purpose>` with the field `TOKEN` (Homelab's Vault
+schema). Scry uses the Latinum token in Vault that the updates read as well
+(`latinum-releases-read`, Castellan fills it into a second entry under the rule); it reaches the
+repositories it was made for, and the status needs **Actions: Read** on it, see [GitHub](#github).
+
+Glances, Traefik (optional basic authentication), Docker, Vault servers, Uptime Kuma and web
+applications have no standard; Twitch keeps its sign-in locally (only its Client ID has a
+standard). The table lives in one place,
+`crates/config/src/standard.rs`; the schema takes its values from there for the settings window
+(`x-standard`). The update token is always part of the app list:
+`latinum/github/releases` from `apps/extern/github/latinum-releases-read#TOKEN`.
+
+```toml
+# Everything from the standard entries apps/server/proxmox/api-scry/TOKEN_ID and …/TOKEN_SECRET.
+[[integrations.proxmox]]
+name = "cluster"
+url = "https://pve.example.internal:8006"
+```
+
 ## Status overview
 
 The status of every system is polled in the background, each on its own interval
@@ -712,7 +758,11 @@ Gitea. A token GitHub rejects (401 "Bad credentials", for example an expired fin
 or 403 "Maximum number of login attempts exceeded") is not sent again on every search: after a
 series of failed sign-ins GitHub refuses even valid ones for a while.
 
-**Token.** Create a fine-grained personal access token (Settings → Developer settings →
+**Token.** Left empty, the field reads the standard entry, the Latinum token in Vault that the
+updates read as well (`apps/extern/github/latinum-releases-read#TOKEN`, Contents: Read on the
+Latinum repositories). Without `owners` Scry then lists the repositories that token reaches; for
+the status give it **Actions: Read** as well. For other repositories, create a token of your own:
+a fine-grained personal access token (Settings → Developer settings →
 Personal access tokens → Fine-grained tokens) for the owner (your account or an organisation),
 with access to the repositories Scry should list and the repository permissions **Metadata:
 Read** and **Actions: Read**; nothing else is needed. A classic token needs `repo` for private
@@ -725,24 +775,37 @@ address (`https://<host>/api/v3`).
 ```toml
 [[integrations.twitch]]
 name = "me"
-client_id = "abcdefghijklmnopqrstuvwxyz0123"   # from dev.twitch.tv, not a secret
+# client_id = "abcdefghijklmnopqrstuvwxyz0123"   # unset: standard entry apps/windows/scry/oauth/CLIENT_ID
 # streamlink = 'C:\Program Files\Streamlink\bin\streamlink.exe'   # found by itself when unset
-# open_with = "streamlink"   # what Enter does: "browser" (default) or "streamlink"
+# cavea = 'C:\Program Files\Cavea\Cavea.exe'                         # found by itself when unset
+# open_with = "cavea"        # what Enter opens: "browser" (default), "streamlink" or "cavea"
+# click = "cavea"            # a click; unset: the same as Enter
+# middle_click = "browser"   # a middle click; unset: nothing
+# ctrl_enter = "streamlink"  # unset: the second action of the list
+# shift_enter = "browser"    # unset: the third action of the list
 # chat = "chatterino"        # opened with the channel: "none" (default), "browser", "chatterino"
 ```
 
 The keyword is **`tw`**: it lists the channels you follow that are live now, most viewers first
 (up to 500), with category, title, viewers and profile picture; typing a channel, a game or a
 tag narrows the list, and the channels are also found without the keyword. **Enter** opens the
-channel in the browser. Further actions open its chat in a window of its own, copy its address
-and, when Streamlink is installed, **open it in Streamlink** (the stream plays in Streamlink's
-player, without a browser). The list is kept for 30 seconds. Twitch is no status source: it
+channel in the browser. Further actions open its chat in a window of its own, copy its address,
+and, when the programs are installed, **open it in Streamlink** (the stream plays in Streamlink's
+player, without a browser) or **open it in Cavea**. The list is kept for 30 seconds. Twitch is no status source: it
 adds nothing to the status line.
 
 **What Enter does** is set in the Twitch card of the settings: *Enter opens* the channel in the
-browser (default) or in Streamlink (the browser while Streamlink is not found), and *Open the
-chat too* opens a chat with it: none (default), Twitch's chat window in the browser, or
-**Chatterino**. Chatterino takes no channel from outside while it runs, and starting it again
+browser (default), in Streamlink or in Cavea (the browser while the program is not found), and
+*Open the chat too* opens a chat with it: none (default), Twitch's chat window in the browser, or
+**Chatterino** (not with Cavea, which shows the chat itself).
+
+**Each other way to open** has a setting of its own with the same players: *Ctrl+Enter opens*,
+*Shift+Enter opens*, *A click opens* and *A middle click opens*. Unset, Ctrl/Shift+Enter run the
+second/third action of the list, a click does what Enter does and a middle click nothing. A way
+set to the same player as Enter runs Enter's action, chat included; another player opens only
+the channel there (*Open in browser*, *Open in Streamlink*, *Open in Cavea*). The result carries
+these as gestures (`Item.gestures`, action ids); the action menu (Tab) shows Ctrl+↵ and Shift+↵
+next to the actions they run. Chatterino takes no channel from outside while it runs, and starting it again
 would start a second Chatterino; so when it runs, Scry brings its window to the front (or, when
 it sits in the notification area, leaves it there) and puts the channel name on the clipboard,
 and the launcher says so; when it does not run, Scry starts it with `--activate t:<channel>`,
@@ -761,7 +824,11 @@ does not ask again).
    OAuth redirect URL `http://localhost` (required by the form, not used), category "Application
    Integration", client type **Public**. Copy its **Client ID**; a client secret is not needed.
 2. In Scry's settings, *Integrations → Add an integration → Twitch*: enter the Client ID and
-   save.
+   save. Or leave it empty: Scry then reads the standard entry
+   `apps/windows/scry/oauth/CLIENT_ID`, which Castellan fills from Vault
+   (`apps/windows/scry/oauth#CLIENT_ID`). The value is read for every request, so a new one
+   counts without a restart; a value that is no Client ID is never sent, and the error names
+   the entry it came from.
 3. Click **Sign in to Twitch**. Scry opens twitch.tv/activate with the code filled in and shows
    the code; confirm it there. The card then says "Signed in as …".
 
@@ -773,7 +840,9 @@ out never overlap for one entry). As Twitch asks of every app, Scry has the toke
 (`validate`) before the first list and then hourly. If Twitch no longer accepts the refresh token
 (Scry not used for 30 days, or access removed on twitch.tv), the entry is deleted at once: the
 search says the sign-in has expired, the card offers *Sign in to Twitch* again, and the token is
-not sent again. **Sign out** revokes the tokens at Twitch and deletes the entry; from the next fetch
+not sent again. The sign-in remembers the Client ID it was made with: when the current one
+differs (another value in the entry or in Vault), Scry does not renew, so the sign-in is not used
+up; the search asks to sign in again or to restore the earlier Client ID. **Sign out** revokes the tokens at Twitch and deletes the entry; from the next fetch
 (within 30 seconds) the search shows no list of that account any more. Renaming or removing a Twitch entry leaves its
 `scry/twitch/<name>` behind; it can be deleted on the *Credentials* page. `tls`,
 `poll_interval` and `mode` are ignored with a warning: Twitch's addresses are public, nothing is
@@ -789,3 +858,12 @@ player, stream offline), the launcher shows the end of its output. Results of re
 not start programs; this action is the one exception, and it is narrow: the provider runs it
 itself, the program is the one configured or found on this PC, and the channel must be in the
 current list with a name of the characters Twitch allows (`a-z`, `0-9`, `_`).
+
+**Cavea.** Without `cavea`, Scry looks for `Cavea.exe` on PATH, then in `%ProgramFiles%\Cavea`
+(where its installer puts it) and `%LOCALAPPDATA%\Programs\Cavea`; the settings show what it
+found. Like Streamlink, it is looked for when the integrations are set up: after installing it,
+reload Scry. When Enter or another way is set to Cavea and it is not found, the browser opens.
+Scry starts it without a console window as `Cavea.exe --kanal <channel>` and does not wait for
+it: a running Cavea takes the channel over (the new start hands it on and ends), otherwise
+Cavea starts and opens it once signed in. The same narrow exception as for Streamlink applies:
+the provider starts the program itself, and only for a channel of the current list.

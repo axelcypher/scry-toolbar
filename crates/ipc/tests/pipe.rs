@@ -33,6 +33,7 @@ impl Handler for Echo {
             Request::Ping => Response::Pong {
                 version: "test".into(),
                 protocol: scry_ipc::PROTOCOL_VERSION,
+                build: None,
             },
             Request::Show { query } => Response::Ok { message: query },
             _ => Response::error("unsupported", "not in this test"),

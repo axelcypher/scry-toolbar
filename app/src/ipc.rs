@@ -37,8 +37,9 @@ impl Handler for AppHandler {
         tracing::debug!(request = request.kind(), "IPC request");
         match request {
             Request::Ping => Response::Pong {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: scry_common::version::VERSION.to_owned(),
                 protocol: scry_ipc::PROTOCOL_VERSION,
+                build: scry_common::version::build(),
             },
             Request::Status => Response::Status(report(
                 &crate::status::line(&state.status.snapshot(), german),

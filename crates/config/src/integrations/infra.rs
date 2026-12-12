@@ -30,10 +30,13 @@ integration! {
     pub struct ProxmoxConfig: "proxmox" {
         /// Address of the web interface, e.g. "https://pve.example.internal:8006".
         pub url: HttpUrl,
-        /// API token id: "user@realm!tokenname" (Datacenter → Permissions → API Tokens).
-        pub token_id: String,
-        /// Secret of the API token, e.g. "credman:scry/proxmox".
-        pub token_secret: SecretRef,
+        /// API token id: "user@realm!tokenname" (Datacenter → Permissions → API Tokens); empty
+        /// reads it from the standard entry in the Windows Credential Manager.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_id: Option<String>,
+        /// Secret of the API token, e.g. "credman:scry/proxmox"; empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_secret: Option<SecretRef>,
         /// Also list VM and container templates.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub include_templates: bool,
@@ -42,7 +45,9 @@ integration! {
 
 impl Validate for ProxmoxConfig {
     fn validate(&self, check: &mut EntryCheck<'_, '_>) {
-        check_token_id(check, &self.token_id);
+        if let Some(id) = &self.token_id {
+            check_token_id(check, id);
+        }
     }
 }
 
@@ -55,10 +60,12 @@ integration! {
     pub struct PbsConfig: "pbs" {
         /// Address, e.g. "https://pbs.example.internal:8007".
         pub url: HttpUrl,
-        /// API token id: "user@realm!tokenname".
-        pub token_id: String,
-        /// Secret of the API token.
-        pub token_secret: SecretRef,
+        /// API token id: "user@realm!tokenname"; empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_id: Option<String>,
+        /// Secret of the API token; empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token_secret: Option<SecretRef>,
         /// Datastores to show; all when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub datastores: Vec<String>,
@@ -70,7 +77,9 @@ integration! {
 
 impl Validate for PbsConfig {
     fn validate(&self, check: &mut EntryCheck<'_, '_>) {
-        check_token_id(check, &self.token_id);
+        if let Some(id) = &self.token_id {
+            check_token_id(check, id);
+        }
         let secs = self.max_backup_age.get().as_secs();
         if !(3600..=30 * 86_400).contains(&secs) {
             check.error(
@@ -86,10 +95,12 @@ integration! {
     pub struct KomodoConfig: "komodo" {
         /// Address of Komodo, e.g. "https://komodo.example.internal".
         pub url: HttpUrl,
-        /// API key (Settings → API keys).
-        pub api_key: SecretRef,
-        /// API secret belonging to the key.
-        pub api_secret: SecretRef,
+        /// API key (Settings → API keys); empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub api_key: Option<SecretRef>,
+        /// API secret belonging to the key; empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub api_secret: Option<SecretRef>,
     }
 }
 
@@ -185,8 +196,10 @@ integration! {
     pub struct KubernetesConfig: "kubernetes" {
         /// Address of the API server, e.g. "https://k3s.example.internal:6443".
         pub url: HttpUrl,
-        /// Bearer token of a service account.
-        pub token: SecretRef,
+        /// Bearer token of a service account; empty reads the standard entry (path with the
+        /// instance name).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token: Option<SecretRef>,
         /// Namespaces to show; all when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub namespaces: Vec<String>,
@@ -206,8 +219,9 @@ integration! {
     pub struct ArgoCdConfig: "argocd" {
         /// Address, e.g. "https://argocd.example.internal".
         pub url: HttpUrl,
-        /// API token (account with `apiKey` capability).
-        pub token: SecretRef,
+        /// API token (account with `apiKey` capability); empty reads the standard entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub token: Option<SecretRef>,
     }
 }
 

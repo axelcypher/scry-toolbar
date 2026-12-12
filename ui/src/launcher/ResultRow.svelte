@@ -11,6 +11,7 @@
     index,
     onselect,
     onrun,
+    onmiddle,
   }: {
     ranked: Ranked;
     query: string;
@@ -18,7 +19,10 @@
     index: number;
     /** The pointer moved over the row. */
     onselect: (e: MouseEvent) => void;
+    /** A click on the row. */
     onrun: () => void;
+    /** A click with the middle button (the mouse wheel). */
+    onmiddle: () => void;
   } = $props();
 
   const item = $derived(ranked.item);
@@ -35,6 +39,15 @@
   data-id={item.id}
   onmousemove={onselect}
   onclick={onrun}
+  onmousedown={(e) => {
+    // The middle button would start the browser's scrolling mode.
+    if (e.button === 1) e.preventDefault();
+  }}
+  onauxclick={(e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    onmiddle();
+  }}
   onkeydown={() => {}}
 >
   <span class="icon"><Icon icon={item.icon} size={22} /></span>
@@ -85,7 +98,7 @@
   }
 
   .selected .icon {
-    color: var(--accent);
+    color: var(--text);
   }
 
   .text {
@@ -106,54 +119,71 @@
     font-weight: 500;
   }
 
+  /* The matched part: bold and underlined, never coloured. */
   mark {
     background: none;
-    color: var(--accent);
-    font-weight: 650;
+    color: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--text) 55%, transparent);
+    text-underline-offset: 3px;
   }
 
   .subtitle {
-    font-size: 0.86em;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
   }
 
   .badge {
     flex: none;
-    font-size: 0.75em;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--surface);
+    font-size: calc(11px * var(--font-scale));
+    line-height: 18px;
+    padding: 0 8px;
+    border-radius: 9px;
+    white-space: nowrap;
+    background: none;
     color: var(--text-dim);
-    border: 1px solid var(--border);
+    border: 1px solid var(--field-border);
   }
 
   .badge.ok {
     color: var(--ok);
+    background: var(--ok-bg);
+    border-color: var(--ok-border);
   }
 
   .badge.info {
     color: var(--info);
+    background: var(--info-bg);
+    border-color: var(--info-border);
   }
 
   .badge.warning {
     color: var(--warning);
+    background: var(--warning-bg);
+    border-color: var(--warning-border);
   }
 
   .badge.error {
     color: var(--error);
+    background: var(--error-bg);
+    border-color: var(--error-border);
   }
 
   .meta {
     flex: none;
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: 0.8em;
+    gap: 8px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-faint);
   }
 
   .primary {
-    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
   }
 
   .primary.danger {
@@ -161,6 +191,8 @@
   }
 
   .nth {
+    color: var(--text);
+    border-color: var(--border-strong);
     opacity: 0;
     transition: opacity 120ms;
   }

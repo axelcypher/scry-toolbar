@@ -25,10 +25,12 @@ export const diagnosticTexts: Record<string, string> = {
     'Das sieht nach einem Geheimnis aus, das direkt in der Konfiguration steht: bitte in der Windows-Anmeldeinformationsverwaltung speichern (Seite „Zugangsdaten“) und hier nur den Namen eintragen',
   'secret-credman-empty': 'Der Name des Eintrags in der Windows-Anmeldeinformationsverwaltung fehlt',
   'secret-credman-long': 'Der Name darf höchstens 256 druckbare Zeichen haben',
+  'secret-credman-apps':
+    'Ein Name unter „apps/“ ist ein Eintrag, den Castellan aus Vault anlegt, und lautet „apps/<Pfad>/<FELD>“; für das Feld in Vault „vault:apps/<Pfad>#<FELD>“ schreiben oder das Feld leer lassen (Standard)',
   'secret-env-name':
     'Kein gültiger Name einer Umgebungsvariable: nur Buchstaben, Ziffern und „_“, nicht mit einer Ziffer am Anfang (z. B. „SCRY_PROXMOX_TOKEN“)',
-  'secret-vault-field': 'Beim Vault-Verweis fehlt nach „#“ das Feld, z. B. „kv/scry/proxmox#token“',
-  'secret-vault-path': 'Beim Vault-Verweis fehlt „<Mount>/<Pfad>“, z. B. „kv/scry/proxmox#token“',
+  'secret-vault-field': 'Beim Vault-Verweis fehlt nach „#“ das Feld, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“',
+  'secret-vault-path': 'Beim Vault-Verweis fehlt „<Mount>/<Pfad>“, z. B. „apps/server/proxmox/api-scry#TOKEN_SECRET“',
   'secret-vault-dots': '„.“ und „..“ sind im Vault-Pfad nicht erlaubt',
   'not-a-reference': 'Erwartet wird ein Verweis auf ein Geheimnis wie „credman:<Name>“; der Wert wird hier nicht wiederholt',
   'out-of-range': '{value} liegt außerhalb von {min}–{max}; verwendet wird {used}',
@@ -75,8 +77,22 @@ export const diagnosticTexts: Record<string, string> = {
   'twitch-client-id': 'client_id muss die Client-ID einer Twitch-Anwendung sein (Buchstaben und Ziffern, von dev.twitch.tv)',
   'streamlink-path-relative': '{path} ist kein vollständiger Pfad; Streamlink wird im PATH gesucht',
   'streamlink-path-not-exe': '{path} ist kein Programm (.exe); Streamlink wird im PATH gesucht',
+  'cavea-path-relative': '{path} ist kein vollständiger Pfad; Cavea wird im PATH gesucht',
+  'cavea-path-not-exe': '{path} ist kein Programm (.exe); Cavea wird im PATH gesucht',
+  'chatterino-path-relative': '{path} ist kein vollständiger Pfad; Chatterino wird im PATH gesucht',
+  'chatterino-path-not-exe': '{path} ist kein Programm (.exe); Chatterino wird im PATH gesucht',
   'service-icon-url': 'Das Symbol „{icon}“ ist keine https://-Bildadresse; angezeigt wird die Weltkugel',
   'integration-setup': '{system} „{name}“ lässt sich nicht einrichten: {detail}',
+  'vault-legacy-read':
+    '{reference} wird direkt aus Vault gelesen, weil der Eintrag „{target}“ im Windows-Tresor fehlt; das ist veraltet: Castellan den Eintrag anlegen lassen oder unter Einstellungen › Zugangsdaten speichern',
+  'vault-legacy-read-unnamed':
+    '{reference} wird direkt aus Vault gelesen (veraltet): Der Verweis lässt sich im Windows-Tresor nicht benennen; einen Pfad aus Buchstaben, Ziffern, „_“, „.“ und „-“ verwenden',
+  'credential-entry-conflict':
+    'Der Eintrag „{target}“ im Windows-Tresor wird mit verschiedenen Vault-Quellen benannt ({sources}); Namen im Tresor unterscheiden nicht zwischen Groß- und Kleinschreibung, deshalb wird keines dieser Felder gelesen: dasselbe Vault-Feld gleich schreiben',
+  'credential-entry-reserved':
+    'Der Eintrag „{target}“ im Windows-Tresor gehört dem Update-Token; dieses Feld ({source}) wird nicht gelesen: einen anderen Vault-Pfad verwenden',
+  'app-list-truncated':
+    'Die App-Liste für Castellan fasst höchstens 128 Einträge und 64 KB; {count} Einträge fehlen darin (die letzten in ordinaler Reihenfolge, das Update-Token bleibt immer), Castellan legt sie nicht an: {entries}',
 };
 
 /** What Scry does about a problem, appended to the diagnostic. */
@@ -92,6 +108,7 @@ export const effectTexts: Record<string, string> = {
 /** Errors of the settings commands by code; `{detail}` is the backend's English text. */
 export const commandErrorTexts: Record<string, string> = {
   'foreign-credential': 'Hier lassen sich nur Einträge ändern, deren Name mit „scry/“ beginnt.',
+  'unlisted-credential': 'Speichern lässt sich hier nur ein Eintrag aus der Liste dieser Seite.',
   'https-only': 'Nur https://-Adressen haben ein Zertifikat.',
   'invalid-url': 'Keine gültige Adresse ({detail}).',
   'vault-not-configured': 'Vault ist nicht eingerichtet; geprüft wird die gespeicherte Konfiguration.',
@@ -107,6 +124,11 @@ export const commandErrorTexts: Record<string, string> = {
   'secret.vault-login': 'Die Anmeldung bei Vault ist fehlgeschlagen ({detail}).',
   'secret.vault-unreachable': 'Vault ist nicht erreichbar ({detail}).',
   'secret.missing-field': 'Das Feld fehlt im Geheimnis ({detail}).',
+  'secret.missing': 'Ein Eintrag fehlt im Windows-Tresor ({detail}).',
+  'secret.no-default': 'Das Feld ist leer und hat hier keinen Standard ({detail}).',
+  'secret.no-target': 'Der Vault-Verweis lässt sich im Windows-Tresor nicht benennen ({detail}).',
+  'secret.conflict':
+    'Der Eintrag wird mit verschiedenen Vault-Quellen benannt oder ist der des Update-Tokens und wird nicht gelesen ({detail}).',
   'secret.empty': 'Der Wert ist leer ({detail}).',
   'secret.encoding': 'Der gespeicherte Wert ist weder UTF-8- noch UTF-16-Text.',
   'secret.too-large': 'Das Geheimnis ist zu lang ({detail}).',

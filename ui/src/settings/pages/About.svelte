@@ -13,7 +13,7 @@
   onMount(() => {
     void settingsApi
       .uiState()
-      .then((u) => (version = u?.version ?? ''))
+      .then((u) => (version = u?.version_label || u?.version || ''))
       .catch(() => {});
   });
 

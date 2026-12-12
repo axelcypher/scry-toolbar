@@ -1,6 +1,6 @@
 [package]
 name = "scry-common"
-description = "Shared helpers of Scry: paths, logging, redaction"
+description = "Shared helpers of Scry: paths, logging, redaction, version label"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

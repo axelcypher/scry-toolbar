@@ -17,8 +17,11 @@
      earlier builds stay.
 
   The build number tells builds of one version apart (Windows Installer versions are numeric:
-  0.1.0.<build>). It is SCRY_BUILD_NUMBER when set (CI: the run number), else the next number of
-  dist\build-number.txt (local builds count up from 1).
+  0.1.0.<build>) and is shown by the app as "0.1.0 (build <build>)". It is SCRY_BUILD_NUMBER when
+  set (the workflows pass git rev-list --count of the commit built, for a release the dev commit
+  it was merged from), else `git rev-list --count HEAD`. The script passes it on to the builds of
+  scry.exe and scryctl.exe, which embed it (a plain `cargo build` has none and shows the version
+  alone).
 
   The overlay is used only here, so a normal `cargo build` needs no scryctl.exe beforehand.
   Run it from any folder; CARGO_TARGET_DIR is honoured.
@@ -49,84 +52,90 @@ if (-not $SkipUi) {
     } finally { Pop-Location }
 }
 
-Invoke-Step 'scryctl' { cargo build --release --locked -p scry-cli --manifest-path (Join-Path $root 'Cargo.toml') }
-$triple = ((rustc -vV) | Where-Object { $_ -like 'host:*' }) -replace '^host:\s*', ''
-if (-not $triple) { throw 'cannot read the target triple from rustc -vV' }
-$binaries = Join-Path $root 'app\binaries'
-New-Item -ItemType Directory -Force $binaries -ErrorAction Stop | Out-Null
-Copy-Item -Force -ErrorAction Stop (Join-Path $target 'release\scryctl.exe') (Join-Path $binaries "scryctl-$triple.exe")
-
 # The version of the MSI: the numeric part of the app version and the build number.
 $appVersion = (Get-Content -Raw -ErrorAction Stop (Join-Path $root 'app\tauri.conf.json') | ConvertFrom-Json).version
 if ($appVersion -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "app\tauri.conf.json has no version like 1.2.3: $appVersion" }
 $core = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-$dist = Join-Path $root 'dist'
-New-Item -ItemType Directory -Force $dist -ErrorAction Stop | Out-Null
-$counter = Join-Path $dist 'build-number.txt'
 if ($env:SCRY_BUILD_NUMBER) {
-    $build = [int]$env:SCRY_BUILD_NUMBER
+    $raw = $env:SCRY_BUILD_NUMBER
 } else {
-    $last = 0
-    if (Test-Path $counter) { [void][int]::TryParse((Get-Content -Raw $counter).Trim(), [ref]$last) }
-    $build = $last + 1
+    # The same count as the workflows' test builds (docs/releasing.md).
+    $raw = git -C $root rev-list --count HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'git rev-list --count HEAD failed; set SCRY_BUILD_NUMBER' }
 }
-# The fourth field of a Windows Installer version is at most 65535.
-if ($build -lt 0 -or $build -gt 65535) { throw "the build number must be 0-65535, not $build" }
+$build = 0
+if (-not [int]::TryParse("$raw".Trim(), [ref]$build)) { throw "the build number is not a number: $raw" }
+# The fourth field of a Windows Installer version is at most 65535; 0 would mean a local build.
+if ($build -lt 1 -or $build -gt 65535) { throw "the build number must be 1-65535, not $build" }
 $version = "$core.$build"
-Write-Host "== version $appVersion, MSI $version"
+Write-Host "== version $appVersion (build $build), MSI $version"
+# scry.exe and scryctl.exe embed the number (option_env! in scry-common); restored at the end.
+$previousBuild = $env:SCRY_BUILD_NUMBER
+$env:SCRY_BUILD_NUMBER = "$build"
+try {
+    Invoke-Step 'scryctl' { cargo build --release --locked -p scry-cli --manifest-path (Join-Path $root 'Cargo.toml') }
+    $triple = ((rustc -vV) | Where-Object { $_ -like 'host:*' }) -replace '^host:\s*', ''
+    if (-not $triple) { throw 'cannot read the target triple from rustc -vV' }
+    $binaries = Join-Path $root 'app\binaries'
+    New-Item -ItemType Directory -Force $binaries -ErrorAction Stop | Out-Null
+    Copy-Item -Force -ErrorAction Stop (Join-Path $target 'release\scryctl.exe') (Join-Path $binaries "scryctl-$triple.exe")
 
-$sign = Join-Path $root 'packaging\sign.ps1'
-$overlay = [ordered]@{
-    build  = @{ beforeBuildCommand = '' }
-    bundle = [ordered]@{
-        externalBin = @('binaries/scryctl')
-        windows     = [ordered]@{
-            # The object form: the bundler passes each argument as it is (a string would be split
-            # and its quotes kept).
-            signCommand = [ordered]@{
-                cmd  = 'powershell'
-                args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sign, '%1')
-            }
-            wix         = [ordered]@{
-                version       = $version
-                fragmentPaths = @((Join-Path $root 'packaging\wix\path.wxs'))
-                componentRefs = @('ScryOnPath')
+    $dist = Join-Path $root 'dist'
+    New-Item -ItemType Directory -Force $dist -ErrorAction Stop | Out-Null
+
+    $sign = Join-Path $root 'packaging\sign.ps1'
+    $overlay = [ordered]@{
+        build  = @{ beforeBuildCommand = '' }
+        bundle = [ordered]@{
+            externalBin = @('binaries/scryctl')
+            windows     = [ordered]@{
+                # The object form: the bundler passes each argument as it is (a string would be split
+                # and its quotes kept).
+                signCommand = [ordered]@{
+                    cmd  = 'powershell'
+                    args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sign, '%1')
+                }
+                wix         = [ordered]@{
+                    version       = $version
+                    fragmentPaths = @((Join-Path $root 'packaging\wix\path.wxs'))
+                    componentRefs = @('ScryOnPath')
+                }
             }
         }
+    } | ConvertTo-Json -Depth 6
+    $config = Join-Path ([IO.Path]::GetTempPath()) "scry-release-$PID.json"
+    # Without a byte order mark: Windows PowerShell's Set-Content would write one.
+    [IO.File]::WriteAllText($config, $overlay)
+
+    Push-Location (Join-Path $root 'app')
+    try {
+        Invoke-Step 'scry.exe and the MSI' { npx --prefix ../ui tauri build --ci --bundles msi --config $config }
+    } finally {
+        Pop-Location
+        Remove-Item -Force $config -ErrorAction SilentlyContinue
     }
-} | ConvertTo-Json -Depth 6
-$config = Join-Path ([IO.Path]::GetTempPath()) "scry-release-$PID.json"
-# Without a byte order mark: Windows PowerShell's Set-Content would write one.
-[IO.File]::WriteAllText($config, $overlay)
 
-Push-Location (Join-Path $root 'app')
-try {
-    Invoke-Step 'scry.exe and the MSI' { npx --prefix ../ui tauri build --ci --bundles msi --config $config }
+    $msi = Get-ChildItem (Join-Path $target 'release\bundle\msi') -Filter '*.msi' |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $msi) { throw 'the bundler wrote no MSI' }
+    # The name the updater expects in a release (scry_update::release::installer_name).
+    $name = "Scry-$appVersion-windows-x64.msi"
+    # dist\ holds the latest build only (CI uploads it as it is).
+    Get-ChildItem $dist -Filter '*.msi' | Remove-Item -Force -ErrorAction Stop
+    Copy-Item -Force -ErrorAction Stop $msi.FullName (Join-Path $dist $name)
+    $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dist $name)).Hash.ToLowerInvariant()
+    $sums = "$hash  $name`n"
+    [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), $sums)
+    Write-Host "== done: $(Join-Path $dist $name)"
+    if ($Out) {
+        New-Item -ItemType Directory -Force $Out -ErrorAction Stop | Out-Null
+        # Builds of one version stay apart by the build number.
+        $kept = "Scry-$version-windows-x64.msi"
+        Copy-Item -Force -ErrorAction Stop (Join-Path $dist $name) (Join-Path $Out $kept)
+        [IO.File]::WriteAllText((Join-Path $Out "Scry-$version-SHA256SUMS.txt"), "$hash  $kept`n")
+        Write-Host "   also: $(Join-Path $Out $kept)"
+    }
+    Write-Host "   sha256 $hash"
 } finally {
-    Pop-Location
-    Remove-Item -Force $config -ErrorAction SilentlyContinue
+    $env:SCRY_BUILD_NUMBER = $previousBuild
 }
-
-$msi = Get-ChildItem (Join-Path $target 'release\bundle\msi') -Filter '*.msi' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $msi) { throw 'the bundler wrote no MSI' }
-# The build counts once it is built.
-if (-not $env:SCRY_BUILD_NUMBER) { [IO.File]::WriteAllText($counter, "$build`n") }
-# The name the updater expects in a release (scry_update::release::installer_name).
-$name = "Scry-$appVersion-windows-x64.msi"
-# dist\ holds the latest build only (CI uploads it as it is).
-Get-ChildItem $dist -Filter '*.msi' | Remove-Item -Force -ErrorAction Stop
-Copy-Item -Force -ErrorAction Stop $msi.FullName (Join-Path $dist $name)
-$hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dist $name)).Hash.ToLowerInvariant()
-$sums = "$hash  $name`n"
-[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), $sums)
-Write-Host "== done: $(Join-Path $dist $name)"
-if ($Out) {
-    New-Item -ItemType Directory -Force $Out -ErrorAction Stop | Out-Null
-    # Builds of one version stay apart by the build number.
-    $kept = "Scry-$version-windows-x64.msi"
-    Copy-Item -Force -ErrorAction Stop (Join-Path $dist $name) (Join-Path $Out $kept)
-    [IO.File]::WriteAllText((Join-Path $Out "Scry-$version-SHA256SUMS.txt"), "$hash  $kept`n")
-    Write-Host "   also: $(Join-Path $Out $kept)"
-}
-Write-Host "   sha256 $hash"

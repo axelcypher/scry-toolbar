@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "secrets_list",
     "secrets_set",
     "secrets_delete",
+    "credentials_list",
+    "credentials_set",
     "vault_health",
     "integration_check",
     "twitch_state",

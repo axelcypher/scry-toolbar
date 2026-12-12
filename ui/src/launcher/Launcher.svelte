@@ -21,7 +21,7 @@
   } from './answer';
   import Preview from './Preview.svelte';
   import ResultRow from './ResultRow.svelte';
-  import { applyUpdate, canConfirm, keyToCommand, nextSelection, repeatsWhileHeld } from './logic';
+  import { applyUpdate, canConfirm, gestureAction, keyToCommand, nextSelection, repeatsWhileHeld, runTarget } from './logic';
 
   /** Width from which the preview is shown next to the results without asking. */
   const WIDE = 900;
@@ -402,8 +402,9 @@
         page(cmd.by);
         break;
       case 'run':
-        // Ctrl/Shift+Enter run the second/third action only; there is no fallback to the first.
-        void runAction(current, current?.item.actions[cmd.action]);
+        // Ctrl/Shift+Enter run the action the result names for them, else the second/third; there
+        // is no fallback to the first.
+        void runAction(current, current && runTarget(current.item, cmd.action));
         break;
       case 'details':
         detailsOpen = !detailsOpen;
@@ -669,7 +670,8 @@
               selected={i === selected}
               index={i}
               onselect={(e) => pointerSelect(i, e)}
-              onrun={() => runAction(ranked, ranked.item.actions[0])}
+              onrun={() => runAction(ranked, gestureAction(ranked.item, 'click'))}
+              onmiddle={() => runAction(ranked, gestureAction(ranked.item, 'middle_click'))}
             />
           {/each}
         </ul>
@@ -724,6 +726,7 @@
   {#if panelOpen && current}
     <ActionPanel
       actions={current.item.actions}
+      gestures={current.item.gestures}
       onrun={(a) => runAction(current, a)}
       onclose={() => {
         panelOpen = false;
@@ -746,11 +749,12 @@
   }
 
   .bar {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 56px;
-    padding: 0 14px;
+    height: 48px;
+    padding: 0 16px;
   }
 
   .search-icon {
@@ -770,8 +774,9 @@
 
   .scope {
     flex: none;
-    font-size: 0.8em;
-    padding: 3px 9px;
+    font-size: calc(12px * var(--font-scale));
+    font-weight: 600;
+    padding: 3px 10px;
     border-radius: 999px;
     background: var(--accent);
     color: var(--accent-text);
@@ -780,10 +785,12 @@
   .query {
     flex: 1;
     min-width: 0;
+    height: 100%;
+    padding: 0;
     border: none;
     outline: none;
     background: transparent;
-    font-size: 1.25em;
+    font-size: calc(16px * var(--font-scale));
   }
 
   .query::placeholder {
@@ -791,18 +798,27 @@
   }
 
   .icon-button {
+    flex: none;
     display: inline-flex;
-    padding: 6px;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    padding: 0;
     border: none;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--text-faint);
+    color: var(--text-dim);
     cursor: pointer;
   }
 
   .icon-button:hover {
     background: var(--surface-hover);
     color: var(--text);
+  }
+
+  .icon-button:active {
+    background: var(--pressed);
   }
 
   .icon-button:focus-visible,
@@ -823,20 +839,24 @@
 
   .problems {
     /* Many failing sources scroll here instead of growing the window. */
+    flex: none;
     max-height: calc(var(--row-height) * 3);
     overflow-y: auto;
     padding: 8px 16px;
-    border-top: 1px solid var(--border);
-    font-size: 0.82em;
+    border-top: 1px solid var(--border-fine);
+    font-size: calc(12px * var(--font-scale));
   }
 
   .problems h2 {
     margin: 0 0 4px;
     font-size: 1em;
+    font-weight: 600;
     color: var(--warning);
   }
 
   .problems ul {
+    margin: 0;
+    padding: 0;
     list-style: none;
   }
 
@@ -845,19 +865,27 @@
     color: var(--text-dim);
   }
 
+  .problems strong {
+    font-weight: 600;
+    color: var(--text);
+  }
+
   .status-line {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 5px 16px;
+    height: 30px;
+    padding: 0 16px;
     border: none;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-fine);
     background: none;
     font: inherit;
-    font-size: 0.8em;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
     text-align: left;
+    white-space: nowrap;
     cursor: pointer;
   }
 
@@ -888,6 +916,7 @@
   }
 
   .status-line .first {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -900,28 +929,33 @@
   }
 
   .notice {
+    flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 6px 16px;
-    font-size: 0.82em;
+    gap: 4px 8px;
+    min-height: 30px;
+    padding: 4px 16px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--warning);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-fine);
   }
 
   .link {
     border: none;
     background: none;
     padding: 0;
+    font: inherit;
     color: inherit;
     text-decoration: underline;
+    text-underline-offset: 2px;
     cursor: pointer;
   }
 
   .body {
     display: grid;
     grid-template-columns: 1fr;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-fine);
   }
 
   .body.with-preview {
@@ -929,6 +963,7 @@
   }
 
   .results {
+    min-width: 0;
     max-height: var(--list-max);
     overflow-y: auto;
     padding: 6px 0;
@@ -940,36 +975,46 @@
   }
 
   .section {
-    padding: 4px 20px 2px;
-    font-size: 0.75em;
+    padding: 8px 20px 4px;
+    font-size: calc(11px * var(--font-scale));
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--text-faint);
+    letter-spacing: 0.06em;
+    color: var(--text-dim);
   }
 
   .empty {
-    padding: 18px 20px;
-    border-top: 1px solid var(--border);
+    flex: none;
+    padding: 16px 20px;
+    border-top: 1px solid var(--border-fine);
     color: var(--text-dim);
   }
 
   .empty .hint {
-    font-size: 0.85em;
-    color: var(--text-faint);
     margin-top: 4px;
+    font-size: calc(12px * var(--font-scale));
+    color: var(--text-faint);
   }
 
   .confirm {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 10px 16px;
-    border-top: 1px solid var(--border);
-    background: rgba(var(--accent-rgb), 0.12);
+    height: 40px;
+    padding: 0 16px;
+    border-top: 1px solid var(--border-fine);
+    background: var(--raised);
   }
 
   .confirm.dangerous {
-    background: color-mix(in srgb, var(--error) 18%, transparent);
+    background: var(--error-bg);
+  }
+
+  .confirm strong {
+    flex: none;
+    font-weight: 600;
+    white-space: nowrap;
   }
 
   .confirm.dangerous strong {
@@ -978,25 +1023,30 @@
 
   .confirm .prompt {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .confirm .keys {
-    font-size: 0.8em;
+    flex: none;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
+    white-space: nowrap;
   }
 
   .footer {
+    flex: none;
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 34px;
-    padding: 0 14px;
-    border-top: 1px solid var(--border);
-    font-size: 0.78em;
-    color: var(--text-faint);
+    gap: 8px;
+    height: 30px;
+    padding: 0 16px;
+    border-top: 1px solid var(--border-fine);
+    font-size: calc(12px * var(--font-scale));
+    color: var(--text-dim);
+    white-space: nowrap;
   }
 
   .problem {
@@ -1011,6 +1061,12 @@
     cursor: pointer;
   }
 
+  .toast {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .toast.info {
     color: var(--ok);
   }
@@ -1023,7 +1079,9 @@
     flex: 1;
   }
 
-  .hints kbd {
-    margin-left: 6px;
+  .hints {
+    display: flex;
+    align-items: center;
+    gap: 5px;
   }
 </style>
