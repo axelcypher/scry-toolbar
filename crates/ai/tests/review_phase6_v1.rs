@@ -99,7 +99,9 @@ impl Env {
     fn calls_in(dir: &Path) -> Vec<Value> {
         std::fs::read_to_string(dir.join("calls.jsonl"))
             .unwrap_or_default()
-            .lines()
+            // Only complete lines: the stand-in may be writing the next one right now.
+            .split_inclusive('\n')
+            .filter(|l| l.ends_with('\n'))
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
     }
