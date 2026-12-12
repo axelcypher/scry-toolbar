@@ -48,6 +48,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet aus, Vorschauhöhe) | 16 | 8.7 | bestanden | [phase-2-attempt-16.md](phase-2-attempt-16.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm) | 17 | 8.5 | bestanden | [phase-2-attempt-17.md](phase-2-attempt-17.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm, KI-Antwort) | 18 | 8.9 | bestanden | [phase-2-attempt-18.md](phase-2-attempt-18.md) |
+| 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 19 | 8.4 | nicht bestanden | [phase-2-attempt-19.md](phase-2-attempt-19.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |

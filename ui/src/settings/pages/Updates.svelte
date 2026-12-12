@@ -295,7 +295,7 @@
   }
   .warn {
     color: var(--warning);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     overflow-wrap: anywhere;
   }
   /* Radio tiles: the chosen one has an accent border and a filled dot. */
@@ -333,7 +333,7 @@
   }
   .offer > span:not(.offer-head) {
     color: var(--text-dim);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
   .radio {
     flex: none;
@@ -383,11 +383,11 @@
     border: 1px solid var(--border-fine);
     background: var(--raised);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     user-select: all;
   }
   .activity {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
   }
   .bar {
@@ -458,17 +458,17 @@
     margin: 0;
   }
   .dialog h2 {
-    font-size: 14px;
+    font-size: calc(14px * var(--font-scale));
     font-weight: 600;
   }
   .dialog h3 {
     margin-top: 4px;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     font-weight: 600;
     color: var(--text-dim);
   }
   .dialog p.muted {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
   .dialog .row.end {
     margin-top: 6px;
@@ -481,7 +481,7 @@
     border: 1px solid var(--border-fine);
     background: var(--surface);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

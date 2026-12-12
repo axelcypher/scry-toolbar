@@ -102,7 +102,7 @@
 <style>
   .status {
     margin: 0;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     overflow-wrap: anywhere;
   }
   .ok {
@@ -117,14 +117,14 @@
   /* What allowing Codex to read files means: a hint, a warning once allowed. */
   .files {
     margin: 0;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
   .files.warn {
     padding: 10px 12px;
     border-radius: var(--radius);
     border: 1px solid var(--warning-border);
     background: var(--warning-bg);
-    font-size: 13px;
+    font-size: calc(13px * var(--font-scale));
     color: var(--text);
   }
   .row {
@@ -133,6 +133,6 @@
     gap: 10px;
   }
   .row .muted {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
 </style>

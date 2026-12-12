@@ -183,7 +183,7 @@
   }
 
   .risk {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--warning);
   }
 </style>

@@ -774,7 +774,7 @@
 
   .scope {
     flex: none;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     font-weight: 600;
     padding: 3px 10px;
     border-radius: 999px;
@@ -790,7 +790,7 @@
     border: none;
     outline: none;
     background: transparent;
-    font-size: 16px;
+    font-size: calc(16px * var(--font-scale));
   }
 
   .query::placeholder {
@@ -844,7 +844,7 @@
     overflow-y: auto;
     padding: 8px 16px;
     border-top: 1px solid var(--border-fine);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
 
   .problems h2 {
@@ -882,7 +882,7 @@
     border-top: 1px solid var(--border-fine);
     background: none;
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
     text-align: left;
     white-space: nowrap;
@@ -936,7 +936,7 @@
     gap: 4px 8px;
     min-height: 30px;
     padding: 4px 16px;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--warning);
     border-top: 1px solid var(--border-fine);
   }
@@ -976,7 +976,7 @@
 
   .section {
     padding: 8px 20px 4px;
-    font-size: 11px;
+    font-size: calc(11px * var(--font-scale));
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -992,7 +992,7 @@
 
   .empty .hint {
     margin-top: 4px;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-faint);
   }
 
@@ -1031,7 +1031,7 @@
 
   .confirm .keys {
     flex: none;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
     white-space: nowrap;
   }
@@ -1044,7 +1044,7 @@
     height: 30px;
     padding: 0 16px;
     border-top: 1px solid var(--border-fine);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
     white-space: nowrap;
   }

@@ -30,7 +30,7 @@
     padding: 14px 18px;
     overflow-y: auto;
     border-left: 1px solid var(--border-fine);
-    font-size: 13px;
+    font-size: calc(13px * var(--font-scale));
     user-select: text;
     /* Code blocks sit a step darker than the veil (lighter in the light theme). */
     --code-block: rgba(0, 0, 0, 0.28);
@@ -59,7 +59,7 @@
   pre {
     margin: 0;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -67,7 +67,7 @@
   .md :global(h1),
   .md :global(h2),
   .md :global(h3) {
-    font-size: 15px;
+    font-size: calc(15px * var(--font-scale));
     font-weight: 600;
     margin: 0 0 8px;
   }
@@ -75,7 +75,7 @@
   .md :global(h4),
   .md :global(h5),
   .md :global(h6) {
-    font-size: 13px;
+    font-size: calc(13px * var(--font-scale));
     font-weight: 600;
     margin: 12px 0 4px;
   }
@@ -96,7 +96,7 @@
 
   .md :global(code) {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     background: var(--raised);
     padding: 0 4px;
     border-radius: var(--radius-xs);
@@ -106,7 +106,7 @@
     margin: 0 0 8px;
     padding: 10px 12px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     line-height: 1.55;
     white-space: pre;
     overflow-x: auto;

@@ -130,13 +130,13 @@
   }
 
   .subtitle {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
   }
 
   .badge {
     flex: none;
-    font-size: 11px;
+    font-size: calc(11px * var(--font-scale));
     line-height: 18px;
     padding: 0 8px;
     border-radius: 9px;
@@ -175,7 +175,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-faint);
   }
 

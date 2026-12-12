@@ -211,7 +211,7 @@
     background: var(--error-bg);
   }
   .card-head > .warning {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
   code.title {
     font-family: var(--font-mono);
@@ -231,14 +231,14 @@
 
   .credential .target {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text);
     word-break: break-all;
   }
 
   .credential .source {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: calc(11px * var(--font-scale));
     color: var(--text-faint);
     word-break: break-all;
   }
@@ -269,6 +269,6 @@
 
   .group > p.ok,
   .group > p.error {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
 </style>

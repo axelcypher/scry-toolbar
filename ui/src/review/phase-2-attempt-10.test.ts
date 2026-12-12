@@ -54,7 +54,7 @@ describe('was hält (Gegenproben)', () => {
     for (const u of UNITS) expect(arms, u).toContain(joinDuration(5, u).replace(/^\d+/, ''));
   });
 
-  it('Eingabefelder und Auswahllisten sind in beiden Schemata deckend', () => {
+  it('Auswahllisten sind in beiden Schemata deckend (Felder seit Latinum Glas durchscheinend)', () => {
     const css = read('ui/src/styles/base.css');
     // Latinum Glas: fields are a translucent white step; the dropdown list stays opaque.
     const fields = [...css.matchAll(/--field-solid:\s*([^;]+);/g)].map((m) => m[1]!.trim());

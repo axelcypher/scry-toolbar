@@ -79,7 +79,7 @@
   --border-strong: rgba(0, 0, 0, 0.4);
   --text: #161616;
   --text-dim: #5c5c5c;
-  --text-faint: #767676;
+  --text-faint: #6b6b6b;
   --text-disabled: #9a9a9a;
   --ok: #2f7a45;
   --info: #3f5f88;
@@ -146,7 +146,7 @@ textarea {
 
 kbd {
   font-family: var(--font);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   line-height: 16px;
   padding: 0 6px;
   border-radius: var(--radius-xs);

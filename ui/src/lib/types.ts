@@ -152,7 +152,7 @@ export interface UiState {
   version_label: string;
   language: 'de' | 'en';
   theme: 'dark' | 'light';
-  /** The colour in use: the configured one, else the one of Windows. */
+  /** The colour in use: the configured one, else the default of the theme (white, near-black when light). */
   accent: string;
   /** What an unset `appearance.accent` falls back to: white (dark) or near-black (light), not Windows' colour. */
   system_accent: string;

@@ -51,7 +51,7 @@
 <style>
   .status {
     margin: 0;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     overflow-wrap: anywhere;
   }
   .ok {

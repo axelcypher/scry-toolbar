@@ -68,6 +68,6 @@
     color: var(--ok);
   }
   .row > span {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
 </style>

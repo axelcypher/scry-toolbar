@@ -243,7 +243,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
   }
 
@@ -252,7 +252,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
   }
 
@@ -341,13 +341,13 @@
     background: var(--code-block);
     overflow-x: auto;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     line-height: 1.55;
   }
 
   .md :global(code) {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     background: var(--raised);
     padding: 0 4px;
     border-radius: var(--radius-xs);
@@ -361,7 +361,7 @@
   .md :global(h1),
   .md :global(h2),
   .md :global(h3) {
-    font-size: 15px;
+    font-size: calc(15px * var(--font-scale));
     font-weight: 600;
     margin: 0 0 8px;
   }
@@ -369,7 +369,7 @@
   .md :global(h4),
   .md :global(h5),
   .md :global(h6) {
-    font-size: 13px;
+    font-size: calc(13px * var(--font-scale));
     font-weight: 600;
     margin: 12px 0 4px;
   }
@@ -390,7 +390,7 @@
     align-items: center;
     gap: 6px;
     margin: 0;
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
   }
 
   .error {
@@ -446,7 +446,7 @@
     min-height: 34px;
     padding: 0 6px 0 14px;
     border-top: 1px solid var(--border-fine);
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale));
     color: var(--text-dim);
     white-space: nowrap;
   }
@@ -461,7 +461,7 @@
     border-radius: var(--radius-sm);
     background: none;
     font: inherit;
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--font-scale));
     color: var(--text-dim);
     cursor: pointer;
   }
