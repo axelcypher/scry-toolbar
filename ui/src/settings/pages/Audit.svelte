@@ -45,3 +45,9 @@
     </tbody>
   </table>
 {/if}
+
+<style>
+  .row {
+    justify-content: flex-end;
+  }
+</style>

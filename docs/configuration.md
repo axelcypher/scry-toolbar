@@ -73,7 +73,7 @@ Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. A hotkey needs a modifier unless it is
 | Key | Default | Range | Description |
 |---|---|---|---|
 | `theme` | `"system"` | | `"system"`, `"dark"`, `"light"`. |
-| `accent` | Windows accent | colour | Accent colour. |
+| `accent` | white (black in the light theme) | colour | Accent colour. Unset: the monochrome default of the shared Latinum look. |
 | `backdrop` | `"mica"` | | `"none"`, `"mica"`, `"acrylic"`, `"blur"`. |
 | `width` | `760` | 480–1600 | Width in logical pixels. |
 | `visible_results` | `8` | 3–20 | Rows without scrolling; also the height of the preview and of an AI answer. Fewer when the monitor's work area is too small. |

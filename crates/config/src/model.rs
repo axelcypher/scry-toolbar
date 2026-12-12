@@ -187,7 +187,7 @@ pub enum Backdrop {
 #[serde(deny_unknown_fields, default)]
 pub struct Appearance {
     pub theme: Theme,
-    /// Accent colour; `None` uses the Windows accent colour.
+    /// Accent colour; `None` uses the monochrome default (white, near-black in the light theme).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<Color>,
     pub backdrop: Backdrop,

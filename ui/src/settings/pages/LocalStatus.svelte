@@ -50,16 +50,17 @@
 
 <style>
   .status {
-    margin: 0 0 8px;
-    font-size: 0.9em;
+    margin: 0;
+    font-size: 12px;
+    overflow-wrap: anywhere;
   }
   .ok {
-    color: var(--ok, inherit);
+    color: var(--ok);
   }
   .warn {
-    color: var(--warn, inherit);
+    color: var(--warning);
   }
   .muted {
-    opacity: 0.75;
+    color: var(--text-dim);
   }
 </style>

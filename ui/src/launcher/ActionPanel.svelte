@@ -90,16 +90,17 @@
   .panel {
     position: absolute;
     right: 10px;
-    bottom: 44px;
+    bottom: 36px;
     width: 320px;
     max-height: 70%;
     display: flex;
     flex-direction: column;
-    background: var(--bg-solid);
+    gap: 2px;
+    background: var(--menu);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow);
-    padding: 6px;
+    padding: 4px;
     z-index: 10;
     animation: pop 120ms var(--ease);
   }
@@ -112,36 +113,51 @@
   }
 
   .filter {
-    border: none;
-    outline: none;
-    background: var(--surface);
+    flex: none;
+    height: var(--control-height);
+    padding: 0 8px;
+    margin-bottom: 2px;
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-sm);
-    padding: 8px 10px;
-    margin-bottom: 4px;
+    outline: none;
+    background: var(--field);
+  }
+
+  .filter:hover {
+    border-color: var(--field-border-hover);
+  }
+
+  .filter:focus-visible {
+    border-color: var(--border-strong);
+  }
+
+  .filter::placeholder {
+    color: var(--text-faint);
   }
 
   ul {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     margin: 0;
     padding: 0;
     overflow-y: auto;
   }
 
   li {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
+    height: var(--menu-item-height);
+    padding: 0 10px;
     list-style: none;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
+    white-space: nowrap;
+    border-radius: var(--radius-xs);
   }
 
   li.selected {
-    background: var(--selected);
-  }
-
-  .danger .label,
-  .danger .risk {
-    color: var(--error);
+    background: var(--surface-hover);
   }
 
   .icon {
@@ -149,12 +165,25 @@
     color: var(--text-dim);
   }
 
+  .danger .icon,
+  .danger .label,
+  .danger .risk {
+    color: var(--error);
+  }
+
   .label {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  kbd:empty {
+    display: none;
   }
 
   .risk {
-    font-size: 0.75em;
+    font-size: 12px;
     color: var(--warning);
   }
 </style>

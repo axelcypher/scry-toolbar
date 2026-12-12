@@ -27,17 +27,23 @@
     /* No taller than the result list next to it (set by the launcher); the rest scrolls. */
     max-height: var(--list-max, 60vh);
     box-sizing: border-box;
-    padding: 12px 16px;
+    padding: 14px 18px;
     overflow-y: auto;
-    border-left: 1px solid var(--border);
-    font-size: 0.9em;
+    border-left: 1px solid var(--border-fine);
+    font-size: 13px;
     user-select: text;
+    /* Code blocks sit a step darker than the veil (lighter in the light theme). */
+    --code-block: rgba(0, 0, 0, 0.28);
+  }
+
+  :global(:root[data-theme='light']) .preview {
+    --code-block: var(--raised);
   }
 
   dl {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 6px 12px;
+    gap: 6px 14px;
     margin: 0;
   }
 
@@ -47,31 +53,75 @@
 
   dd {
     margin: 0;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   pre {
     margin: 0;
     font-family: var(--font-mono);
+    font-size: 12px;
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   .md :global(h1),
   .md :global(h2),
   .md :global(h3) {
-    font-size: 1em;
-    margin: 0.8em 0 0.3em;
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0 0 8px;
+  }
+
+  .md :global(h4),
+  .md :global(h5),
+  .md :global(h6) {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 12px 0 4px;
+  }
+
+  .md :global(p) {
+    margin: 0 0 8px;
+  }
+
+  .md :global(ul),
+  .md :global(ol) {
+    margin: 0 0 8px;
+    padding-left: 18px;
+  }
+
+  .md :global(li) {
+    margin: 2px 0;
   }
 
   .md :global(code) {
     font-family: var(--font-mono);
-    background: var(--surface);
-    padding: 1px 4px;
-    border-radius: 4px;
+    font-size: 12px;
+    background: var(--raised);
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
+  }
+
+  .md :global(pre) {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre;
+    overflow-x: auto;
+    background: var(--code-block);
+    border: 1px solid var(--border-fine);
+    border-radius: var(--radius);
+  }
+
+  .md :global(pre code) {
+    padding: 0;
+    background: none;
   }
 
   .md :global(a) {
-    color: var(--accent);
+    color: var(--text);
+    text-decoration: underline dotted;
   }
 </style>

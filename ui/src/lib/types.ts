@@ -154,7 +154,7 @@ export interface UiState {
   theme: 'dark' | 'light';
   /** The colour in use: the configured one, else the one of Windows. */
   accent: string;
-  /** The accent colour of Windows (what an unset `appearance.accent` falls back to). */
+  /** What an unset `appearance.accent` falls back to: white (dark) or near-black (light), not Windows' colour. */
   system_accent: string;
   backdrop: 'none' | 'mica' | 'acrylic' | 'blur';
   width: number;

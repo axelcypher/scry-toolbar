@@ -73,8 +73,8 @@ time limit of an integration) says so instead of showing a number. Lists of numb
 codes of a health check) take whole numbers only, in their range (100–599).
 
 Values Scry finds by itself are shown under the field ("Found automatically: …") and need no
-input: `Everything.exe`, the programs of Claude Code and Codex, the Windows accent colour while
-no own colour is set (the Windows colour, also while a colour of its own is still saved).
+input: `Everything.exe`, the programs of Claude Code and Codex, the default accent colour while
+no own colour is set (white, black in the light theme; Windows' accent colour is not used).
 Integrations are added from one list ("Add an integration"); only systems with entries get a
 section. Vault, like the integrations, can fetch the certificate of an `https://` address and
 trust it (pinning its fingerprint).
@@ -84,7 +84,7 @@ trust it (pinning its fingerprint).
 | Section | Content |
 |---|---|
 | General | Language, hotkey (click the field and press the combination), autostart (the only switch for it; a note appears if it is on here but Windows disabled Scry in the Task Manager, and if the entry could not be written; switched off here, the entry is removed), monitor, fullscreen behaviour, log level |
-| Appearance | Theme, accent colour (Windows accent unless one of its own is chosen), backdrop (Mica, acrylic, blur), size, animations, status line, preview |
+| Appearance | Theme, accent colour (white unless one of its own is chosen), backdrop (Mica, acrylic, blur), size, animations, status line, preview |
 | Search | Time limits, delay for remote systems, number of results, ranking by use, fallback web search |
 | Actions | When to ask before running an action, audit log and its retention |
 | Sources | Per-source settings: on/off, keyword, taking part without keyword, weight, number of results, read-only |

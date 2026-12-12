@@ -138,10 +138,10 @@ describe('groups', () => {
 describe('the accent colour', () => {
   it('unset shows the Windows colour; an own colour can be chosen and dropped again', async () => {
     const value = form('Appearance', {});
-    expect(screen.getAllByText(/Windows accent colour/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Default colour/).length).toBeGreaterThan(0);
     await fireEvent.click(screen.getByRole('button', { name: 'Own colour' }));
     expect(typeof value().accent).toBe('string');
-    await fireEvent.click(screen.getByRole('button', { name: 'Windows accent colour' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Default colour' }));
     expect(value().accent).toBeNull();
   });
 });

@@ -20,7 +20,7 @@ export const fields: Record<string, Entry> = {
   'General.log_level': { label: L('Protokollstufe', 'Log level'), help: L('z. B. „info“ oder „scry_core=debug,info“; die Umgebungsvariable SCRY_LOG hat Vorrang.', 'e.g. "info" or "scry_core=debug,info"; the SCRY_LOG environment variable takes precedence.') },
 
   'Appearance.theme': { label: L('Farbschema', 'Theme'), help: L('„System“ folgt der Einstellung von Windows, auch wenn sie sich ändert.', '"System" follows the Windows setting, also when it changes.') },
-  'Appearance.accent': { label: L('Akzentfarbe', 'Accent colour'), help: L('Ohne eigene Farbe gilt die Akzentfarbe von Windows.', 'Without a colour of its own, the Windows accent colour applies.') },
+  'Appearance.accent': { label: L('Akzentfarbe', 'Accent colour'), help: L('Ohne eigene Farbe gilt Weiß (im hellen Design Schwarz).', 'Without a colour of its own, white applies (black in the light theme).') },
   'Appearance.backdrop': { label: L('Hintergrund', 'Backdrop'), help: L('Mica (Windows 11) und Acryl lassen den Desktop durchscheinen; ohne Unterstützung ist der Hintergrund deckend.', 'Mica (Windows 11) and acrylic let the desktop shine through; without support the background is opaque.') },
   'Appearance.width': { label: L('Breite', 'Width'), help: L('Breite des Launchers; ab 900 erscheint die Vorschau neben den Ergebnissen.', 'Width of the launcher; from 900 the preview appears next to the results.') },
   'Appearance.visible_results': { label: L('Sichtbare Ergebnisse', 'Visible results'), help: L('Zeilen ohne Scrollen; so hoch wird auch die Vorschau daneben. Reicht der Bildschirm nicht, werden es weniger.', 'Rows without scrolling; the preview next to the list is as tall. Fewer when the screen is too small.') },
