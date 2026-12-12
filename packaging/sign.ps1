@@ -21,6 +21,14 @@
 param([Parameter(Mandatory = $true)][string]$Path)
 $ErrorActionPreference = 'Stop'
 
+# The bundler starts this script in Windows PowerShell, from release.ps1 running in PowerShell 7
+# (the workflows' shell). The child inherits PowerShell 7's PSModulePath, finds its
+# Microsoft.PowerShell.Security first and cannot load it, so Get-AuthenticodeSignature below fails
+# with CouldNotAutoloadMatchingModule. Load Windows PowerShell's own module explicitly.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
+}
+
 # The Latinum certificate (CN=Latinum); renewing it means replacing the .cer and the thumbprint in
 # docs/installation.md.
 $publicCertificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (Join-Path $PSScriptRoot 'latinum-codesign.cer')

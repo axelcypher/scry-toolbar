@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-12
+
+### Signing works when started from PowerShell 7
+
+- `packaging/sign.ps1` loads Windows PowerShell's own `Microsoft.PowerShell.Security`. Started by
+  the bundler from `release.ps1` in PowerShell 7 (the workflows' shell), it inherited PowerShell
+  7's module path, could not load `Get-AuthenticodeSignature` and failed every signed build since
+  the Latinum certificate (test builds on `dev` since 02.12.).
+
 ### New look: Latinum Glas
 
 - Launcher and settings follow the shared design of all Latinum apps: monochrome on a dark veil

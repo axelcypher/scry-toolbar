@@ -44,6 +44,13 @@ test('sign.ps1 accepts only the thumbprint of the .cer and only an intact signat
   assert.match(sign, /@\('Valid', 'UnknownError'\) -notcontains/);
 });
 
+test('sign.ps1 loads the security module of Windows PowerShell itself (started from PowerShell 7)', () => {
+  const ps = read('packaging/sign.ps1');
+  const load = ps.indexOf("Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'");
+  assert.ok(load > 0, 'sign.ps1 does not import Microsoft.PowerShell.Security from $PSHOME');
+  assert.ok(load < ps.indexOf('Get-AuthenticodeSignature -LiteralPath'), 'the import comes after the first use');
+});
+
 test('the workflows read the Latinum secrets, and a published release requires them', () => {
   for (const wf of ['release.yml', 'testbuild.yml']) {
     const text = read(`.github/workflows/${wf}`);
