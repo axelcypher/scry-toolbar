@@ -128,23 +128,30 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release text comes from CHANGELOG.md, and the step looks for the tag on origin.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: scry-installer
           path: dist
-      - name: GitHub release
+      - name: Check the release files
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
-          # The tag goes on the pushed commit (a tag pushed by hand exists already and stays).
-          TARGET: ${{ github.sha }}
         run: |
           # Scry's updater looks for exactly these two files (docs/releasing.md).
           msi="dist/Scry-${TAG#v}-windows-x64.msi"
           test -f "$msi" || { echo "missing $msi" >&2; exit 1; }
           grep -q "  Scry-${TAG#v}-windows-x64.msi\$" dist/SHA256SUMS.txt || { echo "SHA256SUMS.txt does not list $msi" >&2; exit 1; }
-          pre=""
-          case "$TAG" in *-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" "$msi" dist/SHA256SUMS.txt --target "$TARGET" \
-            --title "Scry ${TAG#v}" --generate-notes $pre
+      # The shared release step of the Latinum apps: the release text is the section `## [X.Y.Z]`
+      # of CHANGELOG.md (the step fails before publishing if it is missing or empty), the tag goes
+      # on the pushed commit (a tag pushed by hand exists already and stays), a hyphen in the
+      # version marks a prerelease, and a second run only adds missing files.
+      - name: GitHub release
+        uses: axelcypher/ci-workflows/.github/actions/github-release@v1
+        with:
+          tag: ${{ needs.plan.outputs.tag }}
+          files: |
+            dist/Scry-${{ needs.plan.outputs.version }}-windows-x64.msi
+            dist/SHA256SUMS.txt
