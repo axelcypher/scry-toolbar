@@ -192,6 +192,10 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> Result<(), Strin
         .title(settings_title(ui.language))
         .inner_size(SETTINGS_SIZE.0, SETTINGS_SIZE.1)
         .min_inner_size(760.0, 520.0)
+        // Own title strip as in Castellan (window buttons in the page, the sidebar head and the
+        // strip move the window); Windows keeps the shadow and the resize edges.
+        .decorations(false)
+        .shadow(true)
         .transparent(true)
         .visible(false)
         .build()
