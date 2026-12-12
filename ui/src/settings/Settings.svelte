@@ -46,6 +46,8 @@
   import { tx, type TextKey } from './texts';
   import { setFormContext } from './context';
   import { describePath } from './where';
+  import WindowButtons from './WindowButtons.svelte';
+  import ScryMark from '../lib/ScryMark.svelte';
   import './settings.css';
 
   type Section =
@@ -349,7 +351,8 @@
 
 <div class="settings-root">
   <nav class="sidebar" aria-label={tx('nav.label')}>
-    <div class="brand">Scry</div>
+    <!-- Mark and name as in Castellan; the strip moves the window. -->
+    <div class="brand" data-tauri-drag-region><ScryMark size={18} /><span>Scry</span></div>
     {#each nav as n (n.id)}
       <button class="nav-item" class:active={section === n.id} onclick={() => (section = n.id)} aria-current={section === n.id ? 'page' : undefined}>
         <n.icon size={16} />
@@ -360,6 +363,7 @@
   </nav>
 
   <main class="content">
+    <WindowButtons />
     <header class="page-header">
       <h1>{tx(`nav.${section}` as TextKey)}</h1>
       <div class="actions">

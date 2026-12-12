@@ -1,10 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "The settings window edits the configuration, Scry's own credentials (scry/ only), shows diagnostics and the audit log, and checks for and installs updates (only the version offered, only release pages of Scry are opened).",
+  "description": "The settings window edits the configuration, Scry's own credentials (scry/ only), shows diagnostics and the audit log, and checks for and installs updates (only the version offered, only release pages of Scry are opened), and moves, minimizes, maximizes and closes its own window (it has no Windows caption).",
   "windows": ["settings"],
   "permissions": [
     "core:event:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
     "allow-ui-state-get",
     "allow-providers",
     "allow-settings-load",
