@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-12
+
 ### New look: Latinum Glas
 
 - Launcher and settings follow the shared design of all Latinum apps: monochrome on a dark veil
