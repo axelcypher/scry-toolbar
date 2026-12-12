@@ -50,6 +50,7 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm, KI-Antwort) | 18 | 8.9 | bestanden | [phase-2-attempt-18.md](phase-2-attempt-18.md) |
 | 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 19 | 8.4 | nicht bestanden | [phase-2-attempt-19.md](phase-2-attempt-19.md) |
 | 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 20 | 8.9 | bestanden | [phase-2-attempt-20.md](phase-2-attempt-20.md) |
+| 2 – Launcher shell (Nachtrag, Einstellungsfenster wie Castellan) | 21 | 8.9 | bestanden | [phase-2-attempt-21.md](phase-2-attempt-21.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -88,6 +89,12 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 7 – Status IPC, release (Nachprüfung P7v8-N1 bis N5) | 9 | 9.0 | bestanden | [phase-7-attempt-9.md](phase-7-attempt-9.md) |
 
 ## Offene Punkte
+
+**Phase 2 (Nachtrag, Einstellungsfenster wie Castellan, Versuch 21, Note 8.9):** bestanden.
+Geprüft wurde `f954b66`. Die drei niedrigen Befunde sind danach behoben: der ganze Kopf der
+Seitenleiste verschiebt das Fenster, die Fensterknöpfe zeigen den Fokusrahmen innen, die Tests des
+Reviewers stehen in `ui/src/settings/WindowButtons.test.ts`. Offen bleibt nichts (keine
+Snap-Layouts am Maximieren-Knopf sind bewusst hingenommen).
 
 **Phase 1 (Stand nach Versuch 2, Note 8.7):** bestanden. Die Befunde P1v2-M1 und P1v2-N1 bis N9
 wurden nach dem Review behoben (`64e90b4..4e984b9`) und im Review von Phase 2 (Versuch 1)

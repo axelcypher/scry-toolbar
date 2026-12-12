@@ -6,6 +6,13 @@ the file by hand works just as well and the window follows such changes. The win
 language and theme of Scry and of Windows while it is open. A tiling window manager may resize it
 into a tile; let it float instead (for tessera: `float-rule exe scry.exe`).
 
+The window is laid out like Castellan's PC window (Latinum Glas, sidebar apps take Castellan as
+the reference): no Windows caption; the sidebar starts with Scry's mark and name (its head moves the window), the page column
+with a 40 px strip that moves the window (double-click maximizes) and holds the window buttons
+(44 × 36, close red under the pointer). Closing through the button asks first with unsaved
+changes, like closing from the taskbar. Snap layouts on the maximize button are not offered
+(Win+Z and dragging to the screen edge still work).
+
 ## Saving
 
 Changes are collected until you press **Save** (or `Ctrl+S`); **Discard** drops them. Only the
