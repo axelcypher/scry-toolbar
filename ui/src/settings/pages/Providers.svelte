@@ -56,3 +56,35 @@
     </li>
   {/each}
 </ul>
+
+<style>
+  /* All sources in one card, one row each; the opened one is a shade lighter. */
+  .cards {
+    gap: 0;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--border-fine);
+    border-radius: var(--radius);
+  }
+  .card {
+    border: none;
+    border-radius: 0;
+    background: none;
+  }
+  .card + .card {
+    border-top: 1px solid var(--border-fine);
+  }
+  .card-head {
+    min-height: 36px;
+    padding: 0 14px;
+  }
+  .card:has(> .card-body) {
+    background: var(--surface);
+  }
+  .card-head .title {
+    font-weight: 400;
+  }
+  .card:has(> .card-body) .card-head .title {
+    font-weight: 600;
+  }
+</style>

@@ -22,7 +22,7 @@ export function luminance([r, g, b]: [number, number, number]): number {
 export function contrastText(color: string): string {
   const rgb = parseHex(color);
   if (!rgb) return '#ffffff';
-  return luminance(rgb) > 0.4 ? '#111111' : '#ffffff';
+  return luminance(rgb) > 0.4 ? '#161616' : '#ffffff';
 }
 
 export function applyTheme(ui: UiState, root: HTMLElement = document.documentElement): void {
@@ -30,10 +30,12 @@ export function applyTheme(ui: UiState, root: HTMLElement = document.documentEle
   root.dataset.backdrop = ui.backdrop;
   root.dataset.animations = ui.animations ? 'on' : 'off';
   root.lang = ui.language;
-  const accent = parseHex(ui.accent) ? ui.accent : '#7c5cff';
+  // Monochrome default: white on dark, near-black on light (Latinum Glas).
+  const fallback = ui.theme === 'light' ? '#1f1f1f' : '#f2f2f2';
+  const accent = parseHex(ui.accent) ? ui.accent : fallback;
   root.style.setProperty('--accent', accent);
   root.style.setProperty('--accent-text', contrastText(accent));
-  const rgb = parseHex(accent) ?? [124, 92, 255];
+  const rgb = parseHex(accent) ?? (parseHex(fallback) as [number, number, number]);
   root.style.setProperty('--accent-rgb', rgb.join(', '));
   root.style.setProperty('--font-scale', String(ui.font_scale));
 }

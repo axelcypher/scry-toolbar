@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### New look: Latinum Glas
+
+- Launcher and settings follow the shared design of all Latinum apps: monochrome on a dark veil
+  over the blurred desktop, white steps for surfaces, white as the only accent (primary button,
+  switches, focus), muted status colours, line icons. Sizes are the shared compact ones: buttons
+  and fields 26, corners 4/6/8, launcher rows 44, settings rows 40, menu entries 28.
+- The accent colour defaults to white (near-black in the light theme) instead of Windows' accent
+  colour; a colour of one's own can still be set under Appearance.
+- New app symbol (crystal ball) for the installer, the tray and Scry's own entries.
+
 ### Signed with the Latinum certificate
 
 - `scry.exe`, `scryctl.exe` and the MSI of releases and test builds are signed with the

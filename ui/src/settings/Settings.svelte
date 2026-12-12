@@ -377,107 +377,109 @@
       </div>
     </header>
 
-    {#if externalChange}
-      <div class="banner warning" role="alert">
-        <TriangleAlert size={14} />
-        <span>{tx('external.changed')}</span>
-        <button class="ghost" onclick={reloadFromDisk}>{tx('external.reload')}</button>
-      </div>
-    {/if}
+    <div class="page">
+      {#if externalChange}
+        <div class="banner warning" role="alert">
+          <TriangleAlert size={14} />
+          <span>{tx('external.changed')}</span>
+          <button class="ghost" onclick={reloadFromDisk}>{tx('external.reload')}</button>
+        </div>
+      {/if}
 
-    {#if closeAsked}
-      <div class="banner dialog" role="alertdialog" aria-labelledby="close-title" aria-describedby="close-text">
-        <strong id="close-title">{tx('close.title')}</strong>
-        <span id="close-text">{quitAsked ? tx('quit.text') : tx('close.text')}</span>
-        <button class="primary" onclick={saveAndClose} disabled={saving}>{quitAsked ? tx('quit.save') : tx('close.save')}</button>
-        <button class="danger" onclick={discardAndClose}>{quitAsked ? tx('quit.discard') : tx('close.discard')}</button>
-        <button class="ghost" onclick={cancelClose}>{tx('cancel')}</button>
-      </div>
-    {/if}
+      {#if closeAsked}
+        <div class="banner dialog" role="alertdialog" aria-labelledby="close-title" aria-describedby="close-text">
+          <strong id="close-title">{tx('close.title')}</strong>
+          <span id="close-text">{quitAsked ? tx('quit.text') : tx('close.text')}</span>
+          <button class="primary" onclick={saveAndClose} disabled={saving}>{quitAsked ? tx('quit.save') : tx('close.save')}</button>
+          <button class="danger" onclick={discardAndClose}>{quitAsked ? tx('quit.discard') : tx('close.discard')}</button>
+          <button class="ghost" onclick={cancelClose}>{tx('cancel')}</button>
+        </div>
+      {/if}
 
-    {#if invalid.length > 0}
-      <ul class="invalid">
-        {#each invalid as d, i (i)}<li><strong>{where(d)}</strong>: <span>{diagnosticText(d)}</span></li>{/each}
-      </ul>
-    {/if}
-    {#if warnings.length > 0}
-      <ul class="warnings">
-        {#each warnings as d, i (i)}<li><strong>{where(d)}</strong>: <span>{diagnosticText(d)}</span></li>{/each}
-      </ul>
-    {/if}
-    {#if section === 'general' && snapshot?.autostart.error}
-      <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.error', { error: snapshot.autostart.error })}</p>
-    {/if}
-    {#if section === 'general' && snapshot?.autostart.state === 'disabled-by-user' && autostartWanted}
-      <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.disabled.notice')}</p>
-    {/if}
+      {#if invalid.length > 0}
+        <ul class="invalid">
+          {#each invalid as d, i (i)}<li><strong>{where(d)}</strong>: <span>{diagnosticText(d)}</span></li>{/each}
+        </ul>
+      {/if}
+      {#if warnings.length > 0}
+        <ul class="warnings">
+          {#each warnings as d, i (i)}<li><strong>{where(d)}</strong>: <span>{diagnosticText(d)}</span></li>{/each}
+        </ul>
+      {/if}
+      {#if section === 'general' && snapshot?.autostart.error}
+        <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.error', { error: snapshot.autostart.error })}</p>
+      {/if}
+      {#if section === 'general' && snapshot?.autostart.state === 'disabled-by-user' && autostartWanted}
+        <p class="banner warning"><TriangleAlert size={14} /> {tx('autostart.disabled.notice')}</p>
+      {/if}
 
-    {#if !snapshot}
-      <p class="muted">{tx('loading')}</p>
-    {:else if schemaSections[section]}
-      {@const type = schemaSections[section]!}
-      <SchemaForm
-        schema={snapshot.schema.$defs![type]!}
-        {type}
-        root={snapshot.schema}
-        bind:value={() => (draft[section] ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, [section]: v })}
-      />
-    {:else if section === 'providers'}
-      <Providers
-        schema={snapshot.schema}
-        bind:value={() => (draft.providers ?? {}) as Record<string, Record<string, unknown>>, (v) => (draft = { ...draft, providers: v })}
-      />
-    {:else if section === 'local'}
-      <p class="muted">{tx('local.hint')}</p>
-      {#if localError}<p class="help error" role="status">{localError}</p>{/if}
-      {#each localSections as l (l.key)}
-        <section class="group">
-          <h2>{tx(l.title)}</h2>
-          <LocalStatusLine status={localStatus} source={l.key} />
-          <SchemaForm
-            schema={snapshot.schema.$defs![l.type]!}
-            type={l.type}
-            root={snapshot.schema}
-            bind:value={() => (draft[l.key] ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, [l.key]: v })}
-          />
-        </section>
-      {/each}
-    {:else if section === 'integrations'}
-      <Integrations
-        schema={snapshot.schema}
-        saved={(original.integrations ?? {}) as Record<string, unknown[]>}
-        diagnostics={snapshot.diagnostics}
-        bind:value={() => (draft.integrations ?? {}) as Record<string, unknown[]>, (v) => (draft = { ...draft, integrations: v })}
-      />
-    {:else if section === 'ai'}
-      <AiPage
-        schema={snapshot.schema}
-        revision={snapshot.revision}
-        dirty={!equal(original.ai, draft.ai)}
-        bind:value={() => (draft.ai ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, ai: v })}
-      />
-    {:else if section === 'secrets'}
-      <Secrets />
-    {:else if section === 'vault'}
-      <VaultPage
-        schema={snapshot.schema}
-        saved={(original.vault ?? null) as Record<string, unknown> | null}
-        bind:value={() => (draft.vault ?? null) as Record<string, unknown> | null, (v) => (draft = { ...draft, vault: v })}
-      />
-    {:else if section === 'updates'}
-      <UpdatesPage
-        schema={snapshot.schema}
-        dirty={!equal(original.update, draft.update)}
-        settingsDirty={dirty}
-        bind:confirm={updateConfirm}
-        bind:value={() => (draft.update ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, update: v })}
-      />
-    {:else if section === 'diagnostics'}
-      <Diagnostics diagnostics={snapshot.diagnostics} />
-    {:else if section === 'audit'}
-      <Audit />
-    {:else if section === 'about'}
-      <About {snapshot} />
-    {/if}
+      {#if !snapshot}
+        <p class="muted">{tx('loading')}</p>
+      {:else if schemaSections[section]}
+        {@const type = schemaSections[section]!}
+        <SchemaForm
+          schema={snapshot.schema.$defs![type]!}
+          {type}
+          root={snapshot.schema}
+          bind:value={() => (draft[section] ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, [section]: v })}
+        />
+      {:else if section === 'providers'}
+        <Providers
+          schema={snapshot.schema}
+          bind:value={() => (draft.providers ?? {}) as Record<string, Record<string, unknown>>, (v) => (draft = { ...draft, providers: v })}
+        />
+      {:else if section === 'local'}
+        <p class="muted">{tx('local.hint')}</p>
+        {#if localError}<p class="help error" role="status">{localError}</p>{/if}
+        {#each localSections as l (l.key)}
+          <section class="group">
+            <h2>{tx(l.title)}</h2>
+            <LocalStatusLine status={localStatus} source={l.key} />
+            <SchemaForm
+              schema={snapshot.schema.$defs![l.type]!}
+              type={l.type}
+              root={snapshot.schema}
+              bind:value={() => (draft[l.key] ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, [l.key]: v })}
+            />
+          </section>
+        {/each}
+      {:else if section === 'integrations'}
+        <Integrations
+          schema={snapshot.schema}
+          saved={(original.integrations ?? {}) as Record<string, unknown[]>}
+          diagnostics={snapshot.diagnostics}
+          bind:value={() => (draft.integrations ?? {}) as Record<string, unknown[]>, (v) => (draft = { ...draft, integrations: v })}
+        />
+      {:else if section === 'ai'}
+        <AiPage
+          schema={snapshot.schema}
+          revision={snapshot.revision}
+          dirty={!equal(original.ai, draft.ai)}
+          bind:value={() => (draft.ai ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, ai: v })}
+        />
+      {:else if section === 'secrets'}
+        <Secrets />
+      {:else if section === 'vault'}
+        <VaultPage
+          schema={snapshot.schema}
+          saved={(original.vault ?? null) as Record<string, unknown> | null}
+          bind:value={() => (draft.vault ?? null) as Record<string, unknown> | null, (v) => (draft = { ...draft, vault: v })}
+        />
+      {:else if section === 'updates'}
+        <UpdatesPage
+          schema={snapshot.schema}
+          dirty={!equal(original.update, draft.update)}
+          settingsDirty={dirty}
+          bind:confirm={updateConfirm}
+          bind:value={() => (draft.update ?? {}) as Record<string, unknown>, (v) => (draft = { ...draft, update: v })}
+        />
+      {:else if section === 'diagnostics'}
+        <Diagnostics diagnostics={snapshot.diagnostics} />
+      {:else if section === 'audit'}
+        <Audit />
+      {:else if section === 'about'}
+        <About {snapshot} />
+      {/if}
+    </div>
   </main>
 </div>

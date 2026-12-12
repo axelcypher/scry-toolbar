@@ -76,7 +76,7 @@ const texts = {
   'detected': ['Automatisch erkannt:', 'Found automatically:'],
   'detected.short': ['automatisch', 'automatic'],
   'detected.none': ['Wird automatisch gesucht', 'Looked for automatically'],
-  'accent.system': ['Windows-Akzentfarbe', 'Windows accent colour'],
+  'accent.system': ['Standardfarbe', 'Default colour'],
   'accent.own': ['Eigene Farbe', 'Own colour'],
   'field.default': ['Voreinstellung „{value}“', 'Default "{value}"'],
   'field.off': ['Ausschalten', 'Switch off'],

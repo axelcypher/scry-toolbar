@@ -46,7 +46,7 @@ mockIPC((cmd) => {
       };
     case 'ui_state_get':
       return {
-        version: '0.1.0', language, theme, accent: '#7c5cff', system_accent: '#0078d4', backdrop: 'none', width: 720,
+        version: '0.1.0', language, theme, accent: theme === 'light' ? '#1f1f1f' : '#f2f2f2', system_accent: theme === 'light' ? '#1f1f1f' : '#f2f2f2', backdrop: 'none', width: 720,
         visible_results: 8, font_scale: 1, animations: false, status_line: true, preview: true,
         hotkey: 'Alt+Space', hotkey_error: null, diagnostics: [],
       };

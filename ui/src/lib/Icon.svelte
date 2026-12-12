@@ -61,6 +61,7 @@
     Wifi,
     Wrench,
   } from '@lucide/svelte';
+  import ScryMark from './ScryMark.svelte';
   import type { Component } from 'svelte';
   import { fileIconUrl, remoteIconUrl } from './fileicon';
   import type { Icon } from './types';
@@ -114,7 +115,7 @@
     refresh: RefreshCw,
     restart: RotateCw,
     route: Route,
-    scry: Sparkles,
+    scry: ScryMark,
     sparkles: Sparkles,
     search: Search,
     server: Server,

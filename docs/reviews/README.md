@@ -48,6 +48,8 @@ Schweregrade der Befunde: **Hoch** (falsches Verhalten, Datenverlust, Sicherheit
 | 2 – Launcher shell (Nachtrag, Zuletzt verwendet aus, Vorschauhöhe) | 16 | 8.7 | bestanden | [phase-2-attempt-16.md](phase-2-attempt-16.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm) | 17 | 8.5 | bestanden | [phase-2-attempt-17.md](phase-2-attempt-17.md) |
 | 2 – Launcher shell (Nachtrag, Fenster auf dem Bildschirm, KI-Antwort) | 18 | 8.9 | bestanden | [phase-2-attempt-18.md](phase-2-attempt-18.md) |
+| 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 19 | 8.4 | nicht bestanden | [phase-2-attempt-19.md](phase-2-attempt-19.md) |
+| 2 – Launcher shell (Nachtrag, Latinum Glas, App-Symbol) | 20 | 8.9 | bestanden | [phase-2-attempt-20.md](phase-2-attempt-20.md) |
 | 3 – Local sources | 1 | 7.5 | nicht bestanden | [phase-3-attempt-1.md](phase-3-attempt-1.md) |
 | 3 – Local sources | 2 | 8.7 | bestanden | [phase-3-attempt-2.md](phase-3-attempt-2.md) |
 | 3 – Local sources (Nachtrag) | 3 | 8.9 | bestanden | [phase-3-attempt-3.md](phase-3-attempt-3.md) |
@@ -513,6 +515,24 @@ Offen:
     4 Gegenproben zur Rechnung in `show`;
   - `review-tests/phase-2-attempt-18-layout.{sh,ts}` (mit `-16-layout.html`, nach
     `ui/preview/launcher-layout.*`): Messung mit Antwortansicht, Rückweg und erneutem Anzeigen.
+
+**Phase 2, Nachtrag Latinum Glas und App-Symbol (Stand nach Versuch 20, Note 8.9):** bestanden.
+Geprüft wurde `ffdcc72` auf `9ffc7b0` (Versuch 19: 8.4, nicht bestanden).
+
+Behoben: P2v19-M1 (alle Schriftgrößen folgen wieder `appearance.font_scale`, Wächter-Test in
+`ui/src/review/phase-2-attempt-19.test.ts`), N1 (`MIN_HEIGHT` 50), N2 (`--text-faint` hell),
+N3 weitgehend (Ersatz-Akzent, `contrastText`, `scry` → `ScryMark` getestet, Testtitel).
+
+Offen:
+
+- Niedrig:
+  - Schriftgrößen stehen als `calc(Npx * var(--font-scale))` statt als Größen-Tokens; der
+    Wächter erfasst die `font:`-Kurzform nicht (P2v20-N2).
+  - Die Windows-Akzentfarbe wird weiter gelesen und löst Neuladen aus, obwohl sie nicht mehr
+    gilt; die Markdown-Stile stehen doppelt in `Preview.svelte` und `AnswerView.svelte`
+    (Rest von P2v19-N4).
+- Reviewer-Tests: übernommen als `ui/src/review/phase-2-attempt-19.test.ts`; aus Versuch 20
+  keine.
 
 **Phase 3 (Stand nach Versuch 6, Nachtrag, Note 8.9):** bestanden. Geprüft wurde `fd6d123` auf
 `898d2d6`:

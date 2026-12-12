@@ -179,43 +179,96 @@
 </section>
 
 <style>
+  /* Each list is one card, one row per entry. */
+  .cards {
+    gap: 0;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--border-fine);
+    border-radius: var(--radius);
+  }
+  .cards:empty {
+    display: none;
+  }
+  .card {
+    border: none;
+    border-radius: 0;
+    background: none;
+  }
+  .card + .card {
+    border-top: 1px solid var(--border-fine);
+  }
+  .card-head {
+    gap: 12px;
+    padding: 8px 8px 8px 14px;
+  }
+  .card-head > :global(svg:first-child) {
+    width: 16px;
+    height: 16px;
+  }
+  /* The question before deleting tints its row. */
+  .card:has(.danger:not(.ghost)) {
+    background: var(--error-bg);
+  }
+  .card-head > .warning {
+    font-size: calc(12px * var(--font-scale));
+  }
+  code.title {
+    font-family: var(--font-mono);
+    font-weight: 400;
+  }
+
   .credential {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
   }
 
+  .credential .title {
+    font-weight: 400;
+  }
+
   .credential .target {
-    font-size: 0.85em;
+    font-family: var(--font-mono);
+    font-size: calc(12px * var(--font-scale));
+    color: var(--text);
     word-break: break-all;
   }
 
   .credential .source {
-    font-size: 0.8em;
-    color: var(--text-dim);
+    font-family: var(--font-mono);
+    font-size: calc(11px * var(--font-scale));
+    color: var(--text-faint);
     word-break: break-all;
   }
 
   .state.present {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--ok);
+    background: var(--ok-bg);
+    border-color: var(--ok-border);
   }
 
   .state.missing {
     color: var(--warning);
-    border-color: var(--warning);
+    background: var(--warning-bg);
+    border-color: var(--warning-border);
   }
 
   .store-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding-top: 10px;
+    padding: 0 14px 12px 42px;
+    border-top: none;
   }
 
   .store-row input {
     flex: 1;
-    max-width: 360px;
+  }
+
+  .group > p.ok,
+  .group > p.error {
+    font-size: calc(12px * var(--font-scale));
   }
 </style>

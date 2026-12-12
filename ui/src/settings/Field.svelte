@@ -303,10 +303,10 @@
           <input {id} class="short" value={text(value)} onchange={(e) => setText(e.currentTarget.value)} />
           <button type="button" class="ghost" onclick={() => (value = null)}>{tx('accent.system')}</button>
         {:else}
-          <!-- Unset: Windows' accent colour applies; it is shown, not typed. -->
+          <!-- Unset: the default colour (white, black in the light theme) applies; it is shown, not typed. -->
           <span class="swatch" style:background={system ?? 'transparent'} aria-hidden="true"></span>
           <span {id} class="detected">{tx('accent.system')}{#if system}&nbsp;<code>{system}</code>{/if}</span>
-          <button type="button" class="ghost" onclick={() => (value = system ?? '#7c5cff')}>{tx('accent.own')}</button>
+          <button type="button" class="ghost" onclick={() => (value = system ?? '#f2f2f2')}>{tx('accent.own')}</button>
         {/if}
       {:else if info.field.kind === 'secret'}
         <select class="secret-source" value={scheme} onchange={(e) => setSecretScheme(e.currentTarget.value as SecretScheme)} aria-label="{label}: {tx('secret.source')}">

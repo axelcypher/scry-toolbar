@@ -289,7 +289,7 @@
               "type": "null"
             }
           ],
-          "description": "Accent colour; `None` uses the Windows accent colour."
+          "description": "Accent colour; `None` uses the monochrome default (white, near-black in the light theme)."
         },
         "backdrop": {
           "$ref": "#/$defs/Backdrop",

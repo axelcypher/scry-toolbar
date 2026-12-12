@@ -49,3 +49,25 @@
     {/each}
   </ul>
 {/if}
+
+<style>
+  /* No problems: a card with a green check. */
+  p.ok {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--border-fine);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+  }
+  p.ok > :global(svg) {
+    width: 16px;
+    height: 16px;
+    color: var(--ok);
+  }
+  .row > span {
+    font-size: calc(12px * var(--font-scale));
+  }
+</style>
